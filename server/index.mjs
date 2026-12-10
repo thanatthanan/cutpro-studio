@@ -17,23 +17,71 @@ const ROOT_DIR = process.cwd();
 const CACHE_DIR = path.join(ROOT_DIR, '.cache');
 const THUMB_DIR = path.join(CACHE_DIR, 'thumbs');
 const UPLOAD_DIR = path.join(CACHE_DIR, 'uploads');
+const UPLOAD_SUBDIRS = ['video', 'audio', 'image', 'other'];
 const TEMP_TEXT_DIR = path.join(CACHE_DIR, 'text');
+const WAVEFORM_DIR = path.join(CACHE_DIR, 'waveforms');
+const PROXY_DIR = path.join(CACHE_DIR, 'proxies');
+const WHISPER_DIR = path.join(CACHE_DIR, 'whisper');
 const DEFAULT_EXPORT_DIR = path.join(os.homedir(), 'Movies', 'CutPro_Exports');
 const DEFAULT_PROJECTS_DIR = path.join(os.homedir(), 'Movies', 'CutPro_Projects');
 const NAS_ASSETS_DIR = '/Volumes/Media_Library/03_Assets';
 const NAS_PROJECTS_DIR = '/Volumes/Media_Library/02_Projects';
 const NAS_EXPORTS_DIR = '/Volumes/Media_Library/04_Exports';
 
-for (const d of [CACHE_DIR, THUMB_DIR, UPLOAD_DIR, TEMP_TEXT_DIR, DEFAULT_EXPORT_DIR, DEFAULT_PROJECTS_DIR]) {
+for (const d of [
+  CACHE_DIR,
+  THUMB_DIR,
+  UPLOAD_DIR,
+  ...UPLOAD_SUBDIRS.map((sub) => path.join(UPLOAD_DIR, sub)),
+  TEMP_TEXT_DIR,
+  WAVEFORM_DIR,
+  PROXY_DIR,
+  WHISPER_DIR,
+  DEFAULT_EXPORT_DIR,
+  DEFAULT_PROJECTS_DIR,
+]) {
   fs.mkdirSync(d, { recursive: true });
 }
+
+// Keep local API engine alive on transient NAS / aborted stream errors
+process.on('uncaughtException', (err) => {
+  console.error('[CutPro Engine] Uncaught exception:', err?.message || err);
+});
+process.on('unhandledRejection', (reason) => {
+  console.error('[CutPro Engine] Unhandled rejection:', reason);
+});
 
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 
+function getUploadCategory(filename = '') {
+  const ext = path.extname(filename).toLowerCase();
+  if (['.mp4', '.mov', '.m4v', '.webm', '.mkv', '.avi'].includes(ext)) return 'video';
+  if (['.mp3', '.wav', '.aac', '.m4a', '.ogg', '.flac'].includes(ext)) return 'audio';
+  if (['.jpg', '.jpeg', '.png', '.webp', '.gif', '.heic', '.bmp'].includes(ext)) return 'image';
+  return 'other';
+}
+
 const upload = multer({
   storage: multer.diskStorage({
-    destination: (_req, _file, cb) => cb(null, UPLOAD_DIR),
+    destination: (req, file, cb) => {
+      const sanitize = (s) => s.replace(/[^\w.\-\u0E00-\u0E7F ]/g, '_').trim() || 'Folder';
+      let folderNames = [];
+      try {
+        if (req.body?.folderNames) {
+          const parsed = JSON.parse(String(req.body.folderNames));
+          if (Array.isArray(parsed)) {
+            folderNames = parsed.map((p) => sanitize(String(p || ''))).filter(Boolean);
+          }
+        }
+      } catch {}
+      const subDir =
+        folderNames.length > 0
+          ? path.join(UPLOAD_DIR, 'custom', ...folderNames)
+          : path.join(UPLOAD_DIR, getUploadCategory(file.originalname));
+      fs.mkdirSync(subDir, { recursive: true });
+      cb(null, subDir);
+    },
     filename: (_req, file, cb) => {
       const safe = file.originalname.replace(/[^\w.\-\u0E00-\u0E7F]/g, '_');
       cb(null, `${Date.now()}_${safe}`);
@@ -432,31 +480,157 @@ app.post('/api/upload', upload.array('files', 30), async (req, res) => {
   }
 });
 
+// Create custom category subfolder under .cache/uploads/custom
+app.post('/api/uploads/mkdir', (req, res) => {
+  try {
+    const rawName = String(req.body?.name || '').trim();
+    if (!rawName) return res.status(400).json({ error: 'Missing folder name' });
+    const sanitize = (s) => s.replace(/[^\w.\-\u0E00-\u0E7F ]/g, '_').trim() || 'Folder';
+    const parentNames = Array.isArray(req.body?.parentNames)
+      ? req.body.parentNames.map((p) => sanitize(String(p || ''))).filter(Boolean)
+      : [];
+    const safeName = sanitize(rawName);
+    const targetDir = path.join(UPLOAD_DIR, 'custom', ...parentNames, safeName);
+    fs.mkdirSync(targetDir, { recursive: true });
+    res.json({ ok: true, dir: targetDir, name: safeName });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Verify all project assets on Mac/NAS and regenerate any missing thumbnails
+app.post('/api/reload-assets', async (req, res) => {
+  try {
+    const incoming = req.body?.assets || {};
+    const updatedAssets = {};
+    const missingPaths = [];
+    let available = 0;
+    let regeneratedThumbs = 0;
+
+    for (const [id, asset] of Object.entries(incoming)) {
+      if (!asset || typeof asset !== 'object') continue;
+      const next = { ...asset };
+      const filePath = next.path;
+
+      if (!filePath || typeof filePath !== 'string' || !fs.existsSync(filePath)) {
+        missingPaths.push(filePath || next.name || id);
+        updatedAssets[id] = next;
+        continue;
+      }
+
+      available++;
+      next.streamUrl = `/api/media?path=${encodeURIComponent(filePath)}`;
+
+      if (next.mediaType === 'video' || next.mediaType === 'image') {
+        const expectedThumbName =
+          next.thumbUrl && typeof next.thumbUrl === 'string' && next.thumbUrl.startsWith('/api/thumb/')
+            ? path.basename(next.thumbUrl.split('?')[0])
+            : `${id}.jpg`;
+        const thumbPath = path.join(THUMB_DIR, expectedThumbName);
+        if (!fs.existsSync(thumbPath)) {
+          try {
+            const dur = Number(next.duration) || 0;
+            const seekTime = next.mediaType === 'video' && dur > 1 ? Math.min(1, dur * 0.1) : 0;
+            const args =
+              next.mediaType === 'video'
+                ? ['-ss', String(seekTime), '-i', filePath, '-vframes', '1', '-vf', 'scale=320:-1', '-q:v', '4', '-update', '1', '-y', thumbPath]
+                : ['-i', filePath, '-vframes', '1', '-vf', 'scale=320:-1', '-q:v', '4', '-update', '1', '-y', thumbPath];
+            await execFileAsync('ffmpeg', args);
+            if (fs.existsSync(thumbPath)) {
+              next.thumbUrl = `/api/thumb/${expectedThumbName}`;
+              regeneratedThumbs++;
+            }
+          } catch (err) {
+            console.warn('reload thumb generation failed:', filePath, err.message);
+          }
+        } else if (!next.thumbUrl) {
+          next.thumbUrl = `/api/thumb/${expectedThumbName}`;
+        }
+      }
+
+      updatedAssets[id] = next;
+    }
+
+    res.json({
+      ok: true,
+      total: Object.keys(updatedAssets).length,
+      available,
+      missing: missingPaths.length,
+      missingPaths,
+      regeneratedThumbs,
+      assets: updatedAssets,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // Serve thumbnails (allow dot-directory .cache)
 app.get('/api/thumb/:name', (req, res) => {
   const safeName = path.basename(req.params.name);
   const full = path.join(THUMB_DIR, safeName);
   if (!fs.existsSync(full)) return res.status(404).end();
-  res.sendFile(full, { dotfiles: 'allow' });
+  res.sendFile(full, { dotfiles: 'allow' }, (err) => {
+    if (err && !res.headersSent) {
+      res.status(err.statusCode || 404).end();
+    }
+  });
 });
 
-// HTTP Range streaming for local/NAS media files
+// HTTP Range streaming for local/NAS media files (hardened against NAS hiccups & client aborts)
 app.get('/api/media', (req, res) => {
   const filePath = req.query.path;
-  if (!filePath || typeof filePath !== 'string' || !fs.existsSync(filePath)) {
-    return res.status(404).json({ error: 'Media file not found' });
+  if (!filePath || typeof filePath !== 'string') {
+    return res.status(400).json({ error: 'Missing media path' });
   }
-  const stat = fs.statSync(filePath);
+
+  let stat;
+  try {
+    if (!fs.existsSync(filePath)) {
+      return res.status(404).json({ error: 'Media file not found' });
+    }
+    stat = fs.statSync(filePath);
+  } catch (err) {
+    return res.status(503).json({ error: `Cannot access media file: ${err.message}` });
+  }
+
   const fileSize = stat.size;
   const ext = path.extname(filePath).toLowerCase();
   const contentType = MIME_MAP[ext] || 'application/octet-stream';
   const range = req.headers.range;
 
+  const pipeSafe = (stream) => {
+    stream.on('error', (err) => {
+      console.warn('[CutPro Media Stream]', err.code || err.message, filePath);
+      if (!res.headersSent) {
+        res.status(503).end();
+      } else {
+        res.destroy();
+      }
+    });
+    const cleanup = () => {
+      if (!stream.destroyed) stream.destroy();
+    };
+    req.on('close', cleanup);
+    res.on('close', cleanup);
+    res.on('error', cleanup);
+    stream.pipe(res);
+  };
+
+  if (fileSize === 0) {
+    res.writeHead(200, { 'Content-Length': 0, 'Content-Type': contentType, 'Accept-Ranges': 'bytes' });
+    res.end();
+    return;
+  }
+
   if (range) {
     const parts = range.replace(/bytes=/, '').split('-');
     const start = parseInt(parts[0], 10);
-    const end = parts[1] ? Math.min(parseInt(parts[1], 10), fileSize - 1) : Math.min(start + 10 * 1024 * 1024, fileSize - 1);
-    if (Number.isNaN(start) || start >= fileSize) {
+    const parsedEnd = parts[1] ? parseInt(parts[1], 10) : NaN;
+    const end = !Number.isNaN(parsedEnd)
+      ? Math.min(parsedEnd, fileSize - 1)
+      : Math.min(start + 10 * 1024 * 1024, fileSize - 1);
+    if (Number.isNaN(start) || start < 0 || start >= fileSize || end < start) {
       res.status(416).set('Content-Range', `bytes */${fileSize}`).end();
       return;
     }
@@ -467,16 +641,378 @@ app.get('/api/media', (req, res) => {
       'Content-Length': chunkSize,
       'Content-Type': contentType,
     });
-    fs.createReadStream(filePath, { start, end }).pipe(res);
+    pipeSafe(fs.createReadStream(filePath, { start, end }));
   } else {
     res.writeHead(200, {
       'Content-Length': fileSize,
       'Content-Type': contentType,
       'Accept-Ranges': 'bytes',
     });
-    fs.createReadStream(filePath).pipe(res);
+    pipeSafe(fs.createReadStream(filePath));
   }
 });
+
+// ============================================================
+// Audio Waveform Extraction (Cached on disk in .cache/waveforms)
+// Non-blocking HTTP (202 pending) + single-worker background queue
+// so multi-GB 4K NAS clips never saturate HTTP/1.1 sockets or SMB!
+// ============================================================
+const waveformQueue = [];
+const waveformQueuedKeys = new Set();
+let waveformActiveCount = 0;
+const MAX_WAVEFORM_WORKERS = 1;
+
+function computeWaveformPeaks(filePath, bins = 180) {
+  return new Promise((resolve) => {
+    const proc = spawn('ffmpeg', [
+      '-nostdin',
+      '-v', 'error',
+      '-i', filePath,
+      '-vn',
+      '-ac', '1',
+      '-ar', '4000',
+      '-f', 's16le',
+      'pipe:1',
+    ]);
+    const chunks = [];
+    let settled = false;
+    const finish = (peaks) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(peaks);
+    };
+    const timer = setTimeout(() => {
+      try { proc.kill('SIGTERM'); } catch {}
+      finish([]);
+    }, 60000);
+
+    proc.stdout.on('data', (chunk) => chunks.push(chunk));
+    proc.on('error', () => finish([]));
+    proc.on('close', (code) => {
+      if (code !== 0 && chunks.length === 0) {
+        return finish([]);
+      }
+      const buf = Buffer.concat(chunks);
+      const totalSamples = Math.floor(buf.length / 2);
+      if (totalSamples === 0) return finish([]);
+      const step = Math.max(1, Math.floor(totalSamples / bins));
+      const rawPeaks = [];
+      let maxVal = 1;
+      for (let b = 0; b < bins; b++) {
+        const start = b * step;
+        const end = b === bins - 1 ? totalSamples : Math.min(totalSamples, start + step);
+        let peak = 0;
+        for (let s = start; s < end; s += Math.max(1, Math.floor((end - start) / 64))) {
+          const val = Math.abs(buf.readInt16LE(s * 2));
+          if (val > peak) peak = val;
+        }
+        rawPeaks.push(peak);
+        if (peak > maxVal) maxVal = peak;
+      }
+      const normalized = rawPeaks.map((v) => Number((v / maxVal).toFixed(3)));
+      finish(normalized);
+    });
+  });
+}
+
+function pumpWaveformQueue() {
+  while (waveformActiveCount < MAX_WAVEFORM_WORKERS && waveformQueue.length > 0) {
+    const task = waveformQueue.shift();
+    if (!task) break;
+    waveformActiveCount++;
+    computeWaveformPeaks(task.sourcePath, task.bins)
+      .then((peaks) => {
+        try {
+          fs.writeFileSync(task.cachePath, JSON.stringify(peaks));
+        } catch {}
+      })
+      .catch(() => {
+        try {
+          fs.writeFileSync(task.cachePath, '[]');
+        } catch {}
+      })
+      .finally(() => {
+        waveformQueuedKeys.delete(task.key);
+        waveformActiveCount--;
+        pumpWaveformQueue();
+      });
+  }
+}
+
+app.get('/api/waveform', (req, res) => {
+  try {
+    const filePath = String(req.query.path || '');
+    const assetId = String(req.query.assetId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    const bins = Math.max(40, Math.min(400, Number(req.query.bins) || 180));
+    if (!filePath || !fs.existsSync(filePath)) {
+      return res.json({ status: 'ready', peaks: [] });
+    }
+    const stat = fs.statSync(filePath);
+    const key = hashId(`${filePath}:${stat.mtimeMs}:${stat.size}:${bins}`);
+    const cachePath = path.join(WAVEFORM_DIR, `${key}.json`);
+    if (fs.existsSync(cachePath)) {
+      const cached = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
+      return res.json({ status: 'ready', peaks: cached });
+    }
+
+    // Prefer fast local 720p SSD proxy if already generated
+    const proxyPath = assetId ? path.join(PROXY_DIR, `${assetId}.mp4`) : '';
+    const sourcePath = proxyPath && fs.existsSync(proxyPath) ? proxyPath : filePath;
+
+    if (!waveformQueuedKeys.has(key)) {
+      waveformQueuedKeys.add(key);
+      waveformQueue.push({ key, sourcePath, bins, cachePath });
+      pumpWaveformQueue();
+    }
+    return res.status(202).json({ status: 'pending', peaks: [] });
+  } catch {
+    res.json({ status: 'ready', peaks: [] });
+  }
+});
+
+// ============================================================
+// 720p Proxy Media Generator (Fast local SSD preview for 4K NAS)
+// ============================================================
+const proxyJobs = new Map();
+
+app.post('/api/proxy/check', (req, res) => {
+  const ids = Array.isArray(req.body?.ids) ? req.body.ids : [];
+  const available = {};
+  for (const id of ids) {
+    const safeId = String(id).replace(/[^a-zA-Z0-9_-]/g, '');
+    const proxyPath = path.join(PROXY_DIR, `${safeId}.mp4`);
+    if (safeId && fs.existsSync(proxyPath)) {
+      available[id] = `/api/proxy-media/${safeId}`;
+    }
+  }
+  res.json({ available });
+});
+
+app.get('/api/proxy-media/:id', (req, res) => {
+  const safeId = String(req.params.id || '').replace(/[^a-zA-Z0-9_-]/g, '');
+  const filePath = path.join(PROXY_DIR, `${safeId}.mp4`);
+  if (!safeId || !fs.existsSync(filePath)) {
+    return res.status(404).end();
+  }
+  const stat = fs.statSync(filePath);
+  const fileSize = stat.size;
+  const range = req.headers.range;
+  const pipeSafe = (stream) => {
+    stream.on('error', () => {
+      if (!res.headersSent) res.status(500).end();
+      else res.end();
+    });
+    res.on('close', () => stream.destroy());
+    stream.pipe(res);
+  };
+  if (range) {
+    const parts = range.replace(/bytes=/, '').split('-');
+    const start = parseInt(parts[0], 10);
+    const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
+    res.writeHead(206, {
+      'Content-Range': `bytes ${start}-${end}/${fileSize}`,
+      'Accept-Ranges': 'bytes',
+      'Content-Length': end - start + 1,
+      'Content-Type': 'video/mp4',
+    });
+    pipeSafe(fs.createReadStream(filePath, { start, end }));
+  } else {
+    res.writeHead(200, {
+      'Content-Length': fileSize,
+      'Content-Type': 'video/mp4',
+      'Accept-Ranges': 'bytes',
+    });
+    pipeSafe(fs.createReadStream(filePath));
+  }
+});
+
+app.post('/api/proxy/generate', (req, res) => {
+  const list = Array.isArray(req.body?.assets) ? req.body.assets : [];
+  const targets = list.filter((a) => a && a.mediaType === 'video' && a.path && fs.existsSync(a.path));
+  const jobId = hashId(`proxy:${Date.now()}:${Math.random()}`);
+  const job = {
+    id: jobId,
+    status: 'running',
+    completed: 0,
+    total: targets.length,
+    currentName: '',
+    proxyMap: {},
+    error: null,
+  };
+  proxyJobs.set(jobId, job);
+
+  (async () => {
+    try {
+      for (const a of targets) {
+        const safeId = String(a.id).replace(/[^a-zA-Z0-9_-]/g, '');
+        const outPath = path.join(PROXY_DIR, `${safeId}.mp4`);
+        const tmpPath = path.join(PROXY_DIR, `${safeId}.tmp.mp4`);
+        job.currentName = a.name || safeId;
+        if (!fs.existsSync(outPath)) {
+          await new Promise((resolve) => {
+            const args = [
+              '-y',
+              '-i', a.path,
+              '-vf', 'scale=-2:720:force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2',
+              '-c:v', 'h264_videotoolbox',
+              '-b:v', '4M',
+              '-g', '15',
+              '-pix_fmt', 'yuv420p',
+              '-c:a', 'aac',
+              '-b:a', '128k',
+              '-movflags', '+faststart',
+              tmpPath,
+            ];
+            const proc = spawn('ffmpeg', args);
+            proc.on('close', (code) => {
+              if (code === 0 && fs.existsSync(tmpPath)) {
+                try { fs.renameSync(tmpPath, outPath); } catch {}
+              } else {
+                try { fs.unlinkSync(tmpPath); } catch {}
+              }
+              resolve();
+            });
+            proc.on('error', () => resolve());
+          });
+        }
+        if (fs.existsSync(outPath)) {
+          job.proxyMap[a.id] = `/api/proxy-media/${safeId}`;
+        }
+        job.completed += 1;
+      }
+      job.status = 'done';
+      job.currentName = '';
+    } catch (err) {
+      job.status = 'error';
+      job.error = err.message;
+    }
+  })();
+
+  res.json({ jobId, total: targets.length });
+});
+
+app.get('/api/proxy/status/:jobId', (req, res) => {
+  const job = proxyJobs.get(req.params.jobId);
+  if (!job) return res.status(404).json({ error: 'Proxy job not found' });
+  res.json(job);
+});
+
+// ============================================================
+// Auto-Subtitles (Local whisper-cli if GGML model is present)
+// ============================================================
+function findWhisperModel() {
+  const searchDirs = [
+    WHISPER_DIR,
+    path.join(os.homedir(), '.cache', 'whisper'),
+    path.join(os.homedir(), 'Downloads'),
+    '/opt/homebrew/share/whisper-cpp',
+  ];
+  for (const dir of searchDirs) {
+    if (!fs.existsSync(dir)) continue;
+    try {
+      const files = fs.readdirSync(dir).filter((f) => /ggml.*\.bin$/i.test(f));
+      if (files.length > 0) return path.join(dir, files[0]);
+    } catch {}
+  }
+  return null;
+}
+
+app.post('/api/subtitles/auto', async (req, res) => {
+  try {
+    const { filePath, language = 'th' } = req.body || {};
+    if (!filePath || !fs.existsSync(filePath)) {
+      return res.status(400).json({ ok: false, error: 'ไม่พบไฟล์สื่อที่เลือก' });
+    }
+    const modelPath = findWhisperModel();
+    if (!modelPath) {
+      return res.json({
+        ok: false,
+        needsModel: true,
+        whisperDir: WHISPER_DIR,
+        error:
+          'ยังไม่พบไฟล์โมเดล Whisper (ggml-*.bin) ในเครื่อง — สามารถนำเข้าหรือวางไฟล์ .srt ได้ทันที หรือดาวน์โหลดโมเดล ggml-small.bin ใส่โฟลเดอร์ ~/.cache/whisper/ เพื่อใช้งาน Auto-Subtitle ภาษาไทยแบบออฟไลน์',
+      });
+    }
+    const jobKey = hashId(`sub:${Date.now()}:${filePath}`);
+    const wavPath = path.join(WHISPER_DIR, `${jobKey}.wav`);
+    const outBase = path.join(WHISPER_DIR, `${jobKey}_out`);
+    const srtPath = `${outBase}.srt`;
+
+    await execFileAsync('ffmpeg', [
+      '-y', '-i', filePath, '-vn', '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', wavPath,
+    ]);
+    await execFileAsync('whisper-cli', [
+      '-m', modelPath,
+      '-l', language,
+      '-osrt',
+      '-of', outBase,
+      wavPath,
+    ]);
+    const srt = fs.existsSync(srtPath) ? fs.readFileSync(srtPath, 'utf8') : '';
+    try { fs.unlinkSync(wavPath); } catch {}
+    try { fs.unlinkSync(srtPath); } catch {}
+    res.json({ ok: true, srt });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message || 'สร้างซับไตเติลไม่สำเร็จ' });
+  }
+});
+
+// Helper: build FFmpeg piecewise linear keyframe expression (for volume or opacity)
+function buildKeyframeExpr(keyframes, trimOffset, maxRatio = 2, timeVar = 't') {
+  const sorted = [...keyframes]
+    .map((k) => ({
+      t: Math.max(0, Number(k.time) - trimOffset),
+      v: Math.max(0, Math.min(maxRatio, (Number(k.value) || 0) / 100)),
+    }))
+    .sort((a, b) => a.t - b.t);
+  if (sorted.length === 0) return null;
+  if (sorted.length === 1) return sorted[0].v.toFixed(3);
+
+  let expr = sorted[sorted.length - 1].v.toFixed(3);
+  for (let i = sorted.length - 2; i >= 0; i--) {
+    const a = sorted[i];
+    const b = sorted[i + 1];
+    const dt = Math.max(0.001, b.t - a.t);
+    const dv = b.v - a.v;
+    const seg = `${a.v.toFixed(3)}+(${dv.toFixed(4)})*(${timeVar}-${a.t.toFixed(3)})/${dt.toFixed(3)}`;
+    expr = `if(lt(${timeVar},${b.t.toFixed(3)}),${seg},${expr})`;
+  }
+  expr = `if(lt(${timeVar},${sorted[0].t.toFixed(3)}),${sorted[0].v.toFixed(3)},${expr})`;
+  return expr;
+}
+
+function buildVolumeKeyframeExpr(keyframes, trimOffset) {
+  return buildKeyframeExpr(keyframes, trimOffset, 2, 't');
+}
+
+// Helper: append FFmpeg video transition filters (dissolve / fade-black / fade-white) before PTS shift
+function appendVideoTransitionFilters(vChain, clip, clipVisibleDur) {
+  const tIn = clip.transitionIn;
+  if (tIn && tIn.type && tIn.type !== 'none' && tIn.duration > 0.01) {
+    const d = Math.min(Number(tIn.duration), clipVisibleDur).toFixed(3);
+    if (tIn.type === 'dissolve') {
+      vChain.push(`fade=t=in:st=0:d=${d}:alpha=1`);
+    } else if (tIn.type === 'fade-black') {
+      vChain.push(`fade=t=in:st=0:d=${d}:c=black`);
+    } else if (tIn.type === 'fade-white') {
+      vChain.push(`fade=t=in:st=0:d=${d}:c=white`);
+    }
+  }
+  const tOut = clip.transitionOut;
+  if (tOut && tOut.type && tOut.type !== 'none' && tOut.duration > 0.01) {
+    const dNum = Math.min(Number(tOut.duration), clipVisibleDur);
+    const st = Math.max(0, clipVisibleDur - dNum).toFixed(3);
+    const d = dNum.toFixed(3);
+    if (tOut.type === 'dissolve') {
+      vChain.push(`fade=t=out:st=${st}:d=${d}:alpha=1`);
+    } else if (tOut.type === 'fade-black') {
+      vChain.push(`fade=t=out:st=${st}:d=${d}:c=black`);
+    } else if (tOut.type === 'fade-white') {
+      vChain.push(`fade=t=out:st=${st}:d=${d}:c=white`);
+    }
+  }
+}
 
 // Helper: build chained atempo filters (FFmpeg atempo supports 0.5..2.0 per filter)
 function buildAtempoChain(speed) {
@@ -510,6 +1046,8 @@ app.post('/api/export', (req, res) => {
 
     const width = Number(settings.width) || 1920;
     const height = Number(settings.height) || 1080;
+    const seqWidth = Number(settings.seqWidth) || width;
+    const seqHeight = Number(settings.seqHeight) || height;
     const fps = Number(settings.fps) || 30;
     const codec = settings.codec || 'h264_videotoolbox';
     const bitrate = settings.bitrate || '20M';
@@ -622,9 +1160,10 @@ app.post('/api/export', (req, res) => {
 
         const txtLabel = `tc${overlayIdx}`;
         const nextLabel = `vcomp${++overlayIdx}`;
-        filterParts.push(
-          `[${idx}:v]format=rgba,setpts=PTS-STARTPTS+${clipRelStart.toFixed(4)}/TB[${txtLabel}]`
-        );
+        const txtChain = ['format=rgba'];
+        appendVideoTransitionFilters(txtChain, c, clipVisibleDur);
+        txtChain.push(`setpts=PTS-STARTPTS+${clipRelStart.toFixed(4)}/TB`);
+        filterParts.push(`[${idx}:v]${txtChain.join(',')}[${txtLabel}]`);
         filterParts.push(
           `[${currentVideoLabel}][${txtLabel}]overlay=0:0:eof_action=pass:enable='between(t,${clipRelStart.toFixed(4)},${clipRelEnd.toFixed(4)})'[${nextLabel}]`
         );
@@ -641,6 +1180,9 @@ app.post('/api/export', (req, res) => {
       } else {
         const srcSeek = (c.sourceStart || 0) + trimOffset * speed;
         const srcDur = clipVisibleDur * speed;
+        if (asset.path.toLowerCase().endsWith('.webm')) {
+          inputArgs.push('-c:v', 'libvpx-vp9');
+        }
         inputArgs.push('-ss', srcSeek.toFixed(4), '-t', srcDur.toFixed(4), '-i', asset.path);
       }
 
@@ -692,9 +1234,17 @@ app.post('/api/export', (req, res) => {
         const rad = (rotation * Math.PI) / 180;
         vChain.push(`rotate=${rad.toFixed(5)}:c=none:ow=rotw(${rad.toFixed(5)}):oh=roth(${rad.toFixed(5)})`);
       }
-      if (opacity < 0.999) {
+      const opKeyframes = c.keyframes?.opacity;
+      if (Array.isArray(opKeyframes) && opKeyframes.length > 0) {
+        const trimOffset = Math.max(0, rangeStart - c.startTime);
+        const opExpr = buildKeyframeExpr(opKeyframes, trimOffset, 1, 'T');
+        if (opExpr) {
+          vChain.push(`geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*(${opExpr})'`);
+        }
+      } else if (opacity < 0.999) {
         vChain.push(`colorchannelmixer=aa=${opacity.toFixed(3)}`);
       }
+      appendVideoTransitionFilters(vChain, c, clipVisibleDur);
 
       // Shift clip PTS to its timeline start time!
       vChain.push(`setpts=PTS+${clipRelStart.toFixed(4)}/TB`);
@@ -703,10 +1253,16 @@ app.post('/api/export', (req, res) => {
       const nextLabel = `vcomp${++overlayIdx}`;
       filterParts.push(`[${idx}:v]${vChain.join(',')}[${clipLabel}]`);
 
-      const ox = `(W-w)/2+(${Math.round(posX * (width / 1920))})`;
-      const oy = `(H-h)/2+(${Math.round(posY * (height / 1080))})`;
+      let ox = `(W-w)/2+(${Math.round(posX * (width / seqWidth))})`;
+      const tInSlide = c.transitionIn;
+      if (tInSlide && (tInSlide.type === 'slide-left' || tInSlide.type === 'slide-right') && tInSlide.duration > 0.01) {
+        const d = Math.min(Number(tInSlide.duration), clipVisibleDur).toFixed(3);
+        const sign = tInSlide.type === 'slide-left' ? '+' : '-';
+        ox = `${ox}${sign}if(lt(t-${clipRelStart.toFixed(3)},${d}),W*(1-(t-${clipRelStart.toFixed(3)})/${d}),0)`;
+      }
+      const oy = `(H-h)/2+(${Math.round(posY * (height / seqHeight))})`;
       filterParts.push(
-        `[${currentVideoLabel}][${clipLabel}]overlay=x=${ox}:y=${oy}:eof_action=pass:enable='between(t,${clipRelStart.toFixed(4)},${clipRelEnd.toFixed(4)})'[${nextLabel}]`
+        `[${currentVideoLabel}][${clipLabel}]overlay=x='${ox}':y='${oy}':eof_action=pass:enable='between(t,${clipRelStart.toFixed(4)},${clipRelEnd.toFixed(4)})'[${nextLabel}]`
       );
       currentVideoLabel = nextLabel;
     }
@@ -735,8 +1291,19 @@ app.post('/api/export', (req, res) => {
       const idx = inputIndex++;
       inputArgs.push('-ss', srcSeek.toFixed(4), '-t', srcDur.toFixed(4), '-i', asset.path);
 
-      const aChain = ['asetpts=PTS-STARTPTS', ...buildAtempoChain(speed)];
-      if (Math.abs(volume - 1) > 0.005) {
+      const aChain = [
+        'asetpts=PTS-STARTPTS',
+        'aresample=48000',
+        'aformat=sample_fmts=fltp:channel_layouts=stereo',
+        ...buildAtempoChain(speed),
+      ];
+      const volKeyframes = c.keyframes?.volume;
+      if (Array.isArray(volKeyframes) && volKeyframes.length > 0) {
+        const volExpr = buildVolumeKeyframeExpr(volKeyframes, trimOffset);
+        if (volExpr) {
+          aChain.push(`volume='${volExpr}':eval=frame`);
+        }
+      } else if (Math.abs(volume - 1) > 0.005) {
         aChain.push(`volume=${volume.toFixed(3)}`);
       }
       if (fadeIn > 0.01) {
@@ -760,7 +1327,8 @@ app.post('/api/export', (req, res) => {
     let mapAudioArgs = [];
     if (audioLabels.length > 0) {
       filterParts.push(
-        `${audioLabels.join('')}amix=inputs=${audioLabels.length}:duration=longest:normalize=0:dropout_transition=0,atrim=0:${totalDuration.toFixed(4)}[aout]`
+        `anullsrc=r=48000:cl=stereo,aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=0:${totalDuration.toFixed(4)},asetpts=PTS-STARTPTS[abase]`,
+        `[abase]${audioLabels.join('')}amix=inputs=${audioLabels.length + 1}:duration=first:normalize=0:dropout_transition=0,atrim=0:${totalDuration.toFixed(4)},asetpts=PTS-STARTPTS[aout]`
       );
       mapAudioArgs = ['-map', '[aout]', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000'];
     } else {

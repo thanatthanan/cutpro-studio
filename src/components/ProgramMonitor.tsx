@@ -8,9 +8,13 @@ import {
   ChevronRight,
   Bookmark,
   Grid,
+  ZoomIn,
+  ZoomOut,
+  Scan,
 } from 'lucide-react';
-import { MediaAsset, SequenceSettings, TimelineClip, Track } from '../types/editor';
+import { ClipEffects, MediaAsset, SequenceSettings, TextStyle, TimelineClip, Track } from '../types/editor';
 import { formatTimecode } from '../utils/timecode';
+import { evaluateClipEffects, evaluateClipTransition } from '../utils/clipEvaluation';
 
 interface ProgramMonitorProps {
   sequence: SequenceSettings;
@@ -23,12 +27,19 @@ interface ProgramMonitorProps {
   playbackRate: number;
   inPoint: number | null;
   outPoint: number | null;
+  selectedClipIds: string[];
+  proxyEnabled?: boolean;
+  mediaReloadKey?: number;
   onTogglePlay: () => void;
   onSeek: (time: number) => void;
   onStepFrame: (deltaFrames: number) => void;
   onSetIn: () => void;
   onSetOut: () => void;
   onAddMarker: () => void;
+  onSelectClip: (clipId: string) => void;
+  onUpdateClipEffects: (clipId: string, patch: Partial<ClipEffects>) => void;
+  onUpdateClipText: (clipId: string, patch: Partial<TextStyle>) => void;
+  onCaptureHistory: () => void;
 }
 
 export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
@@ -42,16 +53,30 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   playbackRate,
   inPoint,
   outPoint,
+  selectedClipIds,
+  proxyEnabled = false,
+  mediaReloadKey = 0,
   onTogglePlay,
   onSeek,
   onStepFrame,
   onSetIn,
   onSetOut,
   onAddMarker,
+  onSelectClip,
+  onUpdateClipEffects,
+  onUpdateClipText,
+  onCaptureHistory,
 }) => {
   const stageRef = useRef<HTMLDivElement>(null);
-  const [stageSize, setStageSize] = useState({ w: 640, h: 360 });
+  const selectionBoxRef = useRef<HTMLDivElement>(null);
+  const textEditRef = useRef<HTMLTextAreaElement>(null);
+  const [fitSize, setFitSize] = useState({ w: 640, h: 360 });
+  const [previewZoom, setPreviewZoom] = useState<number>(1);
+  const [showOverflow, setShowOverflow] = useState<boolean>(true);
   const [showSafeMargins, setShowSafeMargins] = useState(false);
+  const [dragGuides, setDragGuides] = useState<{ snapX: boolean; snapY: boolean } | null>(null);
+  const [editingTextClipId, setEditingTextClipId] = useState<string | null>(null);
+  const [editingDraft, setEditingDraft] = useState<string>('');
 
   // Video & Audio element refs keyed by clip.id
   const mediaElsRef = useRef<Map<string, HTMLMediaElement>>(new Map());
@@ -69,13 +94,18 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
         h = padH;
         w = h * ratio;
       }
-      setStageSize({ w: Math.floor(w), h: Math.floor(h) });
+      setFitSize({ w: Math.floor(w), h: Math.floor(h) });
     };
     updateSize();
     const ro = new ResizeObserver(updateSize);
     if (stageRef.current) ro.observe(stageRef.current);
     return () => ro.disconnect();
   }, [sequence.width, sequence.height]);
+
+  const stageSize = {
+    w: Math.max(60, Math.round(fitSize.w * previewZoom)),
+    h: Math.max(60, Math.round(fitSize.h * previewZoom)),
+  };
 
   const trackMap = new Map(tracks.map((t) => [t.id, t]));
   const anyAudioSolo = tracks.some((t) => t.type === 'audio' && t.solo);
@@ -129,9 +159,10 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       }
 
       const mutedBySolo = tr?.type === 'video' && anyAudioSolo;
+      const evalEf = evaluateClipEffects(clip, localElapsed);
       const effMuted = Boolean(clip.effects.muted || tr?.muted || mutedBySolo || playbackRate < 0);
       el.muted = effMuted;
-      el.volume = Math.min(1, Math.max(0, ((clip.effects.volume ?? 100) / 100) * fadeMul));
+      el.volume = Math.min(1, Math.max(0, ((evalEf.volume ?? 100) / 100) * fadeMul));
 
       const rate = Math.max(0.25, Math.min(4, Math.abs(playbackRate) * speed));
       if (Math.abs(el.playbackRate - rate) > 0.01) {
@@ -160,70 +191,370 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
 
   const scaleFactorX = stageSize.w / sequence.width;
   const scaleFactorY = stageSize.h / sequence.height;
+  const isVertical = sequence.height > sequence.width;
+
+  const startDragVisualClip = (e: React.MouseEvent, clip: TimelineClip) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    onSelectClip(clip.id);
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const origPosX = clip.effects.posX;
+    const origPosY = clip.effects.posY;
+    let moved = false;
+
+    const onMove = (ev: MouseEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!moved && Math.hypot(dx, dy) > 3) {
+        moved = true;
+        onCaptureHistory();
+      }
+      if (!moved) return;
+      let nextX = Math.round(origPosX + dx / scaleFactorX);
+      let nextY = Math.round(origPosY + dy / scaleFactorY);
+      const snapX = !ev.shiftKey && Math.abs(nextX) <= 8;
+      const snapY = !ev.shiftKey && Math.abs(nextY) <= 8;
+      if (snapX) nextX = 0;
+      if (snapY) nextY = 0;
+      setDragGuides({ snapX, snapY });
+      onUpdateClipEffects(clip.id, {
+        posX: Math.max(-3840, Math.min(3840, nextX)),
+        posY: Math.max(-3840, Math.min(3840, nextY)),
+      });
+    };
+    const onUp = () => {
+      setDragGuides(null);
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const startScaleVisualClip = (e: React.MouseEvent, clip: TimelineClip) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    onCaptureHistory();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const origScale = clip.effects.scale;
+
+    const onMove = (ev: MouseEvent) => {
+      const delta = (ev.clientX - startX + (ev.clientY - startY)) * 0.45;
+      const nextScale = Math.round(Math.max(10, Math.min(400, origScale + delta)));
+      onUpdateClipEffects(clip.id, { scale: nextScale });
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const startCornerScaleVisualClip = (e: React.MouseEvent, clip: TimelineClip) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+    const boxEl = selectionBoxRef.current;
+    if (!boxEl) {
+      startScaleVisualClip(e, clip);
+      return;
+    }
+    onCaptureHistory();
+    const rect = boxEl.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const startDist = Math.max(10, Math.hypot(e.clientX - cx, e.clientY - cy));
+    const origScale = clip.effects.scale;
+
+    const onMove = (ev: MouseEvent) => {
+      const curDist = Math.hypot(ev.clientX - cx, ev.clientY - cy);
+      const nextScale = Math.round(Math.max(10, Math.min(400, origScale * (curDist / startDist))));
+      onUpdateClipEffects(clip.id, { scale: nextScale });
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const getVisualClipBaseBox = (clip: TimelineClip) => {
+    const asset = assets[clip.assetId];
+    const stageRatio = stageSize.w / stageSize.h;
+    const assetRatio =
+      asset && asset.width > 0 && asset.height > 0 ? asset.width / asset.height : stageRatio;
+    if (assetRatio > stageRatio) {
+      return { baseW: stageSize.w, baseH: stageSize.w / assetRatio };
+    }
+    return { baseW: stageSize.h * assetRatio, baseH: stageSize.h };
+  };
+
+  const selectedVisibleClip =
+    selectedClipIds.length === 1
+      ? activeVisualClips.find((c) => c.id === selectedClipIds[0]) || null
+      : null;
+
+  const usingProxyNow =
+    proxyEnabled &&
+    activeVisualClips.some((c) => c.type === 'video' && Boolean(assets[c.assetId]?.proxyUrl));
+
+  const selectedVisualInfo = (() => {
+    if (!selectedVisibleClip || isPlaying || selectedVisibleClip.type === 'text') return null;
+    const localElapsed = Math.max(0, playhead - selectedVisibleClip.startTime);
+    const ef = evaluateClipEffects(selectedVisibleClip, localElapsed);
+    const trFx = evaluateClipTransition(selectedVisibleClip, localElapsed, sequence.width);
+    const { baseW, baseH } = getVisualClipBaseBox(selectedVisibleClip);
+    const boxW = baseW * (ef.scale / 100);
+    const boxH = baseH * (ef.scale / 100);
+    const centerX = stageSize.w / 2 + (ef.posX + trFx.slideX) * scaleFactorX;
+    const centerY = stageSize.h / 2 + ef.posY * scaleFactorY;
+    const fillScale = Math.min(
+      400,
+      Math.max(100, Math.round(Math.max(stageSize.w / baseW, stageSize.h / baseH) * 100))
+    );
+    return {
+      clip: selectedVisibleClip,
+      ef,
+      boxW,
+      boxH,
+      left: centerX - boxW / 2,
+      top: centerY - boxH / 2,
+      fillScale,
+    };
+  })();
+
+  const overflowVisible = showOverflow && !isPlaying;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      <div className="monitor-stage" ref={stageRef}>
+      <div style={{ position: 'relative', flex: 1, display: 'flex', overflow: 'hidden' }}>
         <div
-          className="monitor-canvas-frame"
-          style={{ width: stageSize.w, height: stageSize.h }}
+          className="monitor-stage"
+          ref={stageRef}
+          onWheel={(e) => {
+            if (e.ctrlKey || e.metaKey) {
+              e.preventDefault();
+              const delta = e.deltaY < 0 ? 0.1 : -0.1;
+              setPreviewZoom((z) => Math.max(0.25, Math.min(2, Number((z + delta).toFixed(2)))));
+            }
+          }}
         >
+          <div
+            style={{
+              position: 'relative',
+              width: stageSize.w,
+              height: stageSize.h,
+              flexShrink: 0,
+              margin: 'auto',
+            }}
+          >
+            <div
+              className="monitor-canvas-frame"
+              style={{
+                width: stageSize.w,
+                height: stageSize.h,
+                overflow: overflowVisible ? 'visible' : 'hidden',
+              }}
+            >
           {activeVisualClips.map((clip, zIdx) => {
-            const ef = clip.effects;
-            const tx = ef.posX * scaleFactorX;
+            const localElapsed = Math.max(0, playhead - clip.startTime);
+            const ef = evaluateClipEffects(clip, localElapsed);
+            const trFx = evaluateClipTransition(clip, localElapsed, sequence.width);
+            const tx = (ef.posX + trFx.slideX) * scaleFactorX;
             const ty = ef.posY * scaleFactorY;
             const transform = `translate(${tx}px, ${ty}px) scale(${ef.scale / 100}) rotate(${ef.rotation}deg)`;
             const filter = `brightness(${ef.brightness}%) contrast(${ef.contrast}%) saturate(${ef.saturation}%) hue-rotate(${ef.hue}deg)`;
-            const opacity = ef.opacity / 100;
+            const opacity = Math.max(0, Math.min(1, (ef.opacity / 100) * trFx.opacityMul));
+            const isSelected = selectedClipIds.includes(clip.id);
 
-            if (clip.type === 'text') {
-              const txt = clip.textStyle;
-              return (
+            const dipLayer =
+              trFx.dipColor && trFx.dipAmount > 0.005 ? (
                 <div
-                  key={clip.id}
+                  key={`${clip.id}_dip`}
                   style={{
                     position: 'absolute',
                     inset: 0,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
+                    background: trFx.dipColor,
+                    opacity: trFx.dipAmount,
+                    zIndex: zIdx + 1.5,
                     pointerEvents: 'none',
-                    zIndex: zIdx + 1,
-                    opacity,
-                    transform,
                   }}
-                >
+                />
+              ) : null;
+
+            if (clip.type === 'text') {
+              const txt = clip.textStyle;
+              const isEditingThis = editingTextClipId === clip.id && !isPlaying;
+              const fontSizePx = Math.max(10, (txt?.fontSize || 64) * scaleFactorY);
+              const lines = (isEditingThis ? editingDraft : txt?.content || 'Title').split('\n');
+              const longestLineLen = lines.reduce((m, l) => Math.max(m, l.length), 6);
+              return (
+                <React.Fragment key={clip.id}>
                   <div
                     style={{
-                      fontSize: Math.max(10, (txt?.fontSize || 64) * scaleFactorY),
-                      color: txt?.color || '#ffffff',
-                      fontWeight: txt?.fontWeight || 'bold',
-                      background: txt?.bgEnabled
-                        ? `${txt.bgColor || '#000000'}a6`
-                        : 'transparent',
-                      padding: txt?.bgEnabled ? `${6 * scaleFactorY}px ${16 * scaleFactorX}px` : 0,
-                      borderRadius: 4,
-                      textShadow: '0 2px 6px rgba(0,0,0,0.85)',
-                      whiteSpace: 'pre-wrap',
-                      textAlign: 'center',
-                      lineHeight: 1.25,
+                      position: 'absolute',
+                      inset: 0,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      pointerEvents: 'none',
+                      zIndex: isEditingThis ? 70 : zIdx + 1,
+                      opacity,
+                      transform,
                     }}
                   >
-                    {txt?.content || 'Title'}
+                    {isEditingThis ? (
+                      <textarea
+                        ref={textEditRef}
+                        autoFocus
+                        value={editingDraft}
+                        rows={Math.max(1, lines.length)}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setEditingDraft(val);
+                          onUpdateClipText(clip.id, { content: val });
+                        }}
+                        onKeyDown={(e) => {
+                          e.stopPropagation();
+                          if (e.key === 'Escape' || ((e.metaKey || e.ctrlKey) && e.key === 'Enter')) {
+                            e.preventDefault();
+                            setEditingTextClipId(null);
+                          }
+                        }}
+                        onBlur={() => setEditingTextClipId(null)}
+                        style={{
+                          fontSize: fontSizePx,
+                          color: txt?.color || '#ffffff',
+                          fontWeight: txt?.fontWeight || 'bold',
+                          fontFamily: 'inherit',
+                          background: txt?.bgEnabled
+                            ? `${txt.bgColor || '#000000'}c8`
+                            : 'rgba(0, 0, 0, 0.35)',
+                          padding: txt?.bgEnabled
+                            ? `${6 * scaleFactorY}px ${16 * scaleFactorX}px`
+                            : `${4 * scaleFactorY}px ${10 * scaleFactorX}px`,
+                          borderRadius: 4,
+                          textShadow: '0 2px 6px rgba(0,0,0,0.85)',
+                          textAlign: 'center',
+                          lineHeight: 1.25,
+                          pointerEvents: 'auto',
+                          outline: '2px solid #38bdf8',
+                          outlineOffset: 3,
+                          border: 'none',
+                          resize: 'none',
+                          overflow: 'hidden',
+                          width: Math.min(stageSize.w * 0.92, Math.max(140, longestLineLen * fontSizePx * 0.65 + 48)),
+                          minWidth: 120,
+                        }}
+                      />
+                    ) : (
+                      <div
+                        onMouseDown={(e) => startDragVisualClip(e, clip)}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          onSelectClip(clip.id);
+                          onCaptureHistory();
+                          setEditingDraft(txt?.content || '');
+                          setEditingTextClipId(clip.id);
+                          window.setTimeout(() => {
+                            textEditRef.current?.focus();
+                            textEditRef.current?.select();
+                          }, 0);
+                        }}
+                        title="คลิกและลากเพื่อย้ายตำแหน่ง · ดับเบิ้ลคลิกเพื่อแก้ไขข้อความ"
+                        style={{
+                          fontSize: fontSizePx,
+                          color: txt?.color || '#ffffff',
+                          fontWeight: txt?.fontWeight || 'bold',
+                          background: txt?.bgEnabled
+                            ? `${txt.bgColor || '#000000'}a6`
+                            : 'transparent',
+                          padding: txt?.bgEnabled ? `${6 * scaleFactorY}px ${16 * scaleFactorX}px` : 0,
+                          borderRadius: 4,
+                          textShadow: '0 2px 6px rgba(0,0,0,0.85)',
+                          whiteSpace: 'pre-wrap',
+                          textAlign: 'center',
+                          lineHeight: 1.25,
+                          pointerEvents: 'auto',
+                          cursor: 'move',
+                          outline: isSelected ? '1.5px dashed var(--accent)' : 'none',
+                          outlineOffset: 4,
+                        }}
+                      >
+                        {txt?.content || 'Title'}
+                      </div>
+                    )}
                   </div>
-                </div>
+                  {dipLayer}
+                </React.Fragment>
               );
             }
 
             const asset = assets[clip.assetId];
             if (!asset) return null;
+            const baseUrl =
+              clip.type === 'video' && proxyEnabled && asset.proxyUrl
+                ? asset.proxyUrl
+                : asset.streamUrl;
+            const mediaSrc =
+              mediaReloadKey > 0
+                ? `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}_r=${mediaReloadKey}`
+                : baseUrl;
 
             if (clip.type === 'image') {
               return (
-                <img
-                  key={clip.id}
-                  src={asset.streamUrl}
-                  alt={clip.name}
+                <React.Fragment key={`${clip.id}_${mediaReloadKey}`}>
+                  <img
+                    src={mediaSrc}
+                    alt={clip.name}
+                    draggable={false}
+                    onMouseDown={(e) => startDragVisualClip(e, clip)}
+                    style={{
+                      position: 'absolute',
+                      inset: 0,
+                      width: '100%',
+                      height: '100%',
+                      objectFit: 'contain',
+                      zIndex: zIdx + 1,
+                      opacity,
+                      transform,
+                      filter,
+                      cursor: 'move',
+                    }}
+                  />
+                  {dipLayer}
+                </React.Fragment>
+              );
+            }
+
+            return (
+              <React.Fragment key={`${clip.id}_${mediaReloadKey}_${proxyEnabled && asset.proxyUrl ? 'px' : 'orig'}`}>
+                <video
+                  ref={(el) => {
+                    if (el) mediaElsRef.current.set(clip.id, el);
+                    else mediaElsRef.current.delete(clip.id);
+                  }}
+                  src={mediaSrc}
+                  playsInline
+                  preload="auto"
+                  onMouseDown={(e) => startDragVisualClip(e, clip)}
+                  onLoadedMetadata={(e) => {
+                    const el = e.currentTarget;
+                    const speed = clip.effects.speed || 1;
+                    const desiredTime = Math.max(0, clip.sourceStart + (playhead - clip.startTime) * speed);
+                    try {
+                      if (Number.isFinite(desiredTime)) el.currentTime = desiredTime;
+                    } catch {}
+                    if (isPlaying && playbackRate > 0) {
+                      el.play().catch(() => {});
+                    }
+                  }}
                   style={{
                     position: 'absolute',
                     inset: 0,
@@ -234,33 +565,11 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                     opacity,
                     transform,
                     filter,
+                    cursor: isSelected ? 'move' : 'default',
                   }}
                 />
-              );
-            }
-
-            return (
-              <video
-                key={clip.id}
-                ref={(el) => {
-                  if (el) mediaElsRef.current.set(clip.id, el);
-                  else mediaElsRef.current.delete(clip.id);
-                }}
-                src={asset.streamUrl}
-                playsInline
-                preload="auto"
-                style={{
-                  position: 'absolute',
-                  inset: 0,
-                  width: '100%',
-                  height: '100%',
-                  objectFit: 'contain',
-                  zIndex: zIdx + 1,
-                  opacity,
-                  transform,
-                  filter,
-                }}
-              />
+                {dipLayer}
+              </React.Fragment>
             );
           })}
 
@@ -268,41 +577,139 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
           {activeAudioClips.map((clip) => {
             const asset = assets[clip.assetId];
             if (!asset) return null;
+            const mediaSrc =
+              mediaReloadKey > 0
+                ? `${asset.streamUrl}${asset.streamUrl.includes('?') ? '&' : '?'}_r=${mediaReloadKey}`
+                : asset.streamUrl;
             return (
               <audio
-                key={clip.id}
+                key={`${clip.id}_${mediaReloadKey}`}
                 ref={(el) => {
                   if (el) mediaElsRef.current.set(clip.id, el);
                   else mediaElsRef.current.delete(clip.id);
                 }}
-                src={asset.streamUrl}
+                src={mediaSrc}
                 preload="auto"
+                onLoadedMetadata={(e) => {
+                  const el = e.currentTarget;
+                  const speed = clip.effects.speed || 1;
+                  const desiredTime = Math.max(0, clip.sourceStart + (playhead - clip.startTime) * speed);
+                  try {
+                    if (Number.isFinite(desiredTime)) el.currentTime = desiredTime;
+                  } catch {}
+                  if (isPlaying && playbackRate > 0) {
+                    el.play().catch(() => {});
+                  }
+                }}
               />
             );
           })}
 
-          {/* Safe Margins Overlay */}
+          {/* Safe Margins Overlay (9:16 Shopee/TikTok vs 16:9 YouTube) */}
           {showSafeMargins && (
-            <>
-              <div
-                style={{
-                  position: 'absolute',
-                  inset: '5%',
-                  border: '1px dashed rgba(255,255,255,0.4)',
-                  pointerEvents: 'none',
-                  zIndex: 50,
-                }}
-              />
-              <div
-                style={{
-                  position: 'absolute',
-                  inset: '10%',
-                  border: '1px dashed rgba(45,140,235,0.55)',
-                  pointerEvents: 'none',
-                  zIndex: 50,
-                }}
-              />
-            </>
+            isVertical ? (
+              <>
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    height: '12%',
+                    background: 'rgba(239, 68, 68, 0.16)',
+                    borderBottom: '1px dashed rgba(248, 113, 113, 0.7)',
+                    pointerEvents: 'none',
+                    zIndex: 50,
+                  }}
+                />
+                <div
+                  style={{
+                    position: 'absolute',
+                    bottom: 0,
+                    left: 0,
+                    right: 0,
+                    height: '35%',
+                    background: 'rgba(239, 68, 68, 0.2)',
+                    borderTop: '1px dashed rgba(248, 113, 113, 0.85)',
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    justifyContent: 'center',
+                    paddingTop: 4,
+                    fontSize: 9.5,
+                    color: '#fecaca',
+                    pointerEvents: 'none',
+                    zIndex: 50,
+                  }}
+                >
+                  พื้นที่ปุ่มตะกร้า Shopee / แคปชั่น TikTok (35%)
+                </div>
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: '12%',
+                    bottom: '35%',
+                    right: 0,
+                    width: '15%',
+                    background: 'rgba(239, 68, 68, 0.14)',
+                    borderLeft: '1px dashed rgba(248, 113, 113, 0.6)',
+                    pointerEvents: 'none',
+                    zIndex: 50,
+                  }}
+                />
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: '14%',
+                    bottom: '37%',
+                    left: '6%',
+                    right: '17%',
+                    border: '1px dashed rgba(74, 222, 128, 0.75)',
+                    pointerEvents: 'none',
+                    zIndex: 50,
+                  }}
+                />
+              </>
+            ) : (
+              <>
+                <div
+                  style={{
+                    position: 'absolute',
+                    inset: '5%',
+                    border: '1px dashed rgba(255,255,255,0.4)',
+                    pointerEvents: 'none',
+                    zIndex: 50,
+                  }}
+                />
+                <div
+                  style={{
+                    position: 'absolute',
+                    inset: '10%',
+                    border: '1px dashed rgba(45,140,235,0.6)',
+                    pointerEvents: 'none',
+                    zIndex: 50,
+                  }}
+                />
+                <div
+                  style={{
+                    position: 'absolute',
+                    left: '10%',
+                    right: '10%',
+                    bottom: '8%',
+                    height: '14%',
+                    border: '1px dashed rgba(74, 222, 128, 0.65)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: 9.5,
+                    color: 'rgba(187, 247, 208, 0.85)',
+                    pointerEvents: 'none',
+                    zIndex: 50,
+                  }}
+                >
+                  YouTube Subtitle Safe Zone
+                </div>
+              </>
+            )
           )}
 
           {activeVisualClips.length === 0 && (
@@ -321,7 +728,161 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
               Program Monitor ({sequence.width}×{sequence.height})
             </div>
           )}
+            {/* Dimmed overflow matte outside export frame */}
+            {overflowVisible && (
+              <div
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  boxShadow: '0 0 0 9999px rgba(10, 10, 10, 0.74)',
+                  border: '1px solid rgba(255, 255, 255, 0.35)',
+                  pointerEvents: 'none',
+                  zIndex: 45,
+                }}
+              />
+            )}
+          </div>
+
+          {/* Center snap guides while dragging */}
+          {dragGuides?.snapX && (
+            <div
+              style={{
+                position: 'absolute',
+                top: 0,
+                bottom: 0,
+                left: '50%',
+                width: 1,
+                background: 'rgba(56, 189, 248, 0.85)',
+                pointerEvents: 'none',
+                zIndex: 54,
+              }}
+            />
+          )}
+          {dragGuides?.snapY && (
+            <div
+              style={{
+                position: 'absolute',
+                left: 0,
+                right: 0,
+                top: '50%',
+                height: 1,
+                background: 'rgba(56, 189, 248, 0.85)',
+                pointerEvents: 'none',
+                zIndex: 54,
+              }}
+            />
+          )}
+
+          {/* Interactive Transform Bounding Box + Corner Resize Handles */}
+          {selectedVisualInfo && (
+            <div
+              ref={selectionBoxRef}
+              className="monitor-transform-box"
+              style={{
+                left: selectedVisualInfo.left,
+                top: selectedVisualInfo.top,
+                width: selectedVisualInfo.boxW,
+                height: selectedVisualInfo.boxH,
+                transform: `rotate(${selectedVisualInfo.ef.rotation}deg)`,
+              }}
+            >
+              {(
+                [
+                  { key: 'nw', className: 'corner-nw', cursor: 'nwse-resize' },
+                  { key: 'ne', className: 'corner-ne', cursor: 'nesw-resize' },
+                  { key: 'sw', className: 'corner-sw', cursor: 'nesw-resize' },
+                  { key: 'se', className: 'corner-se', cursor: 'nwse-resize' },
+                ] as const
+              ).map((corner) => (
+                <div
+                  key={corner.key}
+                  className={`monitor-corner-handle ${corner.className}`}
+                  style={{ cursor: corner.cursor }}
+                  onMouseDown={(e) => startCornerScaleVisualClip(e, selectedVisualInfo.clip)}
+                  title="ลากมุมเพื่อย่อ/ขยายคลิป"
+                />
+              ))}
+            </div>
+          )}
+          </div>
         </div>
+
+        {/* Direct-manipulation HUD bar for selected visible clip */}
+        {selectedVisibleClip && !isPlaying && (
+          <div className="monitor-direct-hud">
+            <span>
+              {selectedVisibleClip.name.slice(0, 18)} · X:{Math.round(selectedVisibleClip.effects.posX)} Y:
+              {Math.round(selectedVisibleClip.effects.posY)} · {Math.round(selectedVisibleClip.effects.scale)}%
+            </span>
+            {selectedVisualInfo && selectedVisualInfo.fillScale > 102 && (
+              <>
+                <button
+                  className="monitor-hud-btn"
+                  onClick={() => {
+                    onCaptureHistory();
+                    onUpdateClipEffects(selectedVisualInfo.clip.id, {
+                      scale: selectedVisualInfo.fillScale,
+                    });
+                  }}
+                  title={`ขยายให้เต็มเฟรม (${selectedVisualInfo.fillScale}%)`}
+                >
+                  Fill {selectedVisualInfo.fillScale}%
+                </button>
+                <button
+                  className="monitor-hud-btn"
+                  onClick={() => {
+                    onCaptureHistory();
+                    onUpdateClipEffects(selectedVisualInfo.clip.id, { scale: 100 });
+                  }}
+                  title="ย่อให้พอดีเฟรม (100%)"
+                >
+                  Fit
+                </button>
+              </>
+            )}
+            {(selectedVisibleClip.effects.posX !== 0 ||
+              selectedVisibleClip.effects.posY !== 0 ||
+              selectedVisibleClip.effects.scale !== 100) && (
+              <button
+                className="monitor-hud-btn"
+                onClick={() => {
+                  onCaptureHistory();
+                  onUpdateClipEffects(selectedVisibleClip.id, { posX: 0, posY: 0, scale: 100 });
+                }}
+                title="รีเซ็ตตำแหน่งและขนาด"
+              >
+                Reset
+              </button>
+            )}
+            <button
+              className="monitor-scale-handle"
+              onMouseDown={(e) => startScaleVisualClip(e, selectedVisibleClip)}
+              title="กดค้างแล้วลากเพื่อย่อ/ขยาย Scale"
+            >
+              ⤡ Scale
+            </button>
+          </div>
+        )}
+
+        {/* Proxy active badge */}
+        {usingProxyNow && (
+          <div
+            style={{
+              position: 'absolute',
+              top: 10,
+              left: 14,
+              background: 'rgba(34, 197, 94, 0.85)',
+              color: '#052e16',
+              padding: '2px 7px',
+              borderRadius: 4,
+              fontSize: 10,
+              fontWeight: 700,
+              letterSpacing: 0.3,
+            }}
+          >
+            PROXY 720p
+          </div>
+        )}
 
         {/* Shuttle speed badge */}
         {isPlaying && playbackRate !== 1 && (
@@ -393,7 +954,56 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
           </button>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <div className="monitor-zoom-controls" title="ย่อ/ขยายกรอบพรีวิว (หรือ Ctrl/⌘ + Scroll)">
+            <button
+              className="btn-icon"
+              onClick={() => setPreviewZoom((z) => Math.max(0.25, Number((z - 0.15).toFixed(2))))}
+              title="ย่อกรอบพรีวิว"
+              style={{ width: 24, height: 24 }}
+            >
+              <ZoomOut size={13} />
+            </button>
+            <select
+              className="monitor-zoom-select"
+              value={
+                [0.35, 0.5, 0.75, 1, 1.25, 1.5, 2].includes(previewZoom)
+                  ? String(previewZoom)
+                  : 'custom'
+              }
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                if (!Number.isNaN(v)) setPreviewZoom(v);
+              }}
+              title="ขนาดกรอบพรีวิว"
+            >
+              {![0.35, 0.5, 0.75, 1, 1.25, 1.5, 2].includes(previewZoom) && (
+                <option value="custom">{Math.round(previewZoom * 100)}%</option>
+              )}
+              <option value="0.35">35%</option>
+              <option value="0.5">50%</option>
+              <option value="0.75">75%</option>
+              <option value="1">Fit</option>
+              <option value="1.25">125%</option>
+              <option value="1.5">150%</option>
+              <option value="2">200%</option>
+            </select>
+            <button
+              className="btn-icon"
+              onClick={() => setPreviewZoom((z) => Math.min(2, Number((z + 0.15).toFixed(2))))}
+              title="ขยายกรอบพรีวิว"
+              style={{ width: 24, height: 24 }}
+            >
+              <ZoomIn size={13} />
+            </button>
+          </div>
+          <button
+            className={`btn-icon ${showOverflow ? 'active' : ''}`}
+            onClick={() => setShowOverflow((v) => !v)}
+            title="แสดง/ซ่อนส่วนของคลิปที่ล้นนอกกรอบ Export"
+          >
+            <Scan size={14} />
+          </button>
           <button
             className={`btn-icon ${showSafeMargins ? 'active' : ''}`}
             onClick={() => setShowSafeMargins((v) => !v)}

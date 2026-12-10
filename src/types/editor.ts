@@ -1,7 +1,38 @@
 export type MediaType = 'video' | 'audio' | 'image';
 export type ClipType = 'video' | 'audio' | 'image' | 'text';
 export type TrackType = 'video' | 'audio';
-export type EditorTool = 'select' | 'razor' | 'text';
+export type EditorTool = 'select' | 'razor' | 'track-forward' | 'text';
+
+export type TransitionType =
+  | 'none'
+  | 'dissolve'
+  | 'fade-black'
+  | 'fade-white'
+  | 'slide-left'
+  | 'slide-right';
+
+export interface ClipTransition {
+  type: TransitionType;
+  duration: number; // seconds
+}
+
+export type KeyframeProperty = 'posX' | 'posY' | 'scale' | 'opacity' | 'volume';
+
+export interface Keyframe {
+  time: number; // seconds relative to clip startTime
+  value: number;
+}
+
+export type ClipKeyframes = Partial<Record<KeyframeProperty, Keyframe[]>>;
+
+export interface TextStylePreset {
+  id: string;
+  name: string;
+  posX: number;
+  posY: number;
+  textStyle: TextStyle;
+  builtIn?: boolean;
+}
 
 export interface MediaAsset {
   id: string;
@@ -17,6 +48,7 @@ export interface MediaAsset {
   size: number;
   thumbUrl: string | null;
   streamUrl: string;
+  proxyUrl?: string | null;
 }
 
 export interface ClipEffects {
@@ -56,8 +88,12 @@ export interface TimelineClip {
   sourceStart: number;  // source media in-point in seconds
   sourceDuration: number; // total source media duration in seconds
   enabled: boolean;
+  linkId?: string; // shared ID linking video + audio clips together
   effects: ClipEffects;
   textStyle?: TextStyle;
+  transitionIn?: ClipTransition;
+  transitionOut?: ClipTransition;
+  keyframes?: ClipKeyframes;
 }
 
 export interface Track {
@@ -75,6 +111,12 @@ export interface Marker {
   time: number;
   label: string;
   color: string;
+}
+
+export interface TimelineGap {
+  trackId: string;
+  startTime: number;
+  endTime: number;
 }
 
 export interface SequenceSettings {

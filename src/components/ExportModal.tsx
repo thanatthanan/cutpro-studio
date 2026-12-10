@@ -1,7 +1,41 @@
-import React, { useEffect, useState } from 'react';
-import { X, FolderOpen, Download, CheckCircle2, AlertCircle, ExternalLink } from 'lucide-react';
+import React, { useState } from 'react';
+import { X, FolderOpen, Download, CheckCircle2, AlertCircle, ExternalLink, Minimize2 } from 'lucide-react';
 import { MediaAsset, SequenceSettings, TimelineClip, Track } from '../types/editor';
 import { formatTimecode } from '../utils/timecode';
+
+export interface ExportJobState {
+  jobId: string | null;
+  status: 'idle' | 'running' | 'done' | 'error' | 'cancelled';
+  progress: number;
+  elapsedSec: number;
+  filename: string;
+  codec: string;
+  outputPath: string;
+  errorMsg: string;
+}
+
+export const INITIAL_EXPORT_JOB: ExportJobState = {
+  jobId: null,
+  status: 'idle',
+  progress: 0,
+  elapsedSec: 0,
+  filename: '',
+  codec: 'h264_videotoolbox',
+  outputPath: '',
+  errorMsg: '',
+};
+
+export interface ExportRequestSettings {
+  width: number;
+  height: number;
+  fps: number;
+  codec: string;
+  bitrate: string;
+  filename: string;
+  outputDir: string;
+  rangeStart: number;
+  rangeEnd: number;
+}
 
 interface ExportModalProps {
   sequence: SequenceSettings;
@@ -12,6 +46,10 @@ interface ExportModalProps {
   outPoint: number | null;
   timelineDuration: number;
   defaultExportDir: string;
+  exportJob: ExportJobState;
+  onStartExport: (settings: ExportRequestSettings) => Promise<void>;
+  onCancelExport: () => Promise<void>;
+  onRevealExport: () => Promise<void>;
   onClose: () => void;
 }
 
@@ -25,52 +63,30 @@ const PRESETS = [
 
 export const ExportModal: React.FC<ExportModalProps> = ({
   sequence,
-  tracks,
   clips,
-  assets,
   inPoint,
   outPoint,
   timelineDuration,
   defaultExportDir,
+  exportJob,
+  onStartExport,
+  onCancelExport,
+  onRevealExport,
   onClose,
 }) => {
   const initialPreset = sequence.height > sequence.width ? 'vertical_vt' : '1080p_vt';
   const [presetId, setPresetId] = useState(initialPreset);
-  const [filename, setFilename] = useState(`${sequence.name.replace(/\s+/g, '_')}_Export`);
+  const [filename, setFilename] = useState(
+    exportJob.filename || `${sequence.name.replace(/\s+/g, '_')}_Export`
+  );
   const [outputDir, setOutputDir] = useState(defaultExportDir);
   const [fps, setFps] = useState(sequence.fps || 30);
   const [useInOut, setUseInOut] = useState(inPoint !== null || outPoint !== null);
-
-  const [jobId, setJobId] = useState<string | null>(null);
-  const [status, setStatus] = useState<'idle' | 'running' | 'done' | 'error' | 'cancelled'>('idle');
-  const [progress, setProgress] = useState(0);
-  const [elapsedSec, setElapsedSec] = useState(0);
-  const [outputPath, setOutputPath] = useState('');
-  const [errorMsg, setErrorMsg] = useState('');
+  const [localError, setLocalError] = useState('');
 
   const preset = PRESETS.find((p) => p.id === presetId) || PRESETS[0];
-
-  useEffect(() => {
-    if (!jobId || status !== 'running') return;
-    const timer = window.setInterval(async () => {
-      try {
-        const res = await fetch(`/api/export/${jobId}`);
-        const data = await res.json();
-        setProgress(data.progress || 0);
-        setElapsedSec(data.elapsedSec || 0);
-        if (data.status === 'done') {
-          setStatus('done');
-          setOutputPath(data.outputPath);
-          window.clearInterval(timer);
-        } else if (data.status === 'error') {
-          setStatus('error');
-          setErrorMsg(data.error || 'เกิดข้อผิดพลาดระหว่าง Export');
-          window.clearInterval(timer);
-        }
-      } catch {}
-    }, 500);
-    return () => window.clearInterval(timer);
-  }, [jobId, status]);
+  const { status, progress, elapsedSec, outputPath, errorMsg } = exportJob;
+  const displayError = localError || errorMsg;
 
   const pickFolder = async () => {
     const res = await fetch('/api/pick-folder', { method: 'POST' });
@@ -78,72 +94,41 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     if (data.path) setOutputDir(data.path);
   };
 
-  const startExport = async () => {
+  const handleStart = async () => {
     if (clips.length === 0) {
-      setErrorMsg('ยังไม่มีคลิปบน Timeline');
-      setStatus('error');
+      setLocalError('ยังไม่มีคลิปบน Timeline');
       return;
     }
-    setStatus('running');
-    setProgress(0);
-    setErrorMsg('');
-
+    setLocalError('');
     const rangeStart = useInOut ? inPoint ?? 0 : 0;
     const rangeEnd = useInOut ? outPoint ?? timelineDuration : timelineDuration;
-
-    try {
-      const res = await fetch('/api/export', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          tracks,
-          clips,
-          assets,
-          settings: {
-            width: preset.width,
-            height: preset.height,
-            fps,
-            codec: preset.codec,
-            bitrate: preset.bitrate,
-            filename,
-            outputDir,
-            rangeStart,
-            rangeEnd,
-          },
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Export failed');
-      setJobId(data.jobId);
-      setOutputPath(data.outputPath);
-    } catch (err: unknown) {
-      setStatus('error');
-      setErrorMsg(err instanceof Error ? err.message : 'Export failed');
-    }
-  };
-
-  const cancelExport = async () => {
-    if (jobId) {
-      await fetch(`/api/export/${jobId}/cancel`, { method: 'POST' });
-    }
-    setStatus('cancelled');
-  };
-
-  const revealInFinder = async () => {
-    if (!outputPath) return;
-    await fetch('/api/reveal', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ filePath: outputPath }),
+    await onStartExport({
+      width: preset.width,
+      height: preset.height,
+      fps,
+      codec: preset.codec,
+      bitrate: preset.bitrate,
+      filename,
+      outputDir,
+      rangeStart,
+      rangeEnd,
     });
   };
 
   return (
-    <div className="modal-backdrop">
-      <div className="modal-card">
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <span>Export Media (FFmpeg + Apple VideoToolbox)</span>
-          <button className="btn-icon" onClick={onClose} disabled={status === 'running'}>
+          <button
+            className="btn-icon"
+            onClick={onClose}
+            title={
+              status === 'running'
+                ? 'ซ่อนหน้าต่าง (Export จะทำงานต่อและแสดงแถบความคืบหน้าด้านบน)'
+                : 'ปิดหน้าต่าง'
+            }
+          >
             <X size={16} />
           </button>
         </div>
@@ -228,7 +213,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 <span>
                   {progress === 0
                     ? `กำลังเตรียมข้อความ & แปลงสี HDR (${elapsedSec}s)...`
-                    : `กำลังเรนเดอร์ด้วย FFmpeg (${preset.codec}) · ${elapsedSec}s`}
+                    : `กำลังเรนเดอร์ด้วย FFmpeg (${exportJob.codec || preset.codec}) · ${elapsedSec}s`}
                 </span>
                 <b>{progress}%</b>
               </div>
@@ -241,6 +226,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                     transition: 'width 0.25s',
                   }}
                 />
+              </div>
+              <div style={{ marginTop: 6, fontSize: 10.5, color: 'var(--text-muted)' }}>
+                สามารถปิดหรือซ่อนหน้าต่างนี้ได้ แถบความคืบหน้าจะแสดงค้างไว้ด้านบนของโปรแกรมตลอดเวลา
               </div>
             </div>
           )}
@@ -267,14 +255,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   </div>
                 </div>
               </div>
-              <button className="btn btn-primary" onClick={revealInFinder}>
+              <button className="btn btn-primary" onClick={onRevealExport}>
                 <ExternalLink size={13} />
                 เปิดใน Finder
               </button>
             </div>
           )}
 
-          {status === 'error' && (
+          {(status === 'error' || Boolean(localError)) && (
             <div
               style={{
                 padding: 10,
@@ -288,22 +276,28 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               }}
             >
               <AlertCircle size={16} color="var(--danger)" style={{ flexShrink: 0 }} />
-              <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{errorMsg}</div>
+              <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{displayError}</div>
             </div>
           )}
         </div>
 
         <div className="modal-footer">
           {status === 'running' ? (
-            <button className="btn" onClick={cancelExport}>
-              ยกเลิก Export
-            </button>
+            <>
+              <button className="btn" onClick={onCancelExport}>
+                ยกเลิก Export
+              </button>
+              <button className="btn btn-primary" onClick={onClose}>
+                <Minimize2 size={13} />
+                ซ่อนหน้าต่าง (ทำต่อเบื้องหลัง)
+              </button>
+            </>
           ) : (
             <>
               <button className="btn" onClick={onClose}>
                 ปิด
               </button>
-              <button className="btn btn-primary" onClick={startExport}>
+              <button className="btn btn-primary" onClick={handleStart}>
                 <Download size={14} />
                 Export Video
               </button>

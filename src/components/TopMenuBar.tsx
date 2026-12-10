@@ -11,14 +11,32 @@ import {
   Upload,
   Keyboard,
   Film,
+  FileText,
   Smartphone,
   Monitor,
+  Zap,
+  Loader2,
+  CheckCircle2,
+  AlertCircle,
+  ExternalLink,
+  X,
 } from 'lucide-react';
 import { ProjectData, SequenceSettings } from '../types/editor';
+import { ExportJobState } from './ExportModal';
 
 interface TopMenuBarProps {
   sequence: SequenceSettings;
   currentProjectPath: string | null;
+  proxyEnabled: boolean;
+  proxyStatus: { running: boolean; completed: number; total: number; currentName: string } | null;
+  proxyReadyCount: number;
+  videoAssetCount: number;
+  exportJob: ExportJobState;
+  onCancelExport: () => void;
+  onRevealExport: () => void;
+  onDismissExportBar: () => void;
+  onToggleProxy: () => void;
+  onGenerateProxies: () => void;
   onChangeSequence: (seq: SequenceSettings) => void;
   onImportLocal: () => void;
   onAddText: () => void;
@@ -38,6 +56,16 @@ interface TopMenuBarProps {
 export const TopMenuBar: React.FC<TopMenuBarProps> = ({
   sequence,
   currentProjectPath,
+  proxyEnabled,
+  proxyStatus,
+  proxyReadyCount,
+  videoAssetCount,
+  exportJob,
+  onCancelExport,
+  onRevealExport,
+  onDismissExportBar,
+  onToggleProxy,
+  onGenerateProxies,
   onChangeSequence,
   onImportLocal,
   onAddText,
@@ -81,9 +109,18 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
   };
 
   const savedFileName = currentProjectPath ? currentProjectPath.split('/').pop() : null;
+  const showExportBar =
+    exportJob.status === 'running' || exportJob.status === 'done' || exportJob.status === 'error';
+  const exportFileName =
+    exportJob.outputPath
+      ? exportJob.outputPath.split('/').pop()
+      : exportJob.filename
+      ? `${exportJob.filename.replace(/\.mp4$/i, '')}.mp4`
+      : 'Export.mp4';
 
   return (
-    <header className="top-bar">
+    <>
+      <header className="top-bar">
       <div className="top-bar-left">
         <div className="brand-badge">
           <div className="brand-icon">Pr</div>
@@ -118,6 +155,30 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
       </div>
 
       <div className="top-bar-center">
+        <div
+          title={currentProjectPath ? `ไฟล์ที่กำลังเปิดอยู่: ${currentProjectPath}` : 'โปรเจกต์ใหม่ (ยังไม่ได้บันทึกไฟล์)'}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 5,
+            padding: '3px 9px',
+            borderRadius: 5,
+            background: savedFileName ? 'rgba(59, 130, 246, 0.14)' : 'rgba(255, 255, 255, 0.05)',
+            border: `1px solid ${savedFileName ? 'rgba(59, 130, 246, 0.35)' : '#2c2c2c'}`,
+            color: savedFileName ? '#93c5fd' : '#888',
+            fontSize: 11.5,
+            fontWeight: 500,
+            maxWidth: 260,
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          <FileText size={12} style={{ flexShrink: 0 }} />
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {savedFileName ?? 'ยังไม่บันทึก'}
+          </span>
+        </div>
         <Film size={13} color="#888" />
         <input
           value={sequence.name}
@@ -141,6 +202,34 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
           {isVertical ? <Smartphone size={13} /> : <Monitor size={13} />}
           {isVertical ? '9:16' : '16:9'}
         </button>
+
+        <button
+          className={`btn ${proxyEnabled ? 'btn-proxy-on' : ''}`}
+          onClick={onToggleProxy}
+          title={
+            proxyEnabled
+              ? `Proxy 720p เปิดอยู่ (${proxyReadyCount}/${videoAssetCount} ไฟล์พร้อม) — พรีวิวจาก SSD ลื่นๆ แต่ Export ใช้ไฟล์ 4K ต้นฉบับ`
+              : 'เปิด/ปิด โหมด Proxy 720p เพื่อพรีวิวไฟล์ 4K บน NAS ให้ลื่นขึ้น'
+          }
+          style={{ padding: '4px 8px', fontSize: 11 }}
+        >
+          <Zap size={12} />
+          Proxy {proxyEnabled ? 'ON' : 'OFF'}
+        </button>
+
+        {videoAssetCount > 0 && (
+          <button
+            className="btn-ghost btn"
+            onClick={onGenerateProxies}
+            disabled={Boolean(proxyStatus?.running)}
+            title="สร้างไฟล์ Proxy 720p ลงแคช SSD ในเครื่อง Mac สำหรับคลิปวิดีโอทั้งหมด"
+            style={{ padding: '3px 7px', fontSize: 10.5 }}
+          >
+            {proxyStatus?.running
+              ? `Proxy ${proxyStatus.completed}/${proxyStatus.total}...`
+              : `สร้าง Proxy (${proxyReadyCount}/${videoAssetCount})`}
+          </button>
+        )}
       </div>
 
       <div className="top-bar-right">
@@ -197,10 +286,107 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
         </button>
 
         <button className="btn btn-primary" onClick={onOpenExport} title="Export Media (⌘M)">
-          <Download size={14} />
-          Export (⌘M)
+          {exportJob.status === 'running' ? (
+            <>
+              <Loader2 size={14} className="spin-icon" />
+              Export {exportJob.progress}%
+            </>
+          ) : exportJob.status === 'done' ? (
+            <>
+              <CheckCircle2 size={14} />
+              Export เสร็จ
+            </>
+          ) : (
+            <>
+              <Download size={14} />
+              Export (⌘M)
+            </>
+          )}
         </button>
       </div>
     </header>
+
+    {showExportBar && (
+      <div className={`export-top-bar status-${exportJob.status}`}>
+        {exportJob.status === 'running' && (
+          <>
+            <div className="export-top-bar-info">
+              <Loader2 size={13} className="spin-icon" color="var(--accent-hover)" />
+              <span className="export-top-bar-title">
+                กำลัง Export: <b>{exportFileName}</b>
+              </span>
+              <span className="export-top-bar-meta">
+                {exportJob.progress === 0
+                  ? `กำลังเตรียมเรนเดอร์ (${exportJob.elapsedSec}s)...`
+                  : `${exportJob.codec} · ${exportJob.elapsedSec}s`}
+              </span>
+            </div>
+            <div className="export-top-progress-track">
+              <div
+                className="export-top-progress-fill"
+                style={{ width: `${Math.max(2, exportJob.progress)}%` }}
+              />
+            </div>
+            <div className="export-top-bar-actions">
+              <span className="export-top-bar-pct">{exportJob.progress}%</span>
+              <button className="btn" style={{ padding: '2px 8px', fontSize: 10.5 }} onClick={onOpenExport}>
+                รายละเอียด
+              </button>
+              <button className="btn" style={{ padding: '2px 8px', fontSize: 10.5 }} onClick={onCancelExport}>
+                ยกเลิก
+              </button>
+            </div>
+          </>
+        )}
+
+        {exportJob.status === 'done' && (
+          <>
+            <div className="export-top-bar-info">
+              <CheckCircle2 size={14} color="var(--success)" />
+              <span className="export-top-bar-title">
+                Export เสร็จสมบูรณ์: <b>{exportFileName}</b>
+              </span>
+              <span className="export-top-bar-meta">({exportJob.elapsedSec}s)</span>
+            </div>
+            <div className="export-top-bar-actions">
+              <button
+                className="btn btn-primary"
+                style={{ padding: '2px 8px', fontSize: 10.5 }}
+                onClick={onRevealExport}
+              >
+                <ExternalLink size={11} />
+                เปิดใน Finder
+              </button>
+              <button className="btn-icon" style={{ width: 22, height: 22 }} onClick={onDismissExportBar} title="ซ่อนแถบนี้">
+                <X size={13} />
+              </button>
+            </div>
+          </>
+        )}
+
+        {exportJob.status === 'error' && (
+          <>
+            <div className="export-top-bar-info">
+              <AlertCircle size={14} color="var(--danger)" />
+              <span className="export-top-bar-title">
+                Export ล้มเหลว: <b>{exportFileName}</b>
+              </span>
+              <span className="export-top-bar-meta" style={{ color: '#ffb4b4' }}>
+                {exportJob.errorMsg.split('\n')[0].slice(0, 80)}
+              </span>
+            </div>
+            <div className="export-top-bar-actions">
+              <button className="btn" style={{ padding: '2px 8px', fontSize: 10.5 }} onClick={onOpenExport}>
+                ดูรายละเอียด
+              </button>
+              <button className="btn-icon" style={{ width: 22, height: 22 }} onClick={onDismissExportBar} title="ซ่อนแถบนี้">
+                <X size={13} />
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    )}
+    </>
   );
 };
