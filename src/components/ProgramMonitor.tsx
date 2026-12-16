@@ -577,13 +577,17 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
           {activeAudioClips.map((clip) => {
             const asset = assets[clip.assetId];
             if (!asset) return null;
+            const baseUrl =
+              proxyEnabled && asset.proxyUrl
+                ? asset.proxyUrl
+                : asset.streamUrl;
             const mediaSrc =
               mediaReloadKey > 0
-                ? `${asset.streamUrl}${asset.streamUrl.includes('?') ? '&' : '?'}_r=${mediaReloadKey}`
-                : asset.streamUrl;
+                ? `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}_r=${mediaReloadKey}`
+                : baseUrl;
             return (
               <audio
-                key={`${clip.id}_${mediaReloadKey}`}
+                key={`${clip.trackId}_${clip.assetId}_${mediaReloadKey}_${proxyEnabled && asset.proxyUrl ? 'px' : 'orig'}`}
                 ref={(el) => {
                   if (el) mediaElsRef.current.set(clip.id, el);
                   else mediaElsRef.current.delete(clip.id);

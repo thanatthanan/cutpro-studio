@@ -421,6 +421,7 @@ export default function App() {
       }
 
       const imported: MediaAsset[] = [];
+      let totalOverwritten = 0;
       for (let i = 0; i < paths.length; i++) {
         const p = paths[i];
         const fname = p.split('/').pop() || p;
@@ -436,15 +437,20 @@ export default function App() {
         });
         const data = await res.json();
         if (data.assets && data.assets.length > 0) {
-          imported.push(...data.assets);
-          store.addAssets(data.assets);
+          const { resolved, overwrittenCount } = store.addAssets(data.assets);
+          imported.push(...resolved);
+          totalOverwritten += overwrittenCount;
         }
         setImportProgress({
           percent: Math.round(((i + 1) / paths.length) * 100),
           label: `นำเข้าแล้ว (${i + 1}/${paths.length}): ${fname}`,
         });
       }
-      store.showToast(`นำเข้า ${imported.length} ไฟล์เสร็จสมบูรณ์ (100%)`);
+      if (totalOverwritten > 0) {
+        setMediaReloadKey((k) => k + 1);
+      }
+      const overwriteNote = totalOverwritten > 0 ? ` · ทับไฟล์เดิม ${totalOverwritten} ไฟล์` : '';
+      store.showToast(`นำเข้า ${imported.length} ไฟล์เสร็จสมบูรณ์ (100%${overwriteNote})`);
     } catch {
       store.showToast('ไม่สามารถเปิดหน้าต่างเลือกไฟล์ได้');
     } finally {
@@ -488,10 +494,14 @@ export default function App() {
         try {
           const data = JSON.parse(xhr.responseText);
           if (data.assets && data.assets.length > 0) {
-            store.addAssets(data.assets);
-            setImportProgress({ percent: 100, label: `นำเข้าครบ ${data.assets.length} ไฟล์แล้ว` });
-            store.showToast(`อัปโหลด ${data.assets.length} ไฟล์เรียบร้อย (100%)`);
-            resolve(data.assets);
+            const { resolved, overwrittenCount } = store.addAssets(data.assets);
+            if (overwrittenCount > 0) {
+              setMediaReloadKey((k) => k + 1);
+            }
+            const overwriteNote = overwrittenCount > 0 ? ` · ทับไฟล์เดิม ${overwrittenCount} ไฟล์` : '';
+            setImportProgress({ percent: 100, label: `นำเข้าครบ ${resolved.length} ไฟล์แล้ว` });
+            store.showToast(`อัปโหลด ${resolved.length} ไฟล์เรียบร้อย (100%${overwriteNote})`);
+            resolve(resolved);
             return;
           }
         } catch {
@@ -526,12 +536,24 @@ export default function App() {
       const data = await res.json();
       const asset: MediaAsset | undefined = data.assets?.[0];
       if (asset) {
-        store.addAssets([asset]);
+        const { resolved, overwrittenCount } = store.addAssets([asset]);
+        const finalAsset = resolved[0] || asset;
+        if (overwrittenCount > 0) {
+          setMediaReloadKey((k) => k + 1);
+        }
         if (addToTimeline) {
-          store.addAssetToTimeline(asset, asset.mediaType === 'audio' ? 'a1' : 'v2', store.playhead);
+          store.addAssetToTimeline(
+            finalAsset,
+            finalAsset.mediaType === 'audio' ? 'a1' : 'v2',
+            store.playhead
+          );
         }
         setImportProgress({ percent: 100, label: `เพิ่ม ${item.name} แล้ว` });
-        store.showToast(`เพิ่ม "${item.name}" จาก NAS Assets แล้ว`);
+        store.showToast(
+          overwrittenCount > 0
+            ? `อัปเดต "${item.name}" ทับไฟล์เดิมจาก NAS Assets แล้ว`
+            : `เพิ่ม "${item.name}" จาก NAS Assets แล้ว`
+        );
       }
     } catch {
       store.showToast('ไม่สามารถดึงไฟล์จาก NAS ได้');
@@ -891,6 +913,7 @@ export default function App() {
               onAddToTimeline={(asset) => store.addAssetToTimeline(asset)}
               onAddMultipleToTimeline={(assetList) => store.addAssetsToTimeline(assetList)}
               onSaveToNasLibrary={handleSaveToNasLibrary}
+              onDeleteAssets={store.removeAssets}
               onReloadFootage={handleReloadFootage}
               reloadingFootage={reloadingFootage}
               mediaReloadKey={mediaReloadKey}

@@ -47,6 +47,7 @@ interface ProjectBinProps {
   onAddToTimeline: (asset: MediaAsset) => void;
   onAddMultipleToTimeline: (assets: MediaAsset[]) => void;
   onSaveToNasLibrary: (asset: MediaAsset) => void;
+  onDeleteAssets: (assetIds: string[]) => void;
   onReloadFootage: () => void;
   reloadingFootage: boolean;
   mediaReloadKey: number;
@@ -64,6 +65,7 @@ export const ProjectBin: React.FC<ProjectBinProps> = ({
   onAddToTimeline,
   onAddMultipleToTimeline,
   onSaveToNasLibrary,
+  onDeleteAssets,
   onReloadFootage,
   reloadingFootage,
   mediaReloadKey,
@@ -169,6 +171,37 @@ export const ProjectBin: React.FC<ProjectBinProps> = ({
       // ignore
     }
   }, [folderMap]);
+
+  // Sync assets that declare a binFolder (e.g. "insert") into the Project Bin folder tree
+  useEffect(() => {
+    const tagged = assets.filter((a) => a.binFolder);
+    if (tagged.length === 0) return;
+
+    let nextFolders = [...customFolders];
+    let foldersChanged = false;
+    const nextMap = { ...folderMap };
+    let mapChanged = false;
+
+    for (const a of tagged) {
+      const targetName = (a.binFolder || '').trim();
+      if (!targetName) continue;
+      let folder = nextFolders.find(
+        (f) => f.name.toLowerCase() === targetName.toLowerCase() && (f.parentId || 'video') === 'video'
+      );
+      if (!folder) {
+        folder = { id: `fld_${targetName.toLowerCase().replace(/[^a-z0-9_]/g, '_')}`, name: targetName, parentId: 'video' };
+        nextFolders.push(folder);
+        foldersChanged = true;
+      }
+      if (nextMap[a.id] !== folder.id) {
+        nextMap[a.id] = folder.id;
+        mapChanged = true;
+      }
+    }
+
+    if (foldersChanged) setCustomFolders(nextFolders);
+    if (mapChanged) setFolderMap(nextMap);
+  }, [assets]);
 
   useEffect(() => {
     if (!binMenu) return;
@@ -479,6 +512,21 @@ export const ProjectBin: React.FC<ProjectBinProps> = ({
       return new Set([assetId]);
     });
     setLastSelectedId(assetId);
+  };
+
+  const handleDeleteAssets = (assetIds: string[]) => {
+    if (assetIds.length === 0) return;
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      assetIds.forEach((id) => next.delete(id));
+      return next;
+    });
+    setFolderMap((prev) => {
+      const next = { ...prev };
+      assetIds.forEach((id) => delete next[id]);
+      return next;
+    });
+    onDeleteAssets(assetIds);
   };
 
   const handleBatchAddToTimeline = () => {
@@ -1208,10 +1256,14 @@ export const ProjectBin: React.FC<ProjectBinProps> = ({
                   onContextMenu={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    const ids =
-                      selectedIds.has(asset.id) && selectedInView.length > 1
-                        ? selectedInView.map((a) => a.id)
-                        : [asset.id];
+                    let ids: string[];
+                    if (selectedIds.has(asset.id) && selectedInView.length > 1) {
+                      ids = selectedInView.map((a) => a.id);
+                    } else {
+                      setSelectedIds(new Set([asset.id]));
+                      setLastSelectedId(asset.id);
+                      ids = [asset.id];
+                    }
                     setBinMenu({ kind: 'asset', x: e.clientX, y: e.clientY, assetIds: ids });
                   }}
                   title={`${asset.name}\n${asset.path}\nคลิกเพื่อเลือก · Shift/Cmd+คลิก เลือกหลายไฟล์ · ดับเบิลคลิกหรือลากลง Timeline`}
@@ -1295,10 +1347,14 @@ export const ProjectBin: React.FC<ProjectBinProps> = ({
                   onContextMenu={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    const ids =
-                      selectedIds.has(asset.id) && selectedInView.length > 1
-                        ? selectedInView.map((a) => a.id)
-                        : [asset.id];
+                    let ids: string[];
+                    if (selectedIds.has(asset.id) && selectedInView.length > 1) {
+                      ids = selectedInView.map((a) => a.id);
+                    } else {
+                      setSelectedIds(new Set([asset.id]));
+                      setLastSelectedId(asset.id);
+                      ids = [asset.id];
+                    }
                     setBinMenu({ kind: 'asset', x: e.clientX, y: e.clientY, assetIds: ids });
                   }}
                   title={`${asset.name}\n${asset.path}\nคลิกเพื่อเลือก · Shift/Cmd+คลิก เลือกหลายไฟล์ · ดับเบิลคลิกหรือลากลง Timeline`}
@@ -1379,7 +1435,7 @@ export const ProjectBin: React.FC<ProjectBinProps> = ({
           className="context-menu"
           style={{
             left: Math.min(binMenu.x, window.innerWidth - 230),
-            top: Math.min(binMenu.y, window.innerHeight - 220),
+            top: Math.min(binMenu.y, window.innerHeight - 260),
             zIndex: 1200,
           }}
           onClick={(e) => e.stopPropagation()}
@@ -1510,6 +1566,23 @@ export const ProjectBin: React.FC<ProjectBinProps> = ({
               >
                 <FolderPlus size={12} />
                 <span>+ สร้างโฟลเดอร์ใหม่...</span>
+              </button>
+              <div style={{ height: 1, background: '#2b2b2b', margin: '4px 0' }} />
+              <button
+                className="context-menu-item danger"
+                data-testid="bin-ctx-delete-assets"
+                onClick={() => {
+                  const ids = binMenu.assetIds;
+                  setBinMenu(null);
+                  handleDeleteAssets(ids);
+                }}
+              >
+                <Trash2 size={12} />
+                <span>
+                  {binMenu.assetIds.length > 1
+                    ? `ลบ Footage ที่เลือก (${binMenu.assetIds.length} ไฟล์)`
+                    : 'ลบ Footage'}
+                </span>
               </button>
             </>
           )}

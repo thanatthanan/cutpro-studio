@@ -49,6 +49,7 @@ export interface MediaAsset {
   thumbUrl: string | null;
   streamUrl: string;
   proxyUrl?: string | null;
+  binFolder?: string;
 }
 
 export interface ClipEffects {

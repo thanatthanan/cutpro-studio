@@ -41,6 +41,42 @@ function loadAutosave(): Partial<ProjectData> | null {
   }
 }
 
+function normalizeAssetPath(p: string): string {
+  return p.trim().replace(/\/+$/, '');
+}
+
+function normalizeAssetName(name: string): string {
+  return name.replace(/^\d{13}_/, '').trim().toLowerCase();
+}
+
+function findMatchingAssetId(
+  existingAssets: Record<string, MediaAsset>,
+  incoming: MediaAsset
+): string | null {
+  if (existingAssets[incoming.id]) return incoming.id;
+
+  const incomingPath = normalizeAssetPath(incoming.path);
+  const incomingName = normalizeAssetName(incoming.name);
+  const list = Object.values(existingAssets);
+
+  for (const existing of list) {
+    if (normalizeAssetPath(existing.path) === incomingPath) {
+      return existing.id;
+    }
+  }
+
+  for (const existing of list) {
+    if (
+      existing.mediaType === incoming.mediaType &&
+      normalizeAssetName(existing.name) === incomingName
+    ) {
+      return existing.id;
+    }
+  }
+
+  return null;
+}
+
 function ensureLinkedAudioClips(
   clips: TimelineClip[],
   assets: Record<string, MediaAsset>,
@@ -125,6 +161,10 @@ export function useEditorStore() {
     }
   );
   const [assets, setAssets] = useState<Record<string, MediaAsset>>(saved?.assets || {});
+  const assetsRef = useRef<Record<string, MediaAsset>>(assets);
+  useEffect(() => {
+    assetsRef.current = assets;
+  }, [assets]);
   const [tracks, setTracks] = useState<Track[]>(saved?.tracks || INITIAL_TRACKS);
   const [clips, setClips] = useState<TimelineClip[]>(() =>
     ensureLinkedAudioClips(
@@ -285,15 +325,73 @@ export function useEditorStore() {
     showToast('Redo');
   }, [captureSnapshot, showToast]);
 
-  const addAssets = useCallback((newAssets: MediaAsset[]) => {
-    setAssets((prev) => {
-      const next = { ...prev };
+  const addAssets = useCallback(
+    (newAssets: MediaAsset[]): { resolved: MediaAsset[]; overwrittenCount: number } => {
+      const next = { ...assetsRef.current };
+      const resolved: MediaAsset[] = [];
+      let overwrittenCount = 0;
+
       for (const a of newAssets) {
-        next[a.id] = a;
+        const matchId = findMatchingAssetId(next, a);
+        if (matchId) {
+          overwrittenCount += 1;
+          const updatedAsset: MediaAsset = { ...a, id: matchId };
+          next[matchId] = updatedAsset;
+          resolved.push(updatedAsset);
+        } else {
+          next[a.id] = a;
+          resolved.push(a);
+        }
       }
-      return next;
-    });
-  }, []);
+
+      assetsRef.current = next;
+      setAssets(next);
+      return { resolved, overwrittenCount };
+    },
+    []
+  );
+
+  const removeAssets = useCallback(
+    (assetIds: string[]) => {
+      if (assetIds.length === 0) return;
+      const idSet = new Set(assetIds);
+      const existingCount = assetIds.filter((id) => Boolean(assetsRef.current[id])).length;
+      if (existingCount === 0) return;
+
+      const affectedClips = clips.filter((c) => c.assetId && idSet.has(c.assetId));
+      if (affectedClips.length > 0) {
+        pushHistory(captureSnapshot());
+        const affectedLinkIds = new Set(
+          affectedClips.map((c) => c.linkId).filter(Boolean) as string[]
+        );
+        const removedClipIds = new Set(
+          clips
+            .filter(
+              (c) =>
+                (c.assetId && idSet.has(c.assetId)) ||
+                (c.linkId && affectedLinkIds.has(c.linkId))
+            )
+            .map((c) => c.id)
+        );
+        setClips((prev) => prev.filter((c) => !removedClipIds.has(c.id)));
+        setSelectedClipIds(selectedClipIds.filter((id) => !removedClipIds.has(id)));
+      }
+
+      const next = { ...assetsRef.current };
+      for (const id of assetIds) {
+        delete next[id];
+      }
+      assetsRef.current = next;
+      setAssets(next);
+
+      showToast(
+        affectedClips.length > 0
+          ? `ลบ Footage ${existingCount} ไฟล์ และคลิปที่เกี่ยวข้องบน Timeline แล้ว`
+          : `ลบ Footage ${existingCount} ไฟล์แล้ว`
+      );
+    },
+    [clips, selectedClipIds, captureSnapshot, pushHistory, setSelectedClipIds, showToast]
+  );
 
   const addAssetToTimeline = useCallback(
     (asset: MediaAsset, targetTrackId?: string, startAt?: number) => {
@@ -1171,7 +1269,10 @@ export function useEditorStore() {
           )
         );
       }
-      if (data.assets) setAssets(data.assets);
+      if (data.assets) {
+        assetsRef.current = data.assets;
+        setAssets(data.assets);
+      }
       if (data.markers) setMarkers(data.markers);
       setInPoint(data.inPoint ?? null);
       setOutPoint(data.outPoint ?? null);
@@ -1185,6 +1286,7 @@ export function useEditorStore() {
 
   const resetProject = useCallback(() => {
     setSequence({ name: 'Sequence 01', width: 1920, height: 1080, fps: 30 });
+    assetsRef.current = {};
     setAssets({});
     setTracks(INITIAL_TRACKS);
     setClips([]);
@@ -1209,6 +1311,7 @@ export function useEditorStore() {
     setSequence,
     assets,
     addAssets,
+    removeAssets,
     tracks,
     setTracks,
     toggleTrackProp,

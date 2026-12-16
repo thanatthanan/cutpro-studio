@@ -1035,82 +1035,64 @@ function buildAtempoChain(speed) {
 // Export jobs state
 const exportJobs = new Map();
 
-app.post('/api/export', (req, res) => {
-  try {
-    const {
-      tracks = [],
-      clips = [],
-      assets = {},
-      settings = {},
-    } = req.body || {};
+function buildRangeExportArgs({
+  tracks,
+  clips,
+  assets,
+  settings,
+  rangeStart,
+  rangeEnd,
+  outputPath,
+  jobId,
+}) {
+  const width = Number(settings.width) || 1920;
+  const height = Number(settings.height) || 1080;
+  const seqWidth = Number(settings.seqWidth) || width;
+  const seqHeight = Number(settings.seqHeight) || height;
+  const fps = Number(settings.fps) || 30;
+  const codec = settings.codec || 'h264_videotoolbox';
+  const bitrate = settings.bitrate || '20M';
+  const totalDuration = Math.max(0.1, rangeEnd - rangeStart);
 
-    const width = Number(settings.width) || 1920;
-    const height = Number(settings.height) || 1080;
-    const seqWidth = Number(settings.seqWidth) || width;
-    const seqHeight = Number(settings.seqHeight) || height;
-    const fps = Number(settings.fps) || 30;
-    const codec = settings.codec || 'h264_videotoolbox';
-    const bitrate = settings.bitrate || '20M';
-    const outDir = settings.outputDir || DEFAULT_EXPORT_DIR;
-    const rawName = (settings.filename || `CutPro_Export_${Date.now()}`).replace(/\.mp4$/i, '');
-    const outputPath = path.join(outDir, `${rawName}.mp4`);
+  const trackMap = new Map(tracks.map((t) => [t.id, t]));
+  const anyAudioSolo = tracks.some((t) => t.type === 'audio' && t.solo);
 
-    fs.mkdirSync(outDir, { recursive: true });
+  const videoTracks = tracks
+    .filter((t) => t.type === 'video' && !t.muted)
+    .sort((a, b) => a.order - b.order);
 
-    const rangeStart = Number(settings.rangeStart) || 0;
-    let rangeEnd = Number(settings.rangeEnd) || 0;
-    if (rangeEnd <= rangeStart) {
-      rangeEnd = clips.reduce((max, c) => Math.max(max, c.startTime + c.duration), 0);
-    }
-    const totalDuration = Math.max(0.1, rangeEnd - rangeStart);
+  const activeVisualClips = [];
+  for (const tr of videoTracks) {
+    const trClips = clips
+      .filter((c) => c.trackId === tr.id && c.enabled !== false)
+      .filter((c) => c.startTime + c.duration > rangeStart && c.startTime < rangeEnd)
+      .sort((a, b) => a.startTime - b.startTime);
+    activeVisualClips.push(...trClips);
+  }
 
-    // Map track properties
-    const trackMap = new Map(tracks.map((t) => [t.id, t]));
-    const anyAudioSolo = tracks.some((t) => t.type === 'audio' && t.solo);
+  const activeAudioClips = [];
+  for (const c of clips) {
+    if (c.enabled === false) continue;
+    if (c.startTime + c.duration <= rangeStart || c.startTime >= rangeEnd) continue;
+    const tr = trackMap.get(c.trackId);
+    if (!tr || tr.muted) continue;
+    if (tr.type === 'audio' && anyAudioSolo && !tr.solo) continue;
+    if (c.type === 'text') continue;
+    if (c.effects?.muted) continue;
+    const asset = assets[c.assetId];
+    if (!asset || !asset.hasAudio) continue;
+    if (tr.type === 'video' && anyAudioSolo) continue;
+    activeAudioClips.push(c);
+  }
 
-    // Filter active video/image/text clips (ordered bottom track -> top track)
-    const videoTracks = tracks
-      .filter((t) => t.type === 'video' && !t.muted)
-      .sort((a, b) => a.order - b.order); // V1=0, V2=1, V3=2
+  const inputArgs = [];
+  const filterParts = [];
+  const tempFiles = [];
 
-    const activeVisualClips = [];
-    for (const tr of videoTracks) {
-      const trClips = clips
-        .filter((c) => c.trackId === tr.id && c.enabled !== false)
-        .filter((c) => c.startTime + c.duration > rangeStart && c.startTime < rangeEnd)
-        .sort((a, b) => a.startTime - b.startTime);
-      activeVisualClips.push(...trClips);
-    }
-
-    // Active audio sources (from audio tracks + video clips with audio)
-    const activeAudioClips = [];
-    for (const c of clips) {
-      if (c.enabled === false) continue;
-      if (c.startTime + c.duration <= rangeStart || c.startTime >= rangeEnd) continue;
-      const tr = trackMap.get(c.trackId);
-      if (!tr || tr.muted) continue;
-      if (tr.type === 'audio' && anyAudioSolo && !tr.solo) continue;
-      if (c.type === 'text') continue;
-      if (c.effects?.muted) continue;
-      const asset = assets[c.assetId];
-      if (!asset || !asset.hasAudio) continue;
-      if (tr.type === 'video' && anyAudioSolo) continue;
-      activeAudioClips.push(c);
-    }
-
-    const jobId = hashId(`${Date.now()}:${Math.random()}`);
-    const inputArgs = [];
-    const filterParts = [];
-    const tempFiles = [];
-
-    // Base black canvas
-    filterParts.push(`color=c=black:s=${width}x${height}:r=${fps}:d=${totalDuration.toFixed(4)}[base0]`);
-    let currentVideoLabel = 'base0';
-    let overlayIdx = 0;
-
-    // Input index tracker
-    let inputIndex = 0;
-    const fontPath = getThaiFontPath();
+  filterParts.push(`color=c=black:s=${width}x${height}:r=${fps}:d=${totalDuration.toFixed(4)}[base0]`);
+  let currentVideoLabel = 'base0';
+  let overlayIdx = 0;
+  let inputIndex = 0;
 
     // 1. Visual clips (video, image, text)
     for (const c of activeVisualClips) {
@@ -1345,7 +1327,8 @@ app.post('/api/export', (req, res) => {
         ? ['-c:v', 'hevc_videotoolbox', '-b:v', bitrate, '-tag:v', 'hvc1', '-pix_fmt', 'yuv420p', ...colorTagArgs]
         : ['-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-pix_fmt', 'yuv420p', ...colorTagArgs];
 
-    const ffmpegArgs = [
+  return {
+    ffmpegArgs: [
       '-y',
       ...inputArgs,
       '-filter_complex',
@@ -1360,7 +1343,65 @@ app.post('/api/export', (req, res) => {
       'pipe:1',
       '-nostats',
       outputPath,
-    ];
+    ],
+    tempFiles,
+    totalDuration,
+    inputCount: inputIndex,
+  };
+}
+
+function runFfmpegJob(ffmpegArgs, totalDuration, onProgress) {
+  return new Promise((resolve) => {
+    const proc = spawn('ffmpeg', ffmpegArgs);
+    let stderrLog = '';
+    proc.stdout.on('data', (chunk) => {
+      const text = chunk.toString();
+      for (const line of text.split('\n')) {
+        if (line.startsWith('out_time_us=')) {
+          const us = parseInt(line.split('=')[1], 10);
+          if (!Number.isNaN(us) && totalDuration > 0 && onProgress) {
+            onProgress(us / 1_000_000);
+          }
+        }
+      }
+    });
+    proc.stderr.on('data', (chunk) => {
+      stderrLog += chunk.toString();
+      if (stderrLog.length > 8000) stderrLog = stderrLog.slice(-8000);
+    });
+    proc.on('close', (code) => {
+      resolve({ code, stderrLog });
+    });
+    return proc;
+  });
+}
+
+app.post('/api/export', (req, res) => {
+  try {
+    const {
+      tracks = [],
+      clips = [],
+      assets = {},
+      settings = {},
+    } = req.body || {};
+
+    const outDir = settings.outputDir || DEFAULT_EXPORT_DIR;
+    const rawName = (settings.filename || `CutPro_Export_${Date.now()}`).replace(/\.mp4$/i, '');
+    const outputPath = path.join(outDir, `${rawName}.mp4`);
+    fs.mkdirSync(outDir, { recursive: true });
+
+    const rangeStart = Number(settings.rangeStart) || 0;
+    let rangeEnd = Number(settings.rangeEnd) || 0;
+    if (rangeEnd <= rangeStart) {
+      rangeEnd = clips.reduce((max, c) => Math.max(max, c.startTime + c.duration), 0);
+    }
+    const totalDuration = Math.max(0.1, rangeEnd - rangeStart);
+    const jobId = hashId(`${Date.now()}:${Math.random()}`);
+
+    // Count active clips in range to decide single-pass vs chunked export (avoids macOS FD/decoder limits)
+    const activeInRange = clips.filter(
+      (c) => c.enabled !== false && c.startTime + c.duration > rangeStart && c.startTime < rangeEnd
+    );
 
     const job = {
       id: jobId,
@@ -1374,41 +1415,178 @@ app.post('/api/export', (req, res) => {
     };
     exportJobs.set(jobId, job);
 
-    const proc = spawn('ffmpeg', ffmpegArgs);
-    job.proc = proc;
+    // If <= 50 clips in range, run fast single-pass export
+    if (activeInRange.length <= 50) {
+      const { ffmpegArgs, tempFiles } = buildRangeExportArgs({
+        tracks,
+        clips,
+        assets,
+        settings,
+        rangeStart,
+        rangeEnd,
+        outputPath,
+        jobId,
+      });
 
-    let stderrLog = '';
-    proc.stdout.on('data', (chunk) => {
-      const text = chunk.toString();
-      for (const line of text.split('\n')) {
-        if (line.startsWith('out_time_us=')) {
-          const us = parseInt(line.split('=')[1], 10);
-          if (!Number.isNaN(us) && totalDuration > 0) {
-            const sec = us / 1_000_000;
-            job.progress = Math.min(99, Math.max(0, Math.round((sec / totalDuration) * 100)));
+      const proc = spawn('ffmpeg', ffmpegArgs);
+      job.proc = proc;
+      let stderrLog = '';
+
+      proc.stdout.on('data', (chunk) => {
+        const text = chunk.toString();
+        for (const line of text.split('\n')) {
+          if (line.startsWith('out_time_us=')) {
+            const us = parseInt(line.split('=')[1], 10);
+            if (!Number.isNaN(us) && totalDuration > 0) {
+              const sec = us / 1_000_000;
+              job.progress = Math.min(99, Math.max(0, Math.round((sec / totalDuration) * 100)));
+            }
           }
         }
-      }
-    });
+      });
 
-    proc.stderr.on('data', (chunk) => {
-      stderrLog += chunk.toString();
-      if (stderrLog.length > 8000) stderrLog = stderrLog.slice(-8000);
-    });
+      proc.stderr.on('data', (chunk) => {
+        stderrLog += chunk.toString();
+        if (stderrLog.length > 8000) stderrLog = stderrLog.slice(-8000);
+      });
 
-    proc.on('close', (code) => {
-      for (const tf of tempFiles) {
-        try { fs.unlinkSync(tf); } catch {}
+      proc.on('close', (code) => {
+        for (const tf of tempFiles) {
+          try { fs.unlinkSync(tf); } catch {}
+        }
+        if (job.status === 'cancelled') return;
+        if (code === 0) {
+          job.status = 'done';
+          job.progress = 100;
+        } else {
+          job.status = 'error';
+          job.error = stderrLog.slice(-600) || `FFmpeg exited with code ${code}`;
+        }
+      });
+
+      return res.json({ jobId, outputPath });
+    }
+
+    // Chunked export for large timelines (> 50 clips)
+    // Split along V1 clip boundaries in groups of ~20 clips
+    const v1Clips = activeInRange
+      .filter((c) => c.trackId === 'v1')
+      .sort((a, b) => a.startTime - b.startTime);
+
+    const chunkBounds = [];
+    let curStart = rangeStart;
+    const CHUNK_CLIP_LIMIT = 20;
+    if (v1Clips.length > CHUNK_CLIP_LIMIT) {
+      for (let i = CHUNK_CLIP_LIMIT - 1; i < v1Clips.length - 1; i += CHUNK_CLIP_LIMIT) {
+        const boundary = Math.min(rangeEnd, v1Clips[i].startTime + v1Clips[i].duration);
+        if (boundary > curStart + 0.1 && boundary < rangeEnd - 0.1) {
+          chunkBounds.push([curStart, boundary]);
+          curStart = boundary;
+        }
       }
-      if (job.status === 'cancelled') return;
-      if (code === 0) {
-        job.status = 'done';
-        job.progress = 100;
-      } else {
-        job.status = 'error';
-        job.error = stderrLog.slice(-600) || `FFmpeg exited with code ${code}`;
+    }
+    chunkBounds.push([curStart, rangeEnd]);
+
+    const chunkDir = path.join(CACHE_DIR, 'exports_tmp');
+    fs.mkdirSync(chunkDir, { recursive: true });
+    const chunkFiles = [];
+    const allTempFiles = [];
+
+    (async () => {
+      try {
+        let completedDur = 0;
+        for (let i = 0; i < chunkBounds.length; i++) {
+          if (job.status === 'cancelled') return;
+          const [cStart, cEnd] = chunkBounds[i];
+          const chunkPath = path.join(chunkDir, `${jobId}_chunk_${i}.mp4`);
+          chunkFiles.push(chunkPath);
+
+          const { ffmpegArgs, tempFiles, totalDuration: chunkDur } = buildRangeExportArgs({
+            tracks,
+            clips,
+            assets,
+            settings,
+            rangeStart: cStart,
+            rangeEnd: cEnd,
+            outputPath: chunkPath,
+            jobId: `${jobId}_c${i}`,
+          });
+          allTempFiles.push(...tempFiles);
+
+          const resChunk = await new Promise((resolve) => {
+            const proc = spawn('ffmpeg', ffmpegArgs);
+            job.proc = proc;
+            let stderrLog = '';
+            proc.stdout.on('data', (chunk) => {
+              const text = chunk.toString();
+              for (const line of text.split('\n')) {
+                if (line.startsWith('out_time_us=')) {
+                  const us = parseInt(line.split('=')[1], 10);
+                  if (!Number.isNaN(us) && totalDuration > 0) {
+                    const sec = us / 1_000_000;
+                    job.progress = Math.min(95, Math.max(0, Math.round(((completedDur + sec) / totalDuration) * 95)));
+                  }
+                }
+              }
+            });
+            proc.stderr.on('data', (chunk) => {
+              stderrLog += chunk.toString();
+              if (stderrLog.length > 8000) stderrLog = stderrLog.slice(-8000);
+            });
+            proc.on('close', (code) => resolve({ code, stderrLog }));
+          });
+
+          if (job.status === 'cancelled') return;
+          if (resChunk.code !== 0) {
+            job.status = 'error';
+            job.error = resChunk.stderrLog.slice(-600) || `Chunk ${i + 1} failed with code ${resChunk.code}`;
+            return;
+          }
+          completedDur += chunkDur;
+        }
+
+        // Lossless concat of all chunks
+        const concatListPath = path.join(chunkDir, `${jobId}_concat.txt`);
+        allTempFiles.push(concatListPath);
+        fs.writeFileSync(
+          concatListPath,
+          chunkFiles.map((f) => `file '${f.replace(/'/g, "'\\''")}'`).join('\n'),
+          'utf8'
+        );
+
+        const concatRes = await new Promise((resolve) => {
+          const proc = spawn('ffmpeg', [
+            '-y',
+            '-f', 'concat',
+            '-safe', '0',
+            '-i', concatListPath,
+            '-c', 'copy',
+            '-movflags', '+faststart',
+            outputPath,
+          ]);
+          job.proc = proc;
+          let stderrLog = '';
+          proc.stderr.on('data', (chunk) => {
+            stderrLog += chunk.toString();
+            if (stderrLog.length > 8000) stderrLog = stderrLog.slice(-8000);
+          });
+          proc.on('close', (code) => resolve({ code, stderrLog }));
+        });
+
+        if (job.status === 'cancelled') return;
+        if (concatRes.code === 0) {
+          job.status = 'done';
+          job.progress = 100;
+        } else {
+          job.status = 'error';
+          job.error = concatRes.stderrLog.slice(-600) || `Concat exited with code ${concatRes.code}`;
+        }
+      } finally {
+        for (const f of [...chunkFiles, ...allTempFiles]) {
+          try { fs.unlinkSync(f); } catch {}
+        }
       }
-    });
+    })();
 
     res.json({ jobId, outputPath });
   } catch (err) {
