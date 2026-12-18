@@ -14,6 +14,7 @@ import { runPolish } from './polish.mjs';
 import { colorChannels, colorLutFilter, cssColorFilters } from './colorMatrix.mjs';
 import { matchColors } from './colorMatch.mjs';
 import { detectSilences } from './silence.mjs';
+import { normalizeLoudness } from './loudness.mjs';
 
 const execFileAsync = promisify(execFile);
 const APP_VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -1461,7 +1462,7 @@ function buildRangeExportArgs({
     if (audioLabels.length > 0) {
       filterParts.push(
         `anullsrc=r=48000:cl=stereo,aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=0:${totalDuration.toFixed(4)},asetpts=PTS-STARTPTS[abase]`,
-        `[abase]${audioLabels.join('')}amix=inputs=${audioLabels.length + 1}:duration=first:normalize=0:dropout_transition=0,atrim=0:${totalDuration.toFixed(4)},asetpts=PTS-STARTPTS${settings.loudnorm && !settings._chunked ? `,loudnorm=I=${Number(settings.loudnormI) || -14}:TP=-1.5:LRA=11,aresample=48000` : ''}[aout]`
+        `[abase]${audioLabels.join('')}amix=inputs=${audioLabels.length + 1}:duration=first:normalize=0:dropout_transition=0,atrim=0:${totalDuration.toFixed(4)},asetpts=PTS-STARTPTS[aout]`
       );
       mapAudioArgs = ['-map', '[aout]', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000'];
     } else {
@@ -1530,6 +1531,31 @@ function runFfmpegJob(ffmpegArgs, totalDuration, onProgress) {
     });
     return proc;
   });
+}
+
+// หลังเรนเดอร์เสร็จ: ถ้าเปิด "ปรับความดังมาตรฐาน" ให้วัดและปรับเสียงทั้งไฟล์ก่อนบอกว่าเสร็จ
+async function finishExportWithLoudness(job, settings) {
+  if (!settings.loudnorm) {
+    job.status = 'done';
+    job.progress = 100;
+    return;
+  }
+  job.phase = 'loudness';
+  job.progress = 99;
+  try {
+    job.loudness = await normalizeLoudness(job.outputPath, settings.loudnormI, (p) => {
+      job.proc = p;
+    });
+    if (job.status === 'cancelled') return;
+    job.status = 'done';
+    job.progress = 100;
+  } catch (err) {
+    if (job.status === 'cancelled') return;
+    job.status = 'error';
+    job.error = err.message;
+  } finally {
+    job.phase = null;
+  }
 }
 
 app.post('/api/export', (req, res) => {
@@ -1606,14 +1632,13 @@ app.post('/api/export', (req, res) => {
         if (stderrLog.length > 8000) stderrLog = stderrLog.slice(-8000);
       });
 
-      proc.on('close', (code) => {
+      proc.on('close', async (code) => {
         for (const tf of tempFiles) {
           try { fs.unlinkSync(tf); } catch {}
         }
         if (job.status === 'cancelled') return;
         if (code === 0) {
-          job.status = 'done';
-          job.progress = 100;
+          await finishExportWithLoudness(job, settings);
         } else {
           job.status = 'error';
           job.error = stderrLog.slice(-600) || `FFmpeg exited with code ${code}`;
@@ -1716,9 +1741,7 @@ app.post('/api/export', (req, res) => {
             '-f', 'concat',
             '-safe', '0',
             '-i', concatListPath,
-            ...(settings.loudnorm
-              ? ['-c:v', 'copy', '-af', `loudnorm=I=${Number(settings.loudnormI) || -14}:TP=-1.5:LRA=11,aresample=48000`, '-c:a', 'aac', '-b:a', '192k']
-              : ['-c', 'copy']),
+            '-c', 'copy',
             '-movflags', '+faststart',
             outputPath,
           ]);
@@ -1733,8 +1756,7 @@ app.post('/api/export', (req, res) => {
 
         if (job.status === 'cancelled') return;
         if (concatRes.code === 0) {
-          job.status = 'done';
-          job.progress = 100;
+          await finishExportWithLoudness(job, settings);
         } else {
           job.status = 'error';
           job.error = concatRes.stderrLog.slice(-600) || `Concat exited with code ${concatRes.code}`;
@@ -1761,6 +1783,8 @@ app.get('/api/export/:jobId', (req, res) => {
     progress: job.progress,
     outputPath: job.outputPath,
     error: job.error,
+    phase: job.phase || null,
+    loudness: job.loudness || null,
     elapsedSec: Math.round((Date.now() - job.startedAt) / 1000),
   });
 });

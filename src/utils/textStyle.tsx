@@ -25,6 +25,8 @@ export const TEXT_STYLE_EXTRA_DEFAULTS: Required<Omit<TextStyle, 'content' | 'fo
   boxBorderEnabled: false,
   boxBorderColor: '#ffffff',
   boxBorderWidth: 4,
+  strike: false,
+  strikeColor: '#ff1744',
 };
 
 export type ResolvedTextStyle = Required<TextStyle>;
@@ -168,7 +170,24 @@ export const StyledText: React.FC<{ style: ResolvedTextStyle; scale: number; tex
           {text}
         </span>
       )}
-      <span style={{ ...base, ...fill, position: 'relative', display: 'block' }}>{text}</span>
+      <span
+        style={{
+          ...base,
+          ...fill,
+          position: 'relative',
+          display: 'block',
+          ...(t.strike
+            ? {
+                textDecorationLine: 'line-through',
+                textDecorationColor: t.strikeColor,
+                textDecorationThickness: Math.max(1, t.fontSize * s * 0.07),
+                textDecorationSkipInk: 'none',
+              }
+            : null),
+        }}
+      >
+        {text}
+      </span>
     </span>
   );
 };

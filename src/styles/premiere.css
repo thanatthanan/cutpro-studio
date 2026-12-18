@@ -703,14 +703,18 @@ button:disabled {
 }
 
 .monitor-transport {
-  height: 42px;
+  /* หน้าต่างแคบ: ปุ่มขึ้นบรรทัดใหม่แทนการดันจอพรีวิวให้ล้น */
+  min-height: 42px;
   background: #1d1d1d;
   border-top: 1px solid var(--border);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  padding: 0 12px;
+  gap: 4px 10px;
+  padding: 4px 12px;
   flex-shrink: 0;
+  min-width: 0;
 }
 
 .timecode-display {

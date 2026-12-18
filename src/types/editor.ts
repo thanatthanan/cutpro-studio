@@ -120,6 +120,8 @@ export interface TextStyle {
   boxBorderEnabled?: boolean; // เส้นกรอบรอบกล่องพื้นหลัง
   boxBorderColor?: string;
   boxBorderWidth?: number;
+  strike?: boolean; // ขีดฆ่า (เช่นราคาเดิม)
+  strikeColor?: string;
 }
 
 export interface TimelineClip {

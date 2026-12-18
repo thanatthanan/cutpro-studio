@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlignCenter, AlignLeft, AlignRight, Bold, ChevronDown, ChevronRight, Italic, RefreshCw, Trash2 } from 'lucide-react';
+import { AlignCenter, AlignLeft, AlignRight, Bold, ChevronDown, ChevronRight, Italic, RefreshCw, Strikethrough, Trash2 } from 'lucide-react';
 import { TextStyle, TextStylePreset } from '../types/editor';
 import { StyledText, SystemFont, buildFontGroups, fetchSystemFonts, resolveTextStyle, textBoxCss } from '../utils/textStyle';
 
@@ -205,6 +205,16 @@ export const TextStyleEditor: React.FC<Props> = ({
         </button>
         {toggleBtn(t.fontWeight === 'bold', () => setNow({ fontWeight: t.fontWeight === 'bold' ? 'normal' : 'bold' }), 'ตัวหนา', <Bold size={12} />)}
         {toggleBtn(t.italic, () => setNow({ italic: !t.italic }), 'ตัวเอียง', <Italic size={12} />)}
+        {toggleBtn(t.strike, () => setNow({ strike: !t.strike }), 'ขีดฆ่า (เช่นราคาเดิม)', <Strikethrough size={12} />)}
+        {t.strike && (
+          <input
+            type="color"
+            value={t.strikeColor}
+            onChange={(e) => setNow({ strikeColor: e.target.value })}
+            title="สีเส้นขีดฆ่า"
+            style={{ width: 22, height: 22, padding: 0, border: 'none', background: 'none' }}
+          />
+        )}
         <span style={{ width: 4 }} />
         {toggleBtn(t.align === 'left', () => setNow({ align: 'left' }), 'ชิดซ้าย', <AlignLeft size={12} />)}
         {toggleBtn(t.align === 'center', () => setNow({ align: 'center' }), 'กึ่งกลาง', <AlignCenter size={12} />)}

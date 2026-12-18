@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X, FolderOpen, Download, CheckCircle2, AlertCircle, ExternalLink, Minimize2 } from 'lucide-react';
 import { MediaAsset, SequenceSettings, TimelineClip, Track } from '../types/editor';
 import { formatTimecode } from '../utils/timecode';
@@ -12,6 +12,16 @@ export interface ExportJobState {
   codec: string;
   outputPath: string;
   errorMsg: string;
+  phase?: string | null;
+  loudness?: ExportLoudnessResult | null;
+}
+
+export interface ExportLoudnessResult {
+  targetI: number;
+  inputI?: number | null;
+  outputI?: number | null;
+  outputTP?: number | null;
+  skipped?: string;
 }
 
 export const INITIAL_EXPORT_JOB: ExportJobState = {
@@ -35,6 +45,8 @@ export interface ExportRequestSettings {
   outputDir: string;
   rangeStart: number;
   rangeEnd: number;
+  loudnorm?: boolean;
+  loudnormI?: number;
 }
 
 interface ExportModalProps {
@@ -51,6 +63,21 @@ interface ExportModalProps {
   onCancelExport: () => Promise<void>;
   onRevealExport: () => Promise<void>;
   onClose: () => void;
+}
+
+const LOUDNESS_KEY = 'cutpro.exportLoudness.v1';
+const LOUDNESS_TARGETS = [
+  { v: -14, label: '-14 LUFS: TikTok / Shopee / YouTube / IG (แนะนำ)' },
+  { v: -16, label: '-16 LUFS: เบาลงเล็กน้อย' },
+  { v: -12, label: '-12 LUFS: ดังขึ้น' },
+];
+function loadLoudness(): { on: boolean; target: number } {
+  try {
+    const raw = JSON.parse(localStorage.getItem(LOUDNESS_KEY) || '{}');
+    return { on: raw.on !== false, target: typeof raw.target === 'number' ? raw.target : -14 };
+  } catch {
+    return { on: true, target: -14 };
+  }
 }
 
 const PRESETS = [
@@ -83,6 +110,15 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [fps, setFps] = useState(sequence.fps || 30);
   const [useInOut, setUseInOut] = useState(inPoint !== null || outPoint !== null);
   const [localError, setLocalError] = useState('');
+  const [loudOn, setLoudOn] = useState(() => loadLoudness().on);
+  const [loudTarget, setLoudTarget] = useState(() => loadLoudness().target);
+  useEffect(() => {
+    try {
+      localStorage.setItem(LOUDNESS_KEY, JSON.stringify({ on: loudOn, target: loudTarget }));
+    } catch {
+      /* ignore */
+    }
+  }, [loudOn, loudTarget]);
 
   const preset = PRESETS.find((p) => p.id === presetId) || PRESETS[0];
   const { status, progress, elapsedSec, outputPath, errorMsg } = exportJob;
@@ -112,6 +148,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       outputDir,
       rangeStart,
       rangeEnd,
+      loudnorm: loudOn,
+      loudnormI: loudTarget,
     });
   };
 
@@ -183,6 +221,32 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               <option value={60}>60 fps</option>
             </select>
 
+            <label className="fx-label">ความดังเสียง</label>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, whiteSpace: 'nowrap' }}>
+                <input
+                  type="checkbox"
+                  checked={loudOn}
+                  onChange={(e) => setLoudOn(e.target.checked)}
+                  disabled={status === 'running'}
+                />
+                ปรับความดังมาตรฐาน
+              </label>
+              <select
+                value={loudTarget}
+                onChange={(e) => setLoudTarget(Number(e.target.value))}
+                disabled={status === 'running' || !loudOn}
+                style={{ height: 28, padding: '0 8px', flex: 1, minWidth: 0 }}
+                title="ทุกคลิปจะดังเท่ากัน ไม่ต้องปรับเองทีละคลิป (วัดทั้งไฟล์แล้วปรับหลังเรนเดอร์)"
+              >
+                {LOUDNESS_TARGETS.map((t) => (
+                  <option key={t.v} value={t.v}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             <label className="fx-label">ช่วงเวลา (Source Range)</label>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12 }}>
@@ -211,7 +275,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             <div style={{ marginTop: 8 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6, fontSize: 11.5 }}>
                 <span>
-                  {progress === 0
+                  {exportJob.phase === 'loudness'
+                    ? `กำลังวัดและปรับความดังเสียง · ${elapsedSec}s`
+                    : progress === 0
                     ? `กำลังเตรียมข้อความ & แปลงสี HDR (${elapsedSec}s)...`
                     : `กำลังเรนเดอร์ด้วย FFmpeg (${exportJob.codec || preset.codec}) · ${elapsedSec}s`}
                 </span>
@@ -253,6 +319,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   <div style={{ fontSize: 10.5, color: 'var(--text-muted)', wordBreak: 'break-all' }}>
                     {outputPath}
                   </div>
+                  {exportJob.loudness && (
+                    <div style={{ fontSize: 10.5, color: '#9fd8b4', marginTop: 2 }}>
+                      {exportJob.loudness.skipped
+                        ? `ไม่ได้ปรับความดัง: ${exportJob.loudness.skipped}`
+                        : `ความดัง ${exportJob.loudness.inputI?.toFixed(1)} → ${(exportJob.loudness.outputI ?? exportJob.loudness.targetI).toFixed(1)} LUFS` +
+                          (exportJob.loudness.outputTP != null ? ` · Peak ${exportJob.loudness.outputTP.toFixed(1)} dBTP` : '')}
+                    </div>
+                  )}
                 </div>
               </div>
               <button className="btn btn-primary" onClick={onRevealExport}>

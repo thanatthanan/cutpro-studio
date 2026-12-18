@@ -21,6 +21,7 @@ import { ColorMatchModal } from './components/ColorMatchModal';
 import { SilenceCutModal } from './components/SilenceCutModal';
 import { AutoDuckModal } from './components/AutoDuckModal';
 import { JumpZoomModal } from './components/JumpZoomModal';
+import { PriceTagModal } from './components/PriceTagModal';
 import { APP_VERSION } from './version';
 import { applyFillCrop, isLowResCrop } from './utils/autoCrop';
 import { ClipEffects, MediaAsset, TimelineClip } from './types/editor';
@@ -57,6 +58,7 @@ export default function App() {
   const [showSilenceCut, setShowSilenceCut] = useState(false);
   const [showAutoDuck, setShowAutoDuck] = useState(false);
   const [showJumpZoom, setShowJumpZoom] = useState(false);
+  const [showPriceTag, setShowPriceTag] = useState(false);
   const [showColorMatch, setShowColorMatch] = useState(false);
   const [colorMatchInit, setColorMatchInit] = useState<{ refId?: string; targetIds?: string[] }>({});
   const lastColorRefRef = useRef<string | null>(null);
@@ -156,6 +158,8 @@ export default function App() {
             progress: 100,
             elapsedSec: data.elapsedSec ?? prev.elapsedSec,
             outputPath: data.outputPath || prev.outputPath,
+            phase: null,
+            loudness: data.loudness || null,
           }));
           store.showToast('Export เสร็จสมบูรณ์!');
           window.clearInterval(timer);
@@ -182,6 +186,7 @@ export default function App() {
             ...prev,
             progress: data.progress || 0,
             elapsedSec: data.elapsedSec || 0,
+            phase: data.phase || null,
           }));
         }
       } catch {}
@@ -1187,6 +1192,7 @@ export default function App() {
           store.addTextClip(store.playhead);
           setLeftTab('effects');
         }}
+        onPriceTag={() => setShowPriceTag(true)}
         onUndo={store.undo}
         onRedo={store.redo}
         onOpenExport={() => setShowExport(true)}
@@ -1507,6 +1513,15 @@ export default function App() {
             )
           }
           onClose={() => setShowColorMatch(false)}
+        />
+      )}
+
+      {showPriceTag && (
+        <PriceTagModal
+          sequence={store.sequence}
+          playhead={store.playhead}
+          onInsert={(items, at, dur) => store.addOverlayGroup(items, at, dur, 'ป้ายราคา')}
+          onClose={() => setShowPriceTag(false)}
         />
       )}
 

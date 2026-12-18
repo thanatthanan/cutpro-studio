@@ -222,6 +222,27 @@ if gradientEnabled {
     NSAttributedString(string: text, attributes: attrs([.foregroundColor: colorFromHex(fillHex)])).draw(in: textRect)
 }
 
+// ขีดฆ่า: วางเส้นตามเส้นฐานจริงของแต่ละบรรทัด (TextKit จัดบรรทัดแบบเดียวกับตอนวาด)
+if bool("strike", false) {
+    let thickness = max(1, fontSize * 0.07)
+    let storage = NSTextStorage(attributedString: NSAttributedString(string: text, attributes: attrs([:])))
+    let lm = NSLayoutManager()
+    let tc = NSTextContainer(size: NSSize(width: textRect.width, height: CGFloat.greatestFiniteMagnitude))
+    tc.lineFragmentPadding = 0
+    lm.addTextContainer(tc)
+    storage.addLayoutManager(lm)
+    lm.ensureLayout(for: tc)
+    colorFromHex(str("strikeColor", "#ff1744")).setFill()
+    // ตำแหน่งเส้นแบบเดียวกับ line-through ของเบราว์เซอร์ (ราวครึ่ง x-height เหนือเส้นฐาน)
+    let lift = font.xHeight * 0.55
+    lm.enumerateLineFragments(forGlyphRange: lm.glyphRange(for: tc)) { rect, used, _, glyphRange, _ in
+        if used.width <= 0.5 { return }
+        let baselineFromTop = rect.minY + lm.location(forGlyphAt: glyphRange.location).y
+        let y = textRect.maxY - baselineFromTop + lift - thickness / 2
+        NSRect(x: textRect.minX + used.minX, y: y, width: used.width, height: thickness).fill()
+    }
+}
+
 cg.endTransparencyLayer()
 cg.restoreGState()
 

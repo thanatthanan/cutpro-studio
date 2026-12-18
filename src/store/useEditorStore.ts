@@ -23,6 +23,7 @@ import { Range, removeTimeRanges } from '../utils/silence';
 import { evaluateClipEffects } from '../utils/clipEvaluation';
 import { fillFactor } from '../utils/autoCrop';
 import { JumpZoomOptions, applyJumpZoom } from '../utils/jumpZoom';
+import type { OverlayItem } from '../utils/priceTag';
 import { SrtCue } from '../utils/srt';
 
 const COLOR_EFFECT_KEYS: (keyof ClipEffects)[] = [
@@ -775,6 +776,78 @@ export function useEditorStore() {
       showToast('เพิ่มข้อความบนแทร็ก V3 แล้ว');
     },
     [captureSnapshot, pushHistory, playhead, showToast]
+  );
+
+  // วางชุดข้อความ (เช่นป้ายราคา) เป็นกลุ่มเดียวกัน: แต่ละชิ้นอยู่คนละแทร็ก เหนือทุกภาพในช่วงเวลานั้น
+  // ถ้าแทร็กว่างไม่พอจะสร้างแทร็กวิดีโอใหม่ด้านบน · ลิงก์กันไว้ ลาก/ลบพร้อมกันได้
+  const addOverlayGroup = useCallback(
+    (items: OverlayItem[], atTime: number, duration: number, label: string) => {
+      if (items.length === 0) return;
+      const start = Math.max(0, atTime);
+      const end = start + Math.max(0.5, duration);
+      const videoTracks = tracks.filter((t) => t.type === 'video' && t.order >= 0);
+      const trackById = new Map(tracks.map((t) => [t.id, t]));
+      const busy = (trackId: string) =>
+        clips.some((c) => c.trackId === trackId && c.startTime < end - 0.001 && c.startTime + c.duration > start + 0.001);
+      const maxBusyOrder = clips.reduce((m, c) => {
+        const t = trackById.get(c.trackId);
+        if (!t || t.type !== 'video' || c.startTime >= end || c.startTime + c.duration <= start) return m;
+        return Math.max(m, t.order);
+      }, -1);
+      const free = videoTracks
+        .filter((t) => !t.locked && t.order > maxBusyOrder && !busy(t.id))
+        .sort((a, b) => a.order - b.order);
+      const newTracks: Track[] = [];
+      let maxOrder = videoTracks.reduce((m, t) => Math.max(m, t.order), -1);
+      while (free.length + newTracks.length < items.length) {
+        let num = videoTracks.length + newTracks.length + 1;
+        while ([...tracks, ...newTracks].some((t) => t.name === `V${num}`)) num += 1;
+        maxOrder += 1;
+        newTracks.push({
+          id: `v${num}_${uid('tr').slice(-4)}`,
+          name: `V${num}`,
+          type: 'video',
+          order: maxOrder,
+          muted: false,
+          solo: false,
+          locked: false,
+        });
+      }
+      const targets = [...free, ...newTracks];
+      pushHistory(captureSnapshot());
+      if (newTracks.length) {
+        // แทร็กวิดีโอเรียงบนลงล่างในอาร์เรย์ — แทร็กใหม่ (order สูงสุด) อยู่หน้าสุด
+        setTracks((prev) => [...[...newTracks].reverse(), ...prev]);
+      }
+      const linkId = uid('lnk');
+      const fade = Math.min(0.3, (end - start) / 4);
+      const newClips: TimelineClip[] = items.map((it, i) => ({
+        id: uid('txt'),
+        assetId: '',
+        type: 'text',
+        name: it.name,
+        trackId: targets[i].id,
+        startTime: start,
+        duration: end - start,
+        sourceStart: 0,
+        sourceDuration: 600,
+        enabled: true,
+        linkId: items.length > 1 ? linkId : undefined,
+        effects: { ...DEFAULT_EFFECTS, posX: it.posX, posY: it.posY },
+        textStyle: { ...DEFAULT_TEXT_STYLE, ...it.textStyle },
+        transitionIn: { type: 'dissolve', duration: fade },
+        transitionOut: { type: 'dissolve', duration: fade },
+      }));
+      setClips((prev) => [...prev, ...newClips]);
+      setSelectedClipIds(newClips.map((c) => c.id));
+      setSelectedGapState(null);
+      showToast(
+        `ใส่${label}แล้ว ${newClips.length} ชิ้น` +
+          (newTracks.length ? ` (สร้างแทร็กใหม่ ${newTracks.map((t) => t.name).join(', ')})` : '') +
+          ' · ลากบนไทม์ไลน์จะย้ายไปทั้งชุด'
+      );
+    },
+    [tracks, clips, captureSnapshot, pushHistory, showToast, setSelectedClipIds]
   );
 
   // Razor / Cut clip at a specific time (C tool or Cmd+K)
@@ -1874,6 +1947,7 @@ export function useEditorStore() {
     addAssetsToTimeline,
     editSourceRange,
     addTextClip,
+    addOverlayGroup,
     cutAtTime,
     rippleTrimStartToPlayhead,
     rippleTrimEndToPlayhead,

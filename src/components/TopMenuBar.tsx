@@ -4,6 +4,7 @@ import { APP_VERSION, CHANGELOG } from '../version';
 import {
   FolderOpen,
   Type,
+  Tag,
   Undo2,
   Redo2,
   Download,
@@ -42,6 +43,7 @@ interface TopMenuBarProps {
   onChangeSequence: (seq: SequenceSettings) => void;
   onImportLocal: () => void;
   onAddText: () => void;
+  onPriceTag: () => void;
   onUndo: () => void;
   onRedo: () => void;
   onOpenExport: () => void;
@@ -72,6 +74,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
   onChangeSequence,
   onImportLocal,
   onAddText,
+  onPriceTag,
   onUndo,
   onRedo,
   onOpenExport,
@@ -193,6 +196,11 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
         <button className="btn" onClick={onAddText} title="เพิ่มข้อความ / Title (T)">
           <Type size={14} />
           Add Title
+        </button>
+
+        <button className="btn" onClick={onPriceTag} title="ป้ายราคา (ราคาเดิมขีดฆ่า · % ลด · ราคาใหม่) และปุ่มชวนกด">
+          <Tag size={14} />
+          ป้ายราคา
         </button>
 
         {aiMenu}
