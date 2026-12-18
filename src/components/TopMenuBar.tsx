@@ -1,4 +1,6 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { APP_VERSION, CHANGELOG } from '../version';
 import {
   FolderOpen,
   Type,
@@ -51,6 +53,7 @@ interface TopMenuBarProps {
   onLoadProject: (data: ProjectData) => void;
   importing: boolean;
   importPercent: number | null;
+  aiMenu?: React.ReactNode;
 }
 
 export const TopMenuBar: React.FC<TopMenuBarProps> = ({
@@ -80,6 +83,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
   onLoadProject,
   importing,
   importPercent,
+  aiMenu,
 }) => {
   const fileRef = useRef<HTMLInputElement>(null);
   const isVertical = sequence.height > sequence.width;
@@ -118,13 +122,60 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
       ? `${exportJob.filename.replace(/\.mp4$/i, '')}.mp4`
       : 'Export.mp4';
 
+  const [showChangelog, setShowChangelog] = useState(false);
+
   return (
     <>
+      {showChangelog &&
+        createPortal(
+          <div className="modal-backdrop" onClick={() => setShowChangelog(false)}>
+            <div className="modal-card" style={{ width: 520 }} onClick={(e) => e.stopPropagation()}>
+              <div className="modal-header">
+                <span>CutPro Studio v{APP_VERSION} — มีอะไรใหม่</span>
+                <button className="btn-icon" onClick={() => setShowChangelog(false)}>✕</button>
+              </div>
+              <div className="modal-body" style={{ maxHeight: 460, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
+                {CHANGELOG.map((entry) => (
+                  <div key={entry.version}>
+                    <div style={{ fontSize: 12.5, fontWeight: 700, color: entry.version === APP_VERSION ? '#9cc8ff' : '#ddd' }}>
+                      v{entry.version}
+                      <span style={{ fontWeight: 400, color: '#888', marginLeft: 8 }}>{entry.date}</span>
+                      {entry.version === APP_VERSION && <span style={{ fontWeight: 400, color: '#81c784', marginLeft: 8 }}>เวอร์ชันปัจจุบัน</span>}
+                    </div>
+                    <ul style={{ margin: '4px 0 0', paddingLeft: 18, fontSize: 11.5, color: '#bbb', lineHeight: 1.6 }}>
+                      {entry.items.map((it, i) => (
+                        <li key={i}>{it}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
       <header className="top-bar">
       <div className="top-bar-left">
         <div className="brand-badge">
           <div className="brand-icon">Pr</div>
           <span>CutPro Studio</span>
+          <button
+            onClick={() => setShowChangelog(true)}
+            title="ดูว่าเวอร์ชันนี้มีอะไรใหม่"
+            style={{
+              marginLeft: 6,
+              padding: '1px 6px',
+              fontSize: 10.5,
+              fontWeight: 600,
+              color: '#9cc8ff',
+              background: 'rgba(79, 140, 255, 0.12)',
+              border: '1px solid rgba(79, 140, 255, 0.35)',
+              borderRadius: 4,
+              cursor: 'pointer',
+            }}
+          >
+            v{APP_VERSION}
+          </button>
         </div>
 
         <button
@@ -143,6 +194,8 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
           <Type size={14} />
           Add Title
         </button>
+
+        {aiMenu}
 
         <div style={{ width: 1, height: 18, background: 'var(--border)', margin: '0 4px' }} />
 

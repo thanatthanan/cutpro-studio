@@ -67,6 +67,21 @@ export interface ClipEffects {
   fadeIn: number;     // seconds
   fadeOut: number;    // seconds
   muted: boolean;
+  // สีขั้นสูง (ไม่บังคับ — คลิปเก่าไม่มีก็ได้): out = in × gain + lift
+  temperature?: number; // -100 เย็น .. 100 อุ่น
+  tint?: number; // -100 เขียว .. 100 ม่วงแดง
+  gainR?: number; // % (100 = ปกติ)
+  gainG?: number;
+  gainB?: number;
+  liftR?: number; // -30..30
+  liftG?: number;
+  liftB?: number;
+  // Crop (% ของภาพต้นฉบับที่ตัดออกแต่ละด้าน 0..100) และ Blur (px ที่ขนาด sequence) — ไม่บังคับ
+  cropLeft?: number;
+  cropRight?: number;
+  cropTop?: number;
+  cropBottom?: number;
+  blur?: number;
 }
 
 export interface TextStyle {
@@ -76,6 +91,29 @@ export interface TextStyle {
   bgEnabled: boolean;
   bgColor: string;
   fontWeight: 'normal' | 'bold';
+  // สไตล์เพิ่มเติม (ไม่บังคับ — คลิปเก่าไม่มีก็ได้ ค่าเริ่มต้นอยู่ใน utils/textStyle.ts)
+  fontFamily?: string; // '' = ฟอนต์ระบบ
+  italic?: boolean;
+  align?: 'left' | 'center' | 'right';
+  letterSpacing?: number; // px ที่ขนาด sequence
+  lineHeight?: number; // เท่าของขนาดฟอนต์
+  gradientEnabled?: boolean; // ไล่สีจาก color → gradientColor (บนลงล่าง)
+  gradientColor?: string;
+  strokeEnabled?: boolean;
+  strokeColor?: string;
+  strokeWidth?: number; // px ที่ขนาด sequence
+  shadowEnabled?: boolean;
+  shadowColor?: string;
+  shadowBlur?: number;
+  shadowOffsetX?: number;
+  shadowOffsetY?: number;
+  shadowOpacity?: number; // 0..100
+  bgOpacity?: number; // 0..100
+  bgRadius?: number;
+  bgPadding?: number; // ระยะขอบซ้าย/ขวา (บน/ล่าง = 45%)
+  boxBorderEnabled?: boolean; // เส้นกรอบรอบกล่องพื้นหลัง
+  boxBorderColor?: string;
+  boxBorderWidth?: number;
 }
 
 export interface TimelineClip {
@@ -95,6 +133,7 @@ export interface TimelineClip {
   transitionIn?: ClipTransition;
   transitionOut?: ClipTransition;
   keyframes?: ClipKeyframes;
+  aiTag?: string; // 'ai' = สร้างโดย AI Local (Auto Draft / ตกแต่งไทม์ไลน์) — แทนที่ได้เมื่อรันซ้ำ
 }
 
 export interface Track {
@@ -105,6 +144,7 @@ export interface Track {
   muted: boolean;
   solo: boolean;
   locked: boolean;
+  height?: number; // ความสูงแถว (px) — Ctrl + Scroll บนแทร็กเพื่อปรับ
 }
 
 export interface Marker {

@@ -1,0 +1,228 @@
+// ============================================================
+// ปิดงาน (กดครั้งเดียว): โฟลเดอร์ NAS → บันทึกโปรเจกต์ → Post_Caption.md → Export → อัปเดต Sheet
+// ============================================================
+import fs from 'node:fs';
+import path from 'node:path';
+import { aiStatus, aiGenerateJson, sanitizeText } from './autoDraft.mjs';
+
+const pad3 = (n) => String(n).trim().padStart(3, '0');
+
+export function safeFolderName(name) {
+  return String(name || '')
+    .replace(/\(.*?\)/g, ' ')
+    .replace(/[\/\\:*?"<>|#%&{}$!'@+`=]/g, ' ')
+    .trim()
+    .replace(/\s+/g, '_')
+    .slice(0, 48)
+    .replace(/_+$/g, '');
+}
+
+function findOrCreateDir(root, nnn, fallbackBase) {
+  fs.mkdirSync(root, { recursive: true });
+  const existing = fs
+    .readdirSync(root, { withFileTypes: true })
+    .find((e) => e.isDirectory() && e.name.normalize('NFC').startsWith(`${nnn}_`));
+  if (existing) return path.join(root, existing.name);
+  const dir = path.join(root, fallbackBase);
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function nextVersion(dirs) {
+  let max = 0;
+  for (const d of dirs) {
+    let files = [];
+    try { files = fs.readdirSync(d); } catch {}
+    for (const f of files) {
+      const m = f.match(/_v(\d+)(\.cutpro\.json|\.mp4|\.md)$/i);
+      if (m) max = Math.max(max, Number(m[1]));
+    }
+  }
+  return max + 1;
+}
+
+const stripTags = (s) => String(s || '').replace(/#[^\s#]+/g, '').replace(/\s+\n/g, '\n').trim();
+
+export function buildCaptionMd({ nnn, name, link, lazada, captions }) {
+  const c = captions;
+  const firstLine = stripTags(c.shopee || c.tiktok).split(/(?<=[!?.])\s|\n/)[0].trim();
+  const twoLine = `${firstLine}\n🛒 ${link || '(ลิงก์ในตะกร้า)'}`;
+  const sec = (title, body) => `## ${title}\n\n\`\`\`\n${String(body || '(ว่าง)').trim()}\n\`\`\`\n`;
+  return [
+    `# ${nnn} ${name}`,
+    '',
+    `- ลิงก์ Shopee: ${link || '-'}`,
+    lazada ? `- ลิงก์ Lazada: ${lazada}` : null,
+    `- สร้างโดย CutPro Studio: ${new Date().toLocaleString('th-TH', { timeZone: 'Asia/Bangkok' })}`,
+    '',
+    sec('1. Shopee Video (≤150 ตัวอักษร)', c.shopee),
+    sec('2. TikTok', c.tiktok),
+    sec('3. Facebook Reels', c.facebook),
+    sec('4. Instagram Reels', c.instagram),
+    sec('5. YouTube Shorts (Title + Description)', c.youtube),
+    sec('6. ข้อความปักหมุดคอมเมนต์ (FB / IG / YT)', c.pinned),
+    sec('7. สั้น 2 บรรทัด', twoLine),
+    sec('8. สั้น 1 บรรทัด', firstLine),
+  ]
+    .filter((x) => x !== null)
+    .join('\n');
+}
+
+const CAPTION_RULES =
+  'กติกา: ห้ามใส่ยี่ห้อสินค้า (ระบุรุ่นรถ/รุ่นอุปกรณ์ที่ใช้ได้ได้) ห้ามใส่ราคา งบ ส่งฟรี หรือโปรโมชัน ' +
+  'ไม่แต่งสเปกเอง ใช้น้ำเสียงผู้ชายลงท้าย "ครับ" เป็นกันเอง\n' +
+  '- shopee: ไม่เกิน 150 ตัวอักษร จุดขาย + "เช็กที่ตะกร้าส้ม" + 2-3 hashtag (มี #Shopeeถูกชัวร์)\n' +
+  '- facebook: เล่าเรื่อง ปัญหา → สินค้าแก้ยังไง → ดียังไง แล้วขึ้นบรรทัด "." + "พิกัดลิงก์ปักหมุดไว้ในคอมเมนต์เรียบร้อยนะครับ 👇" + 3-5 hashtag\n' +
+  '- youtube: Title ≤100 ตัวอักษร ลงท้าย "| พิกัดในคอมเมนต์ #Shorts" → บรรทัด --- → คำอธิบาย 1-2 บรรทัด → "🛒 ลิงก์สินค้า: <LINK>" → #Shorts + 2 hashtag\n' +
+  '- instagram: บรรทัดแรกภาษาอังกฤษสั้น + อีโมจิ → คำบรรยาย → "." → "พิกัดลิงก์อยู่ที่หน้าโปรไฟล์ (Link in Bio) หรือคอมเมนต์เลยครับ 🛒👇" → "." → 10-15 hashtag\n' +
+  '- tiktok: Hook สั้น + คีย์เวิร์ด + "พิกัดตะกร้าเหลืองซ้ายล่างเลยครับ" + 4-6 hashtag (มี #TikTokช้อปปิ้ง)\n' +
+  '- pinned: "พิกัด<ชื่อสินค้าแบบสั้น> กดตรงนี้เลยครับ 👇" ขึ้นบรรทัดใหม่ "🛒 <LINK>"';
+
+async function fillMissingCaptions(product, bannedWords, notes) {
+  const keys = ['shopee', 'facebook', 'youtube', 'instagram', 'tiktok', 'pinned'];
+  const missing = keys.filter((k) => !String(product.captions[k] || '').trim());
+  if (missing.length === 0) return;
+  const st = await aiStatus();
+  if (!st.ollama || !st.modelInstalled) {
+    notes.push(`แคปชันในชีตยังว่าง (${missing.join(', ')}) และไม่มี Local AI — เว้นว่างไว้`);
+    return;
+  }
+  const prompt =
+    'เขียนแคปชันโพสต์คลิปรีวิวสินค้าภาษาไทย ตอบ JSON เท่านั้น มีคีย์: ' +
+    missing.map((k) => `"${k}"`).join(', ') +
+    '\n' +
+    CAPTION_RULES +
+    `\nสินค้า: ${product.name}\nLINK: ${product.link || '(ลิงก์ในตะกร้า)'}`;
+  try {
+    const j = await aiGenerateJson(prompt);
+    for (const k of missing) {
+      const v = String(j[k] || '').replace(/<LINK>/g, product.link || '');
+      if (v) product.captions[k] = sanitizeText(v, bannedWords);
+    }
+    notes.push(`AI ร่างแคปชันที่ยังว่างให้: ${missing.join(', ')} (ควรตรวจก่อนโพสต์)`);
+  } catch {
+    notes.push('AI ร่างแคปชันไม่สำเร็จ — เว้นว่างไว้');
+  }
+}
+
+export async function runFinishJob(opts, deps, report) {
+  const {
+    productNo,
+    folderName = '',
+    aspectTag = '9x16',
+    project,
+    exportSettings = {},
+    steps = { project: true, captions: true, export: true, sheet: true },
+    bannedWords = [],
+  } = opts;
+  const { nasRoot, nasProjectsDir, nasExportsDir, selfUrl, exportJobs, getProduct, markEdited, sheetConfigured } = deps;
+  const notes = [];
+  const files = [];
+
+  if (!productNo || !/^\d+$/.test(String(productNo).trim())) throw new Error('ใส่เลขลำดับสินค้า (คอลัมน์ A ในชีต)');
+  if (!fs.existsSync(nasRoot)) throw new Error(`ไม่พบ NAS (${nasRoot}) — เชื่อมต่อ Media_Library ก่อน`);
+  if (!project || !Array.isArray(project.clips) || project.clips.length === 0) throw new Error('ไทม์ไลน์ว่าง');
+  const nnn = pad3(productNo);
+
+  // 1) ข้อมูลสินค้า
+  report(3, 'อ่านข้อมูลสินค้าจาก Google Sheet...');
+  let product = null;
+  if (sheetConfigured()) {
+    try {
+      product = await getProduct(productNo);
+    } catch (err) {
+      notes.push(`อ่าน Sheet ไม่สำเร็จ: ${err.message}`);
+    }
+  } else {
+    notes.push('ยังไม่ได้เชื่อม Google Sheet — ข้ามการอ่านแคปชันและอัปเดตสถานะ');
+  }
+  const baseName = safeFolderName(folderName || product?.name || `สินค้า_${nnn}`);
+  if (!baseName) throw new Error('ตั้งชื่อโฟลเดอร์ไม่ได้');
+
+  // 2) โฟลเดอร์ + เวอร์ชัน
+  report(8, 'เตรียมโฟลเดอร์บน NAS...');
+  const projDir = findOrCreateDir(path.join(nasProjectsDir, '02_Affiliate_Reviews'), nnn, `${nnn}_${baseName}`);
+  const exportDir = findOrCreateDir(path.join(nasExportsDir, '02_Affiliate_Reviews'), nnn, path.basename(projDir));
+  const version = nextVersion([projDir, exportDir]);
+  const fileBase = `${path.basename(projDir)}_${aspectTag}_v${version}`;
+
+  // 3) บันทึกโปรเจกต์
+  if (steps.project) {
+    const p = path.join(projDir, `${fileBase}.cutpro.json`);
+    fs.writeFileSync(p, JSON.stringify(project, null, 2));
+    files.push(p);
+  }
+
+  // 4) Post_Caption.md
+  if (steps.captions) {
+    report(12, 'สร้าง Post_Caption.md...');
+    const prod = product
+      ? { ...product, captions: { ...product.captions } }
+      : { name: baseName.replace(/_/g, ' '), link: '', lazada: '', captions: {} };
+    await fillMissingCaptions(prod, bannedWords, notes);
+    for (const k of Object.keys(prod.captions)) prod.captions[k] = sanitizeText(prod.captions[k], bannedWords);
+    const md = buildCaptionMd({ nnn, name: prod.name, link: prod.link, lazada: prod.lazada, captions: prod.captions });
+    for (const d of [projDir, exportDir]) {
+      const p = path.join(d, `Post_Caption_v${version}.md`);
+      fs.writeFileSync(p, md);
+      files.push(p);
+    }
+  }
+
+  // 5) Export
+  let exportPath = null;
+  if (steps.export) {
+    report(18, 'เริ่ม Export...');
+    const res = await fetch(`${selfUrl}/api/export`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tracks: project.tracks,
+        clips: project.clips,
+        assets: project.assets,
+        settings: {
+          width: project.sequence?.width || 1080,
+          height: project.sequence?.height || 1920,
+          fps: project.sequence?.fps || 30,
+          codec: 'h264_videotoolbox',
+          bitrate: (project.sequence?.height || 1920) > (project.sequence?.width || 1080) ? '16M' : '18M',
+          rangeStart: 0,
+          rangeEnd: 0,
+          ...exportSettings,
+          seqWidth: project.sequence?.width || 1080,
+          seqHeight: project.sequence?.height || 1920,
+          outputDir: exportDir,
+          filename: fileBase,
+        },
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.jobId) throw new Error(`Export ไม่สำเร็จ: ${data.error || res.status}`);
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 1000));
+      const job = exportJobs.get(data.jobId);
+      if (!job) throw new Error('งาน Export หายไป');
+      report(18 + Math.round((job.progress || 0) * 0.72), `กำลัง Export... ${job.progress || 0}%`);
+      if (job.status === 'done') break;
+      if (job.status === 'error' || job.status === 'cancelled') {
+        throw new Error(`Export ล้มเหลว: ${job.error || job.status} (ไฟล์โปรเจกต์และแคปชันบันทึกแล้ว)`);
+      }
+    }
+    exportPath = path.join(exportDir, `${fileBase}.mp4`);
+    files.push(exportPath);
+  }
+
+  // 6) อัปเดต Sheet
+  let sheetUpdated = false;
+  if (steps.sheet && sheetConfigured()) {
+    report(94, 'อัปเดตสถานะใน Google Sheet...');
+    try {
+      await markEdited(productNo);
+      sheetUpdated = true;
+    } catch (err) {
+      notes.push(`อัปเดต Sheet ไม่สำเร็จ: ${err.message}`);
+    }
+  }
+
+  return { projDir, exportDir, version, fileBase, files, exportPath, sheetUpdated, notes };
+}

@@ -26,6 +26,8 @@ import {
   Diamond,
   Moon,
   Sun,
+  ArrowLeftToLine,
+  Space,
 } from 'lucide-react';
 import { EditorTool, Marker, MediaAsset, TimelineClip, TimelineGap, Track, TrackType } from '../types/editor';
 import { formatShortTime, snapTime } from '../utils/timecode';
@@ -72,6 +74,13 @@ function formatRulerTime(seconds: number): string {
 }
 
 interface TimelineProps {
+  onCopyTransform?: (clipId: string) => void;
+  onPasteTransform?: (clipIds: string[]) => void;
+  copiedTransformLabel?: string | null;
+  onAiColorMatch?: (mode: 'reference' | 'target', clipIds: string[]) => void;
+  onAiCrop?: (clipIds: string[]) => void;
+  onAiSubtitles?: (clipId: string) => void;
+  onSetTrackHeight?: (trackId: string, height: number) => void;
   tracks: Track[];
   clips: TimelineClip[];
   assets: Record<string, MediaAsset>;
@@ -97,8 +106,16 @@ interface TimelineProps {
   onCutAtTime: (time: number, clipId?: string) => void;
   onAddAssetToTimeline: (asset: MediaAsset, trackId?: string, startTime?: number) => void;
   onAddAssetsToTimeline?: (assets: MediaAsset[], trackId?: string, startTime?: number) => void;
+  onDropSourceRange?: (
+    payload: { assetId: string; srcIn: number; srcOut: number; videoTrackId?: string; audioTrackId?: string },
+    trackId: string,
+    startTime: number,
+    mode: 'insert' | 'overwrite'
+  ) => void;
   onAddText: (atTime?: number) => void;
   onDeleteSelected: (ripple: boolean) => void;
+  rippleDeleteMode: boolean;
+  onSetRippleDeleteMode: (v: boolean) => void;
   onDeleteGap: (gap?: TimelineGap) => void;
   onUpdateClip: (clipId: string, updater: (c: TimelineClip) => TimelineClip, saveHistory?: boolean) => void;
   onUpdateClipsBatch: (updater: (c: TimelineClip) => TimelineClip, saveHistory?: boolean) => void;
@@ -110,11 +127,13 @@ interface TimelineProps {
   onDuplicateClips: () => void;
   onCopyAttributes: (clipId?: string) => void;
   onPasteAttributes: () => void;
+  onPasteColor?: () => void;
   hasCopiedAttributes: boolean;
   onAddTrack: (type: TrackType) => void;
   onRemoveTrack: (trackId: string) => void;
   onSwapTracks: (fromTrackId: string, toTrackId: string) => void;
   onUnlinkClips: (clipIds?: string[]) => void;
+  onLinkClips: (clipIds?: string[]) => void;
   onDeleteLinkedAudio: (clipIds?: string[]) => void;
   onOpenSubtitles: () => void;
   onCaptureHistory: () => void;
@@ -145,8 +164,11 @@ export const Timeline: React.FC<TimelineProps> = ({
   onCutAtTime,
   onAddAssetToTimeline,
   onAddAssetsToTimeline,
+  onDropSourceRange,
   onAddText,
   onDeleteSelected,
+  rippleDeleteMode,
+  onSetRippleDeleteMode,
   onDeleteGap,
   onUpdateClip,
   onUpdateClipsBatch,
@@ -158,13 +180,22 @@ export const Timeline: React.FC<TimelineProps> = ({
   onDuplicateClips,
   onCopyAttributes,
   onPasteAttributes,
+  onPasteColor,
   hasCopiedAttributes,
   onAddTrack,
   onRemoveTrack,
   onSwapTracks,
   onUnlinkClips,
+  onLinkClips,
   onDeleteLinkedAudio,
   onOpenSubtitles,
+  onSetTrackHeight,
+  onAiColorMatch,
+  onAiCrop,
+  onCopyTransform,
+  onPasteTransform,
+  copiedTransformLabel,
+  onAiSubtitles,
   onCaptureHistory,
 }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -216,17 +247,83 @@ export const Timeline: React.FC<TimelineProps> = ({
     };
   }, [gapMenu, clipMenu]);
 
-  // Keep the time point under the mouse cursor anchored immediately after zoom updates
+  // ซูมโดยยึด "เส้นหัวอ่าน" (playhead) เป็นจุดกึ่งกลาง — ทุกวิธีซูม (Scroll, ปุ่ม +/-, แถบซูม, คีย์ลัด)
+  //   ถ้าหัวอ่านอยู่ในจอ: คงตำแหน่งบนจอไว้ที่เดิม · ถ้าอยู่นอกจอ: ดึงมาไว้กลางจอ
+  const playheadRef = useRef(playhead);
+  playheadRef.current = playhead;
+  const prevZoomRef = useRef(zoom);
   useLayoutEffect(() => {
+    const el = scrollRef.current;
+    const prevZoom = prevZoomRef.current;
+    prevZoomRef.current = zoom;
+    if (!el) return;
     const pending = pendingScrollRef.current;
-    if (!pending || !scrollRef.current) return;
-    pendingScrollRef.current = null;
-    scrollRef.current.scrollLeft = Math.max(0, pending.anchorTime * zoom - pending.offsetX);
+    if (pending) {
+      pendingScrollRef.current = null;
+      el.scrollLeft = Math.max(0, pending.anchorTime * zoom - pending.offsetX);
+      return;
+    }
+    if (Math.abs(prevZoom - zoom) < 1e-9) return;
+    const ph = playheadRef.current;
+    const phX = ph * prevZoom - el.scrollLeft;
+    const offsetX = phX >= 0 && phX <= el.clientWidth ? phX : el.clientWidth / 2;
+    el.scrollLeft = Math.max(0, ph * zoom - offsetX);
   }, [zoom]);
 
   // Mouse Wheel / Trackpad inside Timeline:
-  // - Option/Alt, Cmd, Ctrl, or trackpad pinch -> Zoom timeline around cursor
+  // - Option/Alt, Cmd, Ctrl, or trackpad pinch -> Zoom timeline around the playhead
   // - Plain mouse wheel (up/down or left/right) / trackpad swipe -> Scroll timeline left/right
+  // Ctrl (ปุ่มจริง ไม่ใช่ pinch บน trackpad) + Scroll บนแทร็ก → ปรับความสูงแทร็กนั้น
+  const ctrlHeldRef = useRef(false);
+  const tracksRef = useRef(tracks);
+  tracksRef.current = tracks;
+  const onSetTrackHeightRef = useRef(onSetTrackHeight);
+  onSetTrackHeightRef.current = onSetTrackHeight;
+  useEffect(() => {
+    const down = (e: KeyboardEvent) => {
+      if (e.key === 'Control') ctrlHeldRef.current = true;
+    };
+    const up = (e: KeyboardEvent) => {
+      if (e.key === 'Control') ctrlHeldRef.current = false;
+    };
+    const blur = () => {
+      ctrlHeldRef.current = false;
+    };
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    window.addEventListener('blur', blur);
+    return () => {
+      window.removeEventListener('keydown', down);
+      window.removeEventListener('keyup', up);
+      window.removeEventListener('blur', blur);
+    };
+  }, []);
+  // ปุ่มเดียวกับซูมไทม์ไลน์ (⌘/ปุ่ม Windows, ⌥ หรือ Ctrl) + Scroll:
+  //   เมาส์อยู่บน "หัวแทร็ก" (ชื่อ V1/A1 ด้านซ้าย) → ปรับความสูงแทร็กนั้น
+  //   เมาส์อยู่บนพื้นที่คลิป → ซูมไทม์ไลน์แนวนอนเหมือนเดิม
+  const resizeTrackFromWheel = (e: WheelEvent): boolean => {
+    const modifier = e.metaKey || e.altKey || ctrlHeldRef.current;
+    if (!modifier || !onSetTrackHeightRef.current) return false;
+    const rows = Array.from(document.querySelectorAll<HTMLElement>('.track-header-row[data-track-id]'));
+    const row = rows.find((el) => {
+      const r = el.getBoundingClientRect();
+      return e.clientY >= r.top && e.clientY < r.bottom && e.clientX >= r.left && e.clientX < r.right;
+    });
+    const tr = row ? tracksRef.current.find((t) => t.id === row.dataset.trackId) : undefined;
+    if (!tr) return false;
+    e.preventDefault();
+    e.stopPropagation();
+    const raw = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+    if (raw === 0) return true;
+    const step = Math.max(4, Math.min(24, Math.abs(raw) * 0.25));
+    const cur = tr.height ?? 52;
+    const next = Math.round(Math.max(36, Math.min(260, cur + (raw < 0 ? step : -step))));
+    if (next !== cur) onSetTrackHeightRef.current(tr.id, next);
+    return true;
+  };
+  const resizeTrackFromWheelRef = useRef(resizeTrackFromWheel);
+  resizeTrackFromWheelRef.current = resizeTrackFromWheel;
+
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
@@ -235,6 +332,7 @@ export const Timeline: React.FC<TimelineProps> = ({
       mode === 1 ? delta * 32 : mode === 2 ? delta * el.clientWidth * 0.8 : delta;
 
     const handleWheel = (e: WheelEvent) => {
+      if (resizeTrackFromWheelRef.current(e)) return;
       if (e.altKey || e.metaKey || e.ctrlKey) {
         e.preventDefault();
         e.stopPropagation();
@@ -254,11 +352,7 @@ export const Timeline: React.FC<TimelineProps> = ({
 
         if (Math.abs(nextZoom - currentZoom) < 1e-6) return;
 
-        const rect = el.getBoundingClientRect();
-        const offsetX = e.clientX - rect.left;
-        const anchorTime = (el.scrollLeft + offsetX) / currentZoom;
-
-        pendingScrollRef.current = { anchorTime, offsetX };
+        // จุดยึดการซูม = เส้นหัวอ่าน (จัดการใน useLayoutEffect ด้านบน)
         onSetZoomRef.current(nextZoom);
         return;
       }
@@ -297,6 +391,7 @@ export const Timeline: React.FC<TimelineProps> = ({
     if (!headersEl) return;
 
     const handleHeaderWheel = (e: WheelEvent) => {
+      if (resizeTrackFromWheelRef.current(e)) return;
       const scroller = scrollRef.current;
       if (!scroller || scroller.scrollHeight <= scroller.clientHeight) return;
       const dy =
@@ -315,6 +410,7 @@ export const Timeline: React.FC<TimelineProps> = ({
   }, []);
 
   const totalSec = Math.max(timelineDuration + 20, 60);
+  const trackHeight = (tr: Track) => tr.height ?? 52;
   const canvasWidth = Math.ceil(totalSec * zoom);
 
   // Compute ruler tick spacing based on zoom (from multi-hour overview 0.05px/s to detail 400px/s)
@@ -410,10 +506,12 @@ export const Timeline: React.FC<TimelineProps> = ({
         const tStart = minX / zoom;
         const tEnd = maxX / zoom;
         const hitIds: string[] = [];
-        tracks.forEach((tr, rowIdx) => {
+        let rowAcc = 28;
+        tracks.forEach((tr) => {
+          const rowTop = rowAcc;
+          const rowBottom = rowTop + trackHeight(tr);
+          rowAcc = rowBottom;
           if (tr.locked) return;
-          const rowTop = 28 + rowIdx * 52;
-          const rowBottom = rowTop + 52;
           if (rowBottom < minY || rowTop > maxY) return;
           for (const c of clips) {
             if (c.trackId !== tr.id) continue;
@@ -555,6 +653,18 @@ export const Timeline: React.FC<TimelineProps> = ({
     let moved = false;
     let primaryDragId = clip.id;
 
+    // หาแทร็กใต้เมาส์ (รองรับแทร็กสูงไม่เท่ากัน)
+    const pointerRowShift = (clientY: number, dyFallback: number) => {
+      const lanes = Array.from(document.querySelectorAll<HTMLElement>('.timeline-track-lane[data-track-id]'));
+      const lane = lanes.find((el) => {
+        const r = el.getBoundingClientRect();
+        return clientY >= r.top && clientY < r.bottom;
+      });
+      const idx = lane ? sameTypeTracks.findIndex((t) => t.id === lane.dataset.trackId) : -1;
+      if (idx >= 0) return idx - origTrackIdx;
+      return Math.round(dyFallback / 52);
+    };
+
     const onMove = (ev: MouseEvent) => {
       const scrollDelta = (scrollRef.current?.scrollLeft ?? 0) - startScrollLeft;
       const dx = ev.clientX - startMouseX + scrollDelta;
@@ -596,7 +706,7 @@ export const Timeline: React.FC<TimelineProps> = ({
         setSnapGuideTime(guide);
 
         // Vertical track switching
-        const rowShift = Math.round(dy / 52);
+        const rowShift = pointerRowShift(ev.clientY, dy);
         const nextIdx = Math.max(0, Math.min(sameTypeTracks.length - 1, origTrackIdx + rowShift));
         const candidateTrack = sameTypeTracks[nextIdx];
         const nextTrackId = candidateTrack && !candidateTrack.locked ? candidateTrack.id : origTrackId;
@@ -609,7 +719,7 @@ export const Timeline: React.FC<TimelineProps> = ({
         const dt = snapLead.snappedTo !== null ? snapLead.time - origStart : rawDt;
         setSnapGuideTime(snapLead.snappedTo);
         const clampedDt = Math.max(-minOrigStart, dt);
-        const rowShift = Math.round(dy / 52);
+        const rowShift = pointerRowShift(ev.clientY, dy);
         const primaryIsAudio = clip.type === 'audio';
 
         onUpdateClipsBatch((c) => {
@@ -768,6 +878,17 @@ export const Timeline: React.FC<TimelineProps> = ({
     const dropTime = clientXToTime(e.clientX);
     const snapped = snapTime(dropTime, getSnapPoints(), 10 / zoom, snapEnabled);
 
+    const rangeJson = e.dataTransfer.getData('application/x-cutpro-source-range');
+    if (rangeJson && onDropSourceRange) {
+      try {
+        const payload = JSON.parse(rangeJson);
+        if (payload && assets[payload.assetId]) {
+          onDropSourceRange(payload, track.id, snapped.time, e.metaKey || e.ctrlKey ? 'insert' : 'overwrite');
+        }
+      } catch {}
+      return;
+    }
+
     const multiJson = e.dataTransfer.getData('application/x-cutpro-assets');
     if (multiJson && onAddAssetsToTimeline) {
       try {
@@ -785,13 +906,8 @@ export const Timeline: React.FC<TimelineProps> = ({
     const assetId = e.dataTransfer.getData('application/x-cutpro-asset');
     if (!assetId || !assets[assetId]) return;
     const asset = assets[assetId];
-    const targetTrackId =
-      asset.mediaType === 'audio' && track.type !== 'audio'
-        ? 'a1'
-        : asset.mediaType !== 'audio' && track.type === 'audio'
-        ? 'v1'
-        : track.id;
-    onAddAssetToTimeline(asset, targetTrackId, snapped.time);
+    // ส่งแทร็กที่ปล่อยเมาส์ไปตรงๆ — store จับคู่ Vn ↔ An ให้เอง (วิดีโอบน V2 → เสียงลง A2)
+    onAddAssetToTimeline(asset, track.id, snapped.time);
   };
 
   const zoomToFit = () => {
@@ -1103,25 +1219,31 @@ export const Timeline: React.FC<TimelineProps> = ({
             className={`btn-icon ${selectedGap ? 'active' : ''}`}
             onClick={() => {
               if (selectedGap) onDeleteGap();
-              else onDeleteSelected(false);
+              else onDeleteSelected(rippleDeleteMode);
             }}
             disabled={selectedClipIds.length === 0 && !selectedGap}
             title={
               selectedGap
                 ? 'ลบช่องว่างที่เลือกและดึงคลิปด้านหลังมาต่อ (Delete / Backspace)'
-                : 'ลบคลิปที่เลือก (Delete / ⇧+Delete = Ripple Delete)'
+                : rippleDeleteMode
+                ? 'ลบคลิปที่เลือกแล้วดึงคลิปด้านหลังมาต่อ (Delete / ⇧+Delete = เว้นช่องว่าง)'
+                : 'ลบคลิปที่เลือกแบบเว้นช่องว่าง (Delete / ⇧+Delete = Ripple)'
             }
           >
             <Trash2 size={14} />
           </button>
           <button
-            className="btn"
-            style={{ padding: '2px 7px', fontSize: 10.5, height: 22 }}
-            onClick={onOpenSubtitles}
-            title="ซับไตเติลภาษาไทย (นำเข้า/ส่งออก .srt หรือถอดเสียงอัตโนมัติ)"
+            className={`btn ${rippleDeleteMode ? 'btn-primary' : ''}`}
+            style={{ padding: '2px 7px', fontSize: 10.5, height: 22, gap: 4 }}
+            onClick={() => onSetRippleDeleteMode(!rippleDeleteMode)}
+            title={
+              rippleDeleteMode
+                ? 'โหมดลบ: Ripple — ลบแล้วคลิปด้านหลังเลื่อนมาต่อ (คลิกเพื่อเปลี่ยนเป็นเว้นช่องว่าง)'
+                : 'โหมดลบ: เว้นช่องว่าง — ลบแล้วคลิปอื่นอยู่ที่เดิม (คลิกเพื่อเปลี่ยนเป็น Ripple)'
+            }
           >
-            <Subtitles size={12} />
-            ซับไตเติล (.srt)
+            {rippleDeleteMode ? <ArrowLeftToLine size={12} /> : <Space size={12} />}
+            <span>{rippleDeleteMode ? 'Ripple' : 'Gap'}</span>
           </button>
           <div
             style={{
@@ -1166,20 +1288,48 @@ export const Timeline: React.FC<TimelineProps> = ({
               <span>สว่าง</span>
             </button>
           </div>
-          <span
-            style={{
-              fontSize: 10.5,
-              color: 'var(--text-muted)',
-              marginLeft: 2,
-              whiteSpace: 'nowrap',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-            }}
-          >
-            <span className="kbd">V</span> Select · <span className="kbd">A</span> เลือกไปหน้า ·{' '}
-            <span className="kbd">C</span> Razor · <span className="kbd">⌘C/V</span> ก๊อปปี้ ·{' '}
-            <span className="kbd">⌥+ลาก</span> ทำสำเนา · <span className="kbd">คลิกช่องว่าง+Del</span> ปิดช่องว่าง
-          </span>
+          {(() => {
+            // แสดงชื่อไฟล์ของคลิปที่เลือก (ไม่นับเสียงที่ลิงก์ติดมาซ้ำ)
+            const sel = clips.filter((c) => selectedClipIds.includes(c.id));
+            const primary = sel.filter((c) => !(c.type === 'audio' && c.linkId && sel.some((v) => v.linkId === c.linkId && v.type !== 'audio')));
+            if (primary.length === 0) {
+              return (
+                <span
+                  style={{
+                    fontSize: 10.5,
+                    color: 'var(--text-muted)',
+                    marginLeft: 2,
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                  }}
+                >
+                  <span className="kbd">V</span> Select · <span className="kbd">A</span> เลือกไปหน้า ·{' '}
+                  <span className="kbd">C</span> Razor · <span className="kbd">⌘C/V</span> ก๊อปปี้ ·{' '}
+                  <span className="kbd">⌥+ลาก</span> ทำสำเนา · <span className="kbd">คลิกช่องว่าง+Del</span> ปิดช่องว่าง
+                </span>
+              );
+            }
+            const c = primary[0];
+            const a = c.assetId ? assets[c.assetId] : undefined;
+            const name = c.type === 'text' ? `ข้อความ: ${c.textStyle?.content || c.name}` : a?.name || c.name;
+            const trackName = tracks.find((t) => t.id === c.trackId)?.name || c.trackId.toUpperCase();
+            const speed = c.effects?.speed || 1;
+            const srcIn = c.sourceStart;
+            const srcOut = c.sourceStart + c.duration * speed;
+            return (
+              <span className="tl-selection-chip" title={`${name}${a ? `\n${a.path}` : ''}`}>
+                <span className="tl-selection-track">{trackName}</span>
+                <span className="tl-selection-name">{name}</span>
+                <span className="tl-selection-meta">
+                  ไทม์ไลน์ {formatShortTime(c.startTime)}–{formatShortTime(c.startTime + c.duration)}
+                  {c.type !== 'text' && a ? ` · ในไฟล์ ${formatShortTime(srcIn)}–${formatShortTime(srcOut)}` : ''}
+                  {speed !== 1 ? ` · ${speed}x` : ''}
+                </span>
+                {primary.length > 1 && <span className="tl-selection-more">+{primary.length - 1} คลิป</span>}
+              </span>
+            );
+          })()}
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -1282,6 +1432,8 @@ export const Timeline: React.FC<TimelineProps> = ({
               return (
                 <div
                   key={tr.id}
+                  data-track-id={tr.id}
+                  style={{ height: trackHeight(tr) }}
                   draggable
                   onDragStart={(e) => {
                     setDragTrackId(tr.id);
@@ -1315,6 +1467,33 @@ export const Timeline: React.FC<TimelineProps> = ({
                     isDropTarget ? 'drag-over-target' : ''
                   }`}
                 >
+                  <div
+                    className="track-resize-handle"
+                    title="ลากขึ้น/ลงเพื่อปรับความสูงแทร็ก · ดับเบิลคลิก = ขยาย/คืนค่า · หรือกด ⌘/⌥ ค้าง + Scroll บนหัวแทร็ก"
+                    onMouseDown={(e) => {
+                      if (e.button !== 0 || !onSetTrackHeight) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      const startY = e.clientY;
+                      const startH = trackHeight(tr);
+                      const move = (ev: MouseEvent) => {
+                        const h = Math.round(Math.max(36, Math.min(260, startH + ev.clientY - startY)));
+                        onSetTrackHeight(tr.id, h);
+                      };
+                      const up = () => {
+                        window.removeEventListener('mousemove', move);
+                        window.removeEventListener('mouseup', up);
+                        document.body.style.cursor = '';
+                      };
+                      document.body.style.cursor = 'row-resize';
+                      window.addEventListener('mousemove', move);
+                      window.addEventListener('mouseup', up);
+                    }}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      onSetTrackHeight?.(tr.id, trackHeight(tr) > 60 ? 52 : 140);
+                    }}
+                  />
                   <div style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
                     <div className="track-move-stack">
                       <button
@@ -1473,6 +1652,8 @@ export const Timeline: React.FC<TimelineProps> = ({
               return (
                 <div
                   key={tr.id}
+                  data-track-id={tr.id}
+                  style={{ height: trackHeight(tr) }}
                   className={`timeline-track-lane ${idx === firstAudioIndex ? 'audio-first' : ''} ${
                     tr.locked ? 'locked' : ''
                   }`}
@@ -1783,7 +1964,10 @@ export const Timeline: React.FC<TimelineProps> = ({
         const canAdjustSpeed = menuClip.type === 'video' || menuClip.type === 'audio';
         const curSpeed = menuClip.effects.speed || 1;
         const speedPresets = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 4];
-        const menuHeightEst = canAdjustSpeed ? 320 : 185;
+        const menuHeightEst = (canAdjustSpeed ? 320 : 185) + (menuClip.type === 'video' ? 230 : 40);
+        const aiIds = (selectedClipIds.includes(menuClip.id) ? clips.filter((c) => selectedClipIds.includes(c.id)) : [menuClip])
+          .filter((c) => c.type === 'video')
+          .map((c) => c.id);
         return (
           <div
             className="context-menu"
@@ -1903,7 +2087,116 @@ export const Timeline: React.FC<TimelineProps> = ({
                 <span className="kbd">⌥⌘V</span>
               </button>
             )}
+            {hasCopiedAttributes && onPasteColor && (menuClip.type === 'video' || menuClip.type === 'image') && (
+              <button
+                className="context-menu-item"
+                onClick={() => {
+                  setClipMenu(null);
+                  onPasteColor();
+                }}
+              >
+                <span>วางเฉพาะสี</span>
+                <span className="kbd">⌥⇧⌘V</span>
+              </button>
+            )}
+            {(menuClip.type === 'video' || menuClip.type === 'image') && onCopyTransform && (
+              <>
+                <div className="context-menu-divider" />
+                <div style={{ fontSize: 10, color: '#8fb4ff', padding: '4px 10px 2px', letterSpacing: 0.4 }}>
+                  ตำแหน่ง · ซูม · องศา
+                </div>
+                <button
+                  className="context-menu-item"
+                  onClick={() => {
+                    setClipMenu(null);
+                    onCopyTransform(menuClip.id);
+                  }}
+                >
+                  <span>ใช้คลิปนี้เป็นต้นแบบตำแหน่ง/ซูม/องศา</span>
+                </button>
+                {onPasteTransform && copiedTransformLabel && aiIds.length > 0 && (
+                  <button
+                    className="context-menu-item"
+                    onClick={() => {
+                      setClipMenu(null);
+                      onPasteTransform(aiIds);
+                    }}
+                    title={`ต้นแบบ: ${copiedTransformLabel}`}
+                  >
+                    <span>จับคู่ตำแหน่ง/ซูม/องศาให้คลิปที่เลือก ({aiIds.length})</span>
+                  </button>
+                )}
+              </>
+            )}
+            {(onAiColorMatch || onAiCrop || onAiSubtitles) && (menuClip.type === 'video' || menuClip.type === 'audio') && (
+              <>
+                <div className="context-menu-divider" />
+                <div style={{ fontSize: 10, color: '#8fb4ff', padding: '4px 10px 2px', letterSpacing: 0.4 }}>AI LOCAL</div>
+                {menuClip.type === 'video' && onAiColorMatch && (
+                  <button
+                    className="context-menu-item"
+                    onClick={() => {
+                      setClipMenu(null);
+                      onAiColorMatch('reference', [menuClip.id]);
+                    }}
+                  >
+                    <span>ใช้คลิปนี้เป็นต้นแบบสี…</span>
+                  </button>
+                )}
+                {menuClip.type === 'video' && onAiColorMatch && aiIds.length > 0 && (
+                  <button
+                    className="context-menu-item"
+                    onClick={() => {
+                      setClipMenu(null);
+                      onAiColorMatch('target', aiIds);
+                    }}
+                  >
+                    <span>จับคู่สีให้คลิปที่เลือก ({aiIds.length})…</span>
+                  </button>
+                )}
+                {menuClip.type === 'video' && onAiCrop && aiIds.length > 0 && (
+                  <button
+                    className="context-menu-item"
+                    onClick={() => {
+                      setClipMenu(null);
+                      onAiCrop(aiIds);
+                    }}
+                  >
+                    <span>Crop เต็มเฟรม ({aiIds.length})</span>
+                  </button>
+                )}
+                {onAiSubtitles && (
+                  <button
+                    className="context-menu-item"
+                    onClick={() => {
+                      setClipMenu(null);
+                      onAiSubtitles(menuClip.id);
+                    }}
+                  >
+                    <span>ถอดเสียงคลิปนี้เป็นซับ…</span>
+                  </button>
+                )}
+              </>
+            )}
             <div className="context-menu-divider" />
+            {(() => {
+              const linkIds = selectedClipIds.includes(menuClip.id) ? selectedClipIds : [menuClip.id];
+              const linkSel = clips.filter((c) => linkIds.includes(c.id));
+              const groups = new Set(linkSel.map((c) => c.linkId ?? `solo:${c.id}`));
+              if (linkSel.length < 2 || groups.size < 2) return null;
+              return (
+                <button
+                  className="context-menu-item"
+                  onClick={() => {
+                    setClipMenu(null);
+                    onLinkClips(linkIds);
+                  }}
+                >
+                  <span>Link (ลิงค์ภาพกับเสียง · {linkSel.length} คลิป)</span>
+                  <span className="kbd">⌘L</span>
+                </button>
+              );
+            })()}
             {menuClip.linkId && (
               <button
                 className="context-menu-item"
@@ -1935,8 +2228,8 @@ export const Timeline: React.FC<TimelineProps> = ({
                 onDeleteSelected(true);
               }}
             >
-              <span>Ripple Delete (ลบแล้วดึงคลิปต่อ)</span>
-              <span className="kbd">⇧Del</span>
+              <span>ลบแล้วดึงคลิปต่อ (Ripple)</span>
+              <span className="kbd">{rippleDeleteMode ? 'Del' : '⇧Del'}</span>
             </button>
             <button
               className="context-menu-item"
@@ -1945,8 +2238,8 @@ export const Timeline: React.FC<TimelineProps> = ({
                 onDeleteSelected(false);
               }}
             >
-              <span>ลบคลิปนี้</span>
-              <span className="kbd">Del</span>
+              <span>ลบแบบเว้นช่องว่าง</span>
+              <span className="kbd">{rippleDeleteMode ? '⇧Del' : 'Del'}</span>
             </button>
           </div>
         );

@@ -1,0 +1,50 @@
+// เลขเวอร์ชันมาจาก package.json (ฉีดตอน build ผ่าน vite.config.ts → define)
+// เพิ่มฟีเจอร์ใหม่: ขยับเลขกลาง (1.4.0 → 1.5.0) · แก้บั๊ก: ขยับเลขท้าย (1.4.0 → 1.4.1)
+// แล้วเพิ่มรายการบนสุดใน CHANGELOG ด้านล่างให้เลขตรงกับ package.json
+declare const __APP_VERSION__: string;
+
+export const APP_VERSION: string = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.0.0';
+
+export interface ChangelogEntry {
+  version: string;
+  date: string; // YYYY-MM-DD
+  items: string[];
+}
+
+export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '1.4.0',
+    date: '2026-12-18',
+    items: [
+      'ตัดช่วงเงียบอัตโนมัติ (AI Local) — หาช่วงไม่มีเสียงพูดแล้วตัดแบบ Ripple',
+      'Crop ซ้าย/ขวา/บน/ล่าง และ Blur ต่อคลิป (Effect Controls → Crop & Blur)',
+      'Freeze Frame ที่หัวอ่าน (⇧F) — ภาพค้าง 2 วิ แล้วดันคลิปด้านหลังออกไป',
+      'พื้นหลังเบลอ (AI Local) — คลิปที่ไม่เต็มจอได้พื้นหลังเบลอบนแทร็ก BG',
+      'แสดงเลขเวอร์ชันโปรแกรมและรายการอัปเดต',
+    ],
+  },
+  {
+    version: '1.3.0',
+    date: '2026-12-17',
+    items: [
+      'เมนู AI Local: Auto Draft คลิปรีวิว 9:16, ตกแต่งไทม์ไลน์, ปิดงาน + อัปเดต Google Sheet',
+      'จับคู่สี (Color Match) และ Lumetri Color ขั้นสูง (Temperature / Tint / Gain / Lift)',
+      'Crop เต็มเฟรมอัตโนมัติ, Source Monitor, ตัวแก้สไตล์ข้อความแบบละเอียด',
+    ],
+  },
+  {
+    version: '1.2.0',
+    date: '2026-12-16',
+    items: ['ปรับระบบ Export ช่วง In/Out, เขียนทับ/ลบ asset ได้, โฟลเดอร์ใน Project bin'],
+  },
+  {
+    version: '1.1.0',
+    date: '2026-12-10',
+    items: ['ชื่อไฟล์โปรเจกต์บนแถบด้านบนและแท็บ, ปรับ Timeline / Export / ซับไตเติล'],
+  },
+  {
+    version: '1.0.0',
+    date: '2026-11-27',
+    items: ['เวอร์ชันแรก: ตัดต่อหลายแทร็ก, ซูม Timeline ด้วย modifier + scroll'],
+  },
+];

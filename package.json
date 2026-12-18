@@ -1,11 +1,11 @@
 {
   "name": "cutpro-studio",
-  "version": "1.0.0",
+  "version": "1.4.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "concurrently -n API,WEB -c cyan,blue \"node server/index.mjs\" \"vite\"",
-    "server": "node server/index.mjs",
+    "dev": "concurrently -n API,WEB -c cyan,blue \"node --watch server/index.mjs\" \"vite\"",
+    "server": "node --watch server/index.mjs",
     "client": "vite",
     "build": "vite build",
     "preview": "vite preview"

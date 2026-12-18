@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { StyledText, cssFontFamily, resolveTextStyle, textBoxCss } from '../utils/textStyle';
 import {
   Play,
   Pause,
@@ -15,6 +16,7 @@ import {
 import { ClipEffects, MediaAsset, SequenceSettings, TextStyle, TimelineClip, Track } from '../types/editor';
 import { formatTimecode } from '../utils/timecode';
 import { evaluateClipEffects, evaluateClipTransition } from '../utils/clipEvaluation';
+import { colorChannels, feColorMatrixValues } from '../utils/colorMatrix';
 
 interface ProgramMonitorProps {
   sequence: SequenceSettings;
@@ -40,6 +42,30 @@ interface ProgramMonitorProps {
   onUpdateClipEffects: (clipId: string, patch: Partial<ClipEffects>) => void;
   onUpdateClipText: (clipId: string, patch: Partial<TextStyle>) => void;
   onCaptureHistory: () => void;
+  onSetClipTransformAbsolute?: (clipId: string, patch: Partial<ClipEffects>) => void;
+}
+
+// Crop: ตัดขอบเป็น % ของภาพจริง (ไม่ใช่กล่อง element ที่มีแถบดำจาก objectFit: contain)
+function cropClipPath(
+  ef: { cropLeft?: number; cropRight?: number; cropTop?: number; cropBottom?: number },
+  asset: { width: number; height: number } | undefined,
+  boxW: number,
+  boxH: number
+): string | undefined {
+  const l = ef.cropLeft || 0;
+  const r = ef.cropRight || 0;
+  const t = ef.cropTop || 0;
+  const b = ef.cropBottom || 0;
+  if (l + r + t + b < 0.01) return undefined;
+  const aw = asset?.width || boxW;
+  const ah = asset?.height || boxH;
+  const fit = Math.min(boxW / aw, boxH / ah);
+  const cw = aw * fit;
+  const ch = ah * fit;
+  const ox = (boxW - cw) / 2;
+  const oy = (boxH - ch) / 2;
+  const px = (n: number) => `${n.toFixed(2)}px`;
+  return `inset(${px(oy + (ch * t) / 100)} ${px(ox + (cw * r) / 100)} ${px(oy + (ch * b) / 100)} ${px(ox + (cw * l) / 100)})`;
 }
 
 export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
@@ -66,6 +92,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   onUpdateClipEffects,
   onUpdateClipText,
   onCaptureHistory,
+  onSetClipTransformAbsolute,
 }) => {
   const stageRef = useRef<HTMLDivElement>(null);
   const selectionBoxRef = useRef<HTMLDivElement>(null);
@@ -282,6 +309,40 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     window.addEventListener('mouseup', onUp);
   };
 
+  // หมุนคลิป: ลากจุดกลมด้านบนกรอบ (Shift = ทีละ 15°) — ค่าปกติละเอียด 0.1°
+  const normDeg = (d: number) => {
+    let v = ((d + 180) % 360 + 360) % 360 - 180;
+    if (Object.is(v, -0)) v = 0;
+    return Math.round(v * 10) / 10;
+  };
+  const startRotateVisualClip = (e: React.MouseEvent, clip: TimelineClip) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+    const boxEl = selectionBoxRef.current;
+    if (!boxEl) return;
+    onCaptureHistory();
+    const rect = boxEl.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const a0 = (Math.atan2(e.clientY - cy, e.clientX - cx) * 180) / Math.PI;
+    const orig = clip.effects.rotation || 0;
+    const move = (ev: MouseEvent) => {
+      const a = (Math.atan2(ev.clientY - cy, ev.clientX - cx) * 180) / Math.PI;
+      let next = orig + (a - a0);
+      if (ev.shiftKey) next = Math.round(next / 15) * 15;
+      onUpdateClipEffects(clip.id, { rotation: normDeg(next) });
+    };
+    const up = () => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+      document.body.style.cursor = '';
+    };
+    document.body.style.cursor = 'grabbing';
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  };
+
   const getVisualClipBaseBox = (clip: TimelineClip) => {
     const asset = assets[clip.assetId];
     const stageRatio = stageSize.w / stageSize.h;
@@ -293,9 +354,11 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     return { baseW: stageSize.h * assetRatio, baseH: stageSize.h };
   };
 
+  // นับเฉพาะคลิปภาพ (ไม่นับเสียงที่ลิงก์ติดมา) — เลือกวิดีโอ+เสียงคู่กันก็จับกรอบหมุน/ย่อขยายได้
+  const selectedVisualIds = selectedClipIds.filter((id) => activeVisualClips.some((c) => c.id === id));
   const selectedVisibleClip =
-    selectedClipIds.length === 1
-      ? activeVisualClips.find((c) => c.id === selectedClipIds[0]) || null
+    selectedVisualIds.length === 1 && selectedClipIds.length <= 2
+      ? activeVisualClips.find((c) => c.id === selectedVisualIds[0]) || null
       : null;
 
   const usingProxyNow =
@@ -327,11 +390,24 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     };
   })();
 
+  // Fill / Fit / Reset = ค่าแน่นอน: ล้าง keyframe ของค่านั้นด้วย (ไม่งั้น keyframe จะทับค่าที่ตั้ง)
+  const setAbsolute = (clipId: string, patch: Partial<ClipEffects>) =>
+    onSetClipTransformAbsolute ? onSetClipTransformAbsolute(clipId, patch) : onUpdateClipEffects(clipId, patch);
+
+  const hudEf = selectedVisibleClip
+    ? evaluateClipEffects(selectedVisibleClip, Math.max(0, playhead - selectedVisibleClip.startTime))
+    : null;
+  const hasTransformKf = !!(
+    selectedVisibleClip?.keyframes?.scale?.length ||
+    selectedVisibleClip?.keyframes?.posX?.length ||
+    selectedVisibleClip?.keyframes?.posY?.length
+  );
+
   const overflowVisible = showOverflow && !isPlaying;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      <div style={{ position: 'relative', flex: 1, display: 'flex', overflow: 'hidden' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+      <div style={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' }}>
         <div
           className="monitor-stage"
           ref={stageRef}
@@ -367,9 +443,21 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
             const tx = (ef.posX + trFx.slideX) * scaleFactorX;
             const ty = ef.posY * scaleFactorY;
             const transform = `translate(${tx}px, ${ty}px) scale(${ef.scale / 100}) rotate(${ef.rotation}deg)`;
-            const filter = `brightness(${ef.brightness}%) contrast(${ef.contrast}%) saturate(${ef.saturation}%) hue-rotate(${ef.hue}deg)`;
+            const cmx = clip.type === 'video' || clip.type === 'image' ? colorChannels(ef) : null;
+            const cmId = `cm_${clip.id.replace(/[^\w-]/g, '')}`;
+            const blurPx = clip.type === 'video' || clip.type === 'image' ? (ef.blur || 0) * scaleFactorY : 0;
+            const filter = `${cmx ? `url(#${cmId}) ` : ''}brightness(${ef.brightness}%) contrast(${ef.contrast}%) saturate(${ef.saturation}%) hue-rotate(${ef.hue}deg)${blurPx > 0.05 ? ` blur(${blurPx.toFixed(2)}px)` : ''}`;
+            const clipPath = cropClipPath(ef, assets[clip.assetId], stageSize.w, stageSize.h);
             const opacity = Math.max(0, Math.min(1, (ef.opacity / 100) * trFx.opacityMul));
             const isSelected = selectedClipIds.includes(clip.id);
+
+            const cmSvg = cmx ? (
+              <svg key={`${cmId}_svg`} width={0} height={0} style={{ position: 'absolute' }} aria-hidden>
+                <filter id={cmId} colorInterpolationFilters="sRGB">
+                  <feColorMatrix type="matrix" values={feColorMatrixValues(cmx)} />
+                </filter>
+              </svg>
+            ) : null;
 
             const dipLayer =
               trFx.dipColor && trFx.dipAmount > 0.005 ? (
@@ -388,6 +476,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
 
             if (clip.type === 'text') {
               const txt = clip.textStyle;
+              const rts = resolveTextStyle(txt);
               const isEditingThis = editingTextClipId === clip.id && !isPlaying;
               const fontSizePx = Math.max(10, (txt?.fontSize || 64) * scaleFactorY);
               const lines = (isEditingThis ? editingDraft : txt?.content || 'Title').split('\n');
@@ -430,9 +519,11 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                         onBlur={() => setEditingTextClipId(null)}
                         style={{
                           fontSize: fontSizePx,
-                          color: txt?.color || '#ffffff',
-                          fontWeight: txt?.fontWeight || 'bold',
-                          fontFamily: 'inherit',
+                          color: rts.color,
+                          fontWeight: rts.fontWeight,
+                          fontFamily: cssFontFamily(rts.fontFamily),
+                          fontStyle: rts.italic ? 'italic' : 'normal',
+                          letterSpacing: rts.letterSpacing * scaleFactorY,
                           background: txt?.bgEnabled
                             ? `${txt.bgColor || '#000000'}c8`
                             : 'rgba(0, 0, 0, 0.35)',
@@ -441,8 +532,8 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                             : `${4 * scaleFactorY}px ${10 * scaleFactorX}px`,
                           borderRadius: 4,
                           textShadow: '0 2px 6px rgba(0,0,0,0.85)',
-                          textAlign: 'center',
-                          lineHeight: 1.25,
+                          textAlign: rts.align,
+                          lineHeight: rts.lineHeight,
                           pointerEvents: 'auto',
                           outline: '2px solid #38bdf8',
                           outlineOffset: 3,
@@ -469,29 +560,20 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                         }}
                         title="คลิกและลากเพื่อย้ายตำแหน่ง · ดับเบิ้ลคลิกเพื่อแก้ไขข้อความ"
                         style={{
-                          fontSize: fontSizePx,
-                          color: txt?.color || '#ffffff',
-                          fontWeight: txt?.fontWeight || 'bold',
-                          background: txt?.bgEnabled
-                            ? `${txt.bgColor || '#000000'}a6`
-                            : 'transparent',
-                          padding: txt?.bgEnabled ? `${6 * scaleFactorY}px ${16 * scaleFactorX}px` : 0,
-                          borderRadius: 4,
-                          textShadow: '0 2px 6px rgba(0,0,0,0.85)',
-                          whiteSpace: 'pre-wrap',
-                          textAlign: 'center',
-                          lineHeight: 1.25,
+                          ...textBoxCss(rts, scaleFactorY),
+                          maxWidth: '88%',
                           pointerEvents: 'auto',
                           cursor: 'move',
                           outline: isSelected ? '1.5px dashed var(--accent)' : 'none',
                           outlineOffset: 4,
                         }}
                       >
-                        {txt?.content || 'Title'}
+                        <StyledText style={rts} scale={scaleFactorY} text={txt?.content || 'Title'} />
                       </div>
                     )}
                   </div>
                   {dipLayer}
+                {cmSvg}
                 </React.Fragment>
               );
             }
@@ -525,10 +607,12 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                       opacity,
                       transform,
                       filter,
+                      clipPath,
                       cursor: 'move',
                     }}
                   />
                   {dipLayer}
+                {cmSvg}
                 </React.Fragment>
               );
             }
@@ -565,10 +649,12 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                     opacity,
                     transform,
                     filter,
+                    clipPath,
                     cursor: isSelected ? 'move' : 'default',
                   }}
                 />
                 {dipLayer}
+                {cmSvg}
               </React.Fragment>
             );
           })}
@@ -806,6 +892,17 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                   title="ลากมุมเพื่อย่อ/ขยายคลิป"
                 />
               ))}
+              <div className="monitor-rotate-stem" />
+              <div
+                className="monitor-rotate-handle"
+                onMouseDown={(e) => startRotateVisualClip(e, selectedVisualInfo.clip)}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  onCaptureHistory();
+                  onUpdateClipEffects(selectedVisualInfo.clip.id, { rotation: 0 });
+                }}
+                title="ลากเพื่อหมุนคลิป (Shift = ทีละ 15°) · ดับเบิลคลิก = กลับเป็น 0°"
+              />
             </div>
           )}
           </div>
@@ -815,8 +912,9 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
         {selectedVisibleClip && !isPlaying && (
           <div className="monitor-direct-hud">
             <span>
-              {selectedVisibleClip.name.slice(0, 18)} · X:{Math.round(selectedVisibleClip.effects.posX)} Y:
-              {Math.round(selectedVisibleClip.effects.posY)} · {Math.round(selectedVisibleClip.effects.scale)}%
+              {selectedVisibleClip.name.slice(0, 18)} · X:{Math.round(hudEf?.posX ?? selectedVisibleClip.effects.posX)} Y:
+              {Math.round(hudEf?.posY ?? selectedVisibleClip.effects.posY)} · {Math.round(hudEf?.scale ?? selectedVisibleClip.effects.scale)}%
+              {hasTransformKf ? ' ◆' : ''}
             </span>
             {selectedVisualInfo && selectedVisualInfo.fillScale > 102 && (
               <>
@@ -824,7 +922,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                   className="monitor-hud-btn"
                   onClick={() => {
                     onCaptureHistory();
-                    onUpdateClipEffects(selectedVisualInfo.clip.id, {
+                    setAbsolute(selectedVisualInfo.clip.id, {
                       scale: selectedVisualInfo.fillScale,
                     });
                   }}
@@ -836,7 +934,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                   className="monitor-hud-btn"
                   onClick={() => {
                     onCaptureHistory();
-                    onUpdateClipEffects(selectedVisualInfo.clip.id, { scale: 100 });
+                    setAbsolute(selectedVisualInfo.clip.id, { scale: 100 });
                   }}
                   title="ย่อให้พอดีเฟรม (100%)"
                 >
@@ -846,17 +944,71 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
             )}
             {(selectedVisibleClip.effects.posX !== 0 ||
               selectedVisibleClip.effects.posY !== 0 ||
-              selectedVisibleClip.effects.scale !== 100) && (
+              selectedVisibleClip.effects.scale !== 100 ||
+              hasTransformKf) && (
               <button
                 className="monitor-hud-btn"
                 onClick={() => {
                   onCaptureHistory();
-                  onUpdateClipEffects(selectedVisibleClip.id, { posX: 0, posY: 0, scale: 100 });
+                  setAbsolute(selectedVisibleClip.id, { posX: 0, posY: 0, scale: 100 });
                 }}
                 title="รีเซ็ตตำแหน่งและขนาด"
               >
                 Reset
               </button>
+            )}
+            {selectedVisibleClip.type !== 'text' && (
+              <span className="monitor-hud-rotate">
+                <button
+                  className="monitor-hud-btn"
+                  onClick={() => {
+                    onCaptureHistory();
+                    onUpdateClipEffects(selectedVisibleClip.id, { rotation: normDeg((selectedVisibleClip.effects.rotation || 0) - 0.5) });
+                  }}
+                  title="หมุนทวนเข็ม 0.5°"
+                >
+                  ↺
+                </button>
+                <span
+                  className="monitor-hud-angle"
+                  title="องศาการหมุน · ดับเบิลคลิก = 0°"
+                  onDoubleClick={() => {
+                    onCaptureHistory();
+                    onUpdateClipEffects(selectedVisibleClip.id, { rotation: 0 });
+                  }}
+                >
+                  {(selectedVisibleClip.effects.rotation || 0).toFixed(1)}°
+                </span>
+                <button
+                  className="monitor-hud-btn"
+                  onClick={() => {
+                    onCaptureHistory();
+                    onUpdateClipEffects(selectedVisibleClip.id, { rotation: normDeg((selectedVisibleClip.effects.rotation || 0) + 0.5) });
+                  }}
+                  title="หมุนตามเข็ม 0.5°"
+                >
+                  ↻
+                </button>
+                {Math.abs(selectedVisibleClip.effects.rotation || 0) > 0.05 && (
+                  <button
+                    className="monitor-hud-btn"
+                    title="ขยายคลิปพอดีให้มุมภาพไม่มีขอบดำหลังหมุน"
+                    onClick={() => {
+                      const c = selectedVisibleClip;
+                      const { baseW, baseH } = getVisualClipBaseBox(c);
+                      const th = ((c.effects.rotation || 0) * Math.PI) / 180;
+                      const cs = Math.abs(Math.cos(th));
+                      const sn = Math.abs(Math.sin(th));
+                      const W = stageSize.w;
+                      const H = stageSize.h;
+                      const need = Math.max((W * cs + H * sn) / baseW, (W * sn + H * cs) / baseH) * 100;
+                      setAbsolute(c.id, { scale: Math.min(400, Math.ceil(need)) });
+                    }}
+                  >
+                    กันขอบดำ
+                  </button>
+                )}
+              </span>
             )}
             <button
               className="monitor-scale-handle"

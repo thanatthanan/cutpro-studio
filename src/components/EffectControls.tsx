@@ -9,10 +9,12 @@ import {
   VolumeX,
   Copy,
   ClipboardPaste,
+  Palette,
   Diamond,
   Sparkles,
   BookmarkPlus,
   Trash2,
+  Snowflake,
 } from 'lucide-react';
 import {
   ClipEffects,
@@ -32,56 +34,10 @@ import {
   removeKeyframeNear,
   upsertKeyframe,
 } from '../utils/clipEvaluation';
+import { BUILTIN_TEXT_PRESETS, TEXT_STYLE_EXTRA_DEFAULTS } from '../utils/textStyle';
+import { TextStyleEditor } from './TextStyleEditor';
 
 const TEXT_PRESETS_KEY = 'cutpro_text_presets_v1';
-
-const BUILTIN_TEXT_PRESETS: TextStylePreset[] = [
-  {
-    id: 'yt_sub',
-    name: 'YouTube ซับล่าง (16:9)',
-    posX: 0,
-    posY: 380,
-    builtIn: true,
-    textStyle: {
-      content: '',
-      fontSize: 48,
-      color: '#ffffff',
-      bgEnabled: true,
-      bgColor: '#000000',
-      fontWeight: 'bold',
-    },
-  },
-  {
-    id: 'tiktok_center',
-    name: 'Shopee/TikTok กลางจอ (9:16)',
-    posX: 0,
-    posY: -120,
-    builtIn: true,
-    textStyle: {
-      content: '',
-      fontSize: 64,
-      color: '#ffeb3b',
-      bgEnabled: true,
-      bgColor: '#000000',
-      fontWeight: 'bold',
-    },
-  },
-  {
-    id: 'chapter_big',
-    name: 'หัวข้อใหญ่ (Chapter)',
-    posX: 0,
-    posY: 0,
-    builtIn: true,
-    textStyle: {
-      content: '',
-      fontSize: 80,
-      color: '#ffffff',
-      bgEnabled: true,
-      bgColor: '#1e3a8a',
-      fontWeight: 'bold',
-    },
-  },
-];
 
 const TRANSITION_OPTIONS: Array<{ value: TransitionType; label: string }> = [
   { value: 'none', label: 'ไม่มี (None)' },
@@ -98,6 +54,7 @@ interface EffectControlsProps {
   playhead: number;
   hasCopiedAttributes: boolean;
   onUpdateEffects: (clipId: string, patch: Partial<ClipEffects>) => void;
+  onCaptureHistory?: () => void; // บันทึกจุด Undo ก่อนเริ่มปรับค่า (1 ครั้งต่อการลาก)
   onUpdateText: (clipId: string, patch: Partial<TextStyle>) => void;
   onUpdateTransitions: (
     clipId: string,
@@ -107,6 +64,8 @@ interface EffectControlsProps {
   onToggleEnabled: (clipId: string) => void;
   onCopyAttributes: (clipId?: string) => void;
   onPasteAttributes: () => void;
+  onPasteColor: () => void;
+  onFreezeFrame?: () => void;
 }
 
 export const EffectControls: React.FC<EffectControlsProps> = ({
@@ -115,17 +74,21 @@ export const EffectControls: React.FC<EffectControlsProps> = ({
   playhead,
   hasCopiedAttributes,
   onUpdateEffects,
+  onCaptureHistory,
   onUpdateText,
   onUpdateTransitions,
   onUpdateKeyframes,
   onToggleEnabled,
   onCopyAttributes,
   onPasteAttributes,
+  onPasteColor,
+  onFreezeFrame,
 }) => {
   const [open, setOpen] = useState({
     motion: true,
     transitions: true,
     time: true,
+    crop: true,
     color: true,
     text: true,
     audio: true,
@@ -145,6 +108,22 @@ export const EffectControls: React.FC<EffectControlsProps> = ({
       localStorage.setItem(TEXT_PRESETS_KEY, JSON.stringify(customPresets));
     } catch {}
   }, [customPresets]);
+
+  // SliderRow ต้องมี identity คงที่ — ถ้าสร้างใหม่ทุก render แถบเลื่อนจะถูก remount ระหว่างลาก ทำให้ลากต่อเนื่องไม่ได้
+  type SliderRowProps = {
+    label: string;
+    value: number;
+    min: number;
+    max: number;
+    step?: number;
+    onChange: (v: number) => void;
+    kfProp?: KeyframeProperty;
+  };
+  const sliderRenderRef = React.useRef<((p: SliderRowProps) => React.ReactElement) | null>(null);
+  const SliderRow = React.useMemo(() => {
+    const StableSliderRow = (p: SliderRowProps) => (sliderRenderRef.current ? sliderRenderRef.current(p) : null);
+    return StableSliderRow;
+  }, []);
 
   if (!clip) {
     return (
@@ -169,6 +148,12 @@ export const EffectControls: React.FC<EffectControlsProps> = ({
               <button className="btn btn-primary" onClick={onPasteAttributes}>
                 <ClipboardPaste size={13} />
                 วาง Attributes ลงทั้ง {selectedCount} คลิป (⌥⌘V)
+              </button>
+            )}
+            {hasCopiedAttributes && (
+              <button className="btn" onClick={onPasteColor}>
+                <Palette size={13} />
+                วางเฉพาะสีลงทั้ง {selectedCount} คลิป (⌥⇧⌘V)
               </button>
             )}
           </>
@@ -241,38 +226,46 @@ export const EffectControls: React.FC<EffectControlsProps> = ({
   };
 
   const applyTextPreset = (preset: TextStylePreset) => {
+    onCaptureHistory?.();
     onUpdateEffects(clip.id, { posX: preset.posX, posY: preset.posY });
-    onUpdateText(clip.id, {
-      fontSize: preset.textStyle.fontSize,
-      color: preset.textStyle.color,
-      bgEnabled: preset.textStyle.bgEnabled,
-      bgColor: preset.textStyle.bgColor,
-      fontWeight: preset.textStyle.fontWeight,
-    });
+    // ค่าที่ Preset ไม่ได้ระบุ → กลับเป็นค่าเริ่มต้น (ไม่ค้างจากสไตล์เดิม)
+    const { content: _ignored, ...presetStyle } = preset.textStyle;
+    onUpdateText(clip.id, { ...TEXT_STYLE_EXTRA_DEFAULTS, ...presetStyle });
   };
 
-  const SliderRow = ({
-    label,
-    value,
-    min,
-    max,
-    step = 1,
-    onChange,
-    kfProp,
-  }: {
-    label: string;
-    value: number;
-    min: number;
-    max: number;
-    step?: number;
-    onChange: (v: number) => void;
-    kfProp?: KeyframeProperty;
-  }) => {
+  sliderRenderRef.current = ({ label, value, min, max, step = 1, onChange, kfProp }: SliderRowProps) => {
+    // ลากที่ชื่อค่า (label) ซ้าย/ขวาเพื่อปรับ แบบ Premiere — กด Shift ค้าง = ปรับละเอียด
+    const startScrub = (e: React.MouseEvent) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      onCaptureHistory?.();
+      const startX = e.clientX;
+      const startVal = value;
+      const pxForFullRange = 400;
+      const move = (ev: MouseEvent) => {
+        const fine = ev.shiftKey ? 0.1 : 1;
+        const raw = startVal + ((ev.clientX - startX) / pxForFullRange) * (max - min) * fine;
+        const snapped = Math.round(raw / step) * step;
+        onChange(Number(Math.max(min, Math.min(max, snapped)).toFixed(3)));
+      };
+      const up = () => {
+        window.removeEventListener('mousemove', move);
+        window.removeEventListener('mouseup', up);
+        document.body.style.cursor = '';
+      };
+      document.body.style.cursor = 'ew-resize';
+      window.addEventListener('mousemove', move);
+      window.addEventListener('mouseup', up);
+    };
     const hasKfHere = kfProp ? hasKeyframeNear(clip.keyframes, kfProp, localTime) : false;
     const kfCount = kfProp ? clip.keyframes?.[kfProp]?.length ?? 0 : 0;
     return (
       <div className="fx-row" style={kfProp ? { gridTemplateColumns: '104px 1fr 54px 20px' } : undefined}>
-        <span className="fx-label" title={kfCount > 0 ? `มี ${kfCount} Keyframe` : undefined}>
+        <span
+          className="fx-label fx-label-scrub"
+          onMouseDown={startScrub}
+          title={`ลากซ้าย/ขวาเพื่อปรับค่า (Shift = ละเอียด)${kfCount > 0 ? ` · มี ${kfCount} Keyframe` : ''}`}
+        >
           {label}
           {kfCount > 0 && <span style={{ color: '#facc15', marginLeft: 3 }}>•</span>}
         </span>
@@ -283,6 +276,10 @@ export const EffectControls: React.FC<EffectControlsProps> = ({
           max={max}
           step={step}
           value={value}
+          onPointerDown={() => onCaptureHistory?.()}
+          onKeyDown={(e) => {
+            if (e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End' || e.key.startsWith('Page')) onCaptureHistory?.();
+          }}
           onChange={(e) => onChange(Number(e.target.value))}
         />
         <input
@@ -292,6 +289,7 @@ export const EffectControls: React.FC<EffectControlsProps> = ({
           max={max}
           step={step}
           value={Number(value.toFixed(2))}
+          onFocus={() => onCaptureHistory?.()}
           onChange={(e) => onChange(Number(e.target.value))}
         />
         {kfProp && (
@@ -363,6 +361,15 @@ export const EffectControls: React.FC<EffectControlsProps> = ({
             <ClipboardPaste size={12} />
           </button>
           <button
+            className="btn-icon"
+            style={{ width: 24, height: 24 }}
+            onClick={onPasteColor}
+            disabled={!hasCopiedAttributes}
+            title="วางเฉพาะค่าสีลงคลิปที่เลือก (⌥⇧⌘V)"
+          >
+            <Palette size={12} />
+          </button>
+          <button
             className="btn"
             style={{ padding: '3px 7px', fontSize: 10.5 }}
             onClick={() => onToggleEnabled(clip.id)}
@@ -397,69 +404,16 @@ export const EffectControls: React.FC<EffectControlsProps> = ({
           </div>
           {open.text && (
             <div className="fx-section-body">
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-                {allPresets.map((p) => (
-                  <div key={p.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
-                    <button
-                      className="btn"
-                      style={{ padding: '2px 7px', fontSize: 10.5 }}
-                      onClick={() => applyTextPreset(p)}
-                      title={`ใช้ Preset: ${p.name}`}
-                    >
-                      {p.name}
-                    </button>
-                    {!p.builtIn && (
-                      <button
-                        className="btn-icon"
-                        style={{ width: 18, height: 18 }}
-                        onClick={() => setCustomPresets((prev) => prev.filter((x) => x.id !== p.id))}
-                        title="ลบ Preset นี้"
-                      >
-                        <Trash2 size={10} />
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-              <textarea
-                rows={3}
-                value={txt.content}
-                onChange={(e) => onUpdateText(clip.id, { content: e.target.value })}
-                placeholder="พิมพ์ข้อความภาษาไทยหรืออังกฤษ..."
-                style={{ width: '100%', padding: 6, fontSize: 12, resize: 'vertical' }}
+              <TextStyleEditor
+                clipId={clip.id}
+                txt={txt}
+                presets={allPresets}
+                onApplyPreset={applyTextPreset}
+                onDeletePreset={(id) => setCustomPresets((prev) => prev.filter((x) => x.id !== id))}
+                onUpdateText={onUpdateText}
+                onCaptureHistory={onCaptureHistory}
+                SliderRow={SliderRow}
               />
-              <SliderRow
-                label="Font Size"
-                value={txt.fontSize}
-                min={16}
-                max={200}
-                onChange={(v) => onUpdateText(clip.id, { fontSize: v })}
-              />
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: 'var(--text-muted)' }}>
-                  สีข้อความ
-                  <input
-                    type="color"
-                    value={txt.color}
-                    onChange={(e) => onUpdateText(clip.id, { color: e.target.value })}
-                    style={{ width: 28, height: 22, padding: 0, border: 'none' }}
-                  />
-                </label>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: 'var(--text-muted)' }}>
-                  <input
-                    type="checkbox"
-                    checked={txt.bgEnabled}
-                    onChange={(e) => onUpdateText(clip.id, { bgEnabled: e.target.checked })}
-                  />
-                  พื้นหลัง
-                  <input
-                    type="color"
-                    value={txt.bgColor}
-                    onChange={(e) => onUpdateText(clip.id, { bgColor: e.target.value })}
-                    style={{ width: 28, height: 22, padding: 0, border: 'none' }}
-                  />
-                </label>
-              </div>
             </div>
           )}
         </div>
@@ -667,6 +621,79 @@ export const EffectControls: React.FC<EffectControlsProps> = ({
                 step={0.05}
                 onChange={(v) => onUpdateEffects(clip.id, { speed: v })}
               />
+              {clip.type === 'video' && onFreezeFrame && (
+                <button
+                  className="btn"
+                  style={{ marginTop: 6, width: '100%', justifyContent: 'center' }}
+                  title="หยุดภาพค้างที่ตำแหน่งหัวอ่าน 2 วินาที แล้วดันคลิปด้านหลังออกไป (⇧F)"
+                  onClick={onFreezeFrame}
+                >
+                  <Snowflake size={13} />
+                  Freeze Frame ที่หัวอ่าน (⇧F)
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Crop & Blur */}
+      {(clip.type === 'video' || clip.type === 'image') && (
+        <div className="fx-section">
+          <div className="fx-section-header" onClick={() => toggle('crop')}>
+            <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+              {open.crop ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+              Crop &amp; Blur
+            </span>
+            <button
+              className="btn-icon"
+              style={{ width: 22, height: 22 }}
+              title="Reset Crop & Blur"
+              onClick={(e) => {
+                e.stopPropagation();
+                onUpdateEffects(clip.id, { cropLeft: 0, cropRight: 0, cropTop: 0, cropBottom: 0, blur: 0 });
+              }}
+            >
+              <RotateCcw size={12} />
+            </button>
+          </div>
+          {open.crop && (
+            <div className="fx-section-body">
+              <SliderRow
+                label="Crop ซ้าย (%)"
+                value={ef.cropLeft ?? 0}
+                min={0}
+                max={95 - (ef.cropRight ?? 0)}
+                onChange={(v) => onUpdateEffects(clip.id, { cropLeft: v })}
+              />
+              <SliderRow
+                label="Crop ขวา (%)"
+                value={ef.cropRight ?? 0}
+                min={0}
+                max={95 - (ef.cropLeft ?? 0)}
+                onChange={(v) => onUpdateEffects(clip.id, { cropRight: v })}
+              />
+              <SliderRow
+                label="Crop บน (%)"
+                value={ef.cropTop ?? 0}
+                min={0}
+                max={95 - (ef.cropBottom ?? 0)}
+                onChange={(v) => onUpdateEffects(clip.id, { cropTop: v })}
+              />
+              <SliderRow
+                label="Crop ล่าง (%)"
+                value={ef.cropBottom ?? 0}
+                min={0}
+                max={95 - (ef.cropTop ?? 0)}
+                onChange={(v) => onUpdateEffects(clip.id, { cropBottom: v })}
+              />
+              <SliderRow
+                label="Blur (px)"
+                value={ef.blur ?? 0}
+                min={0}
+                max={100}
+                onChange={(v) => onUpdateEffects(clip.id, { blur: v })}
+              />
             </div>
           )}
         </div>
@@ -691,6 +718,14 @@ export const EffectControls: React.FC<EffectControlsProps> = ({
                   contrast: 100,
                   saturation: 100,
                   hue: 0,
+                  temperature: 0,
+                  tint: 0,
+                  gainR: 100,
+                  gainG: 100,
+                  gainB: 100,
+                  liftR: 0,
+                  liftG: 0,
+                  liftB: 0,
                 });
               }}
             >
@@ -727,6 +762,44 @@ export const EffectControls: React.FC<EffectControlsProps> = ({
                 max={180}
                 onChange={(v) => onUpdateEffects(clip.id, { hue: v })}
               />
+              <div style={{ fontSize: 10.5, color: '#888', margin: '8px 0 2px' }}>White Balance</div>
+              <SliderRow
+                label="Temperature (เย็น ↔ อุ่น)"
+                value={ef.temperature ?? 0}
+                min={-100}
+                max={100}
+                onChange={(v) => onUpdateEffects(clip.id, { temperature: v })}
+              />
+              <SliderRow
+                label="Tint (เขียว ↔ ม่วงแดง)"
+                value={ef.tint ?? 0}
+                min={-100}
+                max={100}
+                onChange={(v) => onUpdateEffects(clip.id, { tint: v })}
+              />
+              <div style={{ fontSize: 10.5, color: '#888', margin: '8px 0 2px' }}>
+                RGB Gain / Lift (ค่าจาก Color Match ปรับต่อได้)
+              </div>
+              {(['R', 'G', 'B'] as const).map((c) => (
+                <SliderRow
+                  key={`gain${c}`}
+                  label={`Gain ${c} (%)`}
+                  value={ef[`gain${c}`] ?? 100}
+                  min={50}
+                  max={160}
+                  onChange={(v) => onUpdateEffects(clip.id, { [`gain${c}`]: v } as Partial<ClipEffects>)}
+                />
+              ))}
+              {(['R', 'G', 'B'] as const).map((c) => (
+                <SliderRow
+                  key={`lift${c}`}
+                  label={`Lift ${c}`}
+                  value={ef[`lift${c}`] ?? 0}
+                  min={-30}
+                  max={30}
+                  onChange={(v) => onUpdateEffects(clip.id, { [`lift${c}`]: v } as Partial<ClipEffects>)}
+                />
+              ))}
             </div>
           )}
         </div>

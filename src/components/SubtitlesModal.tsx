@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { X, Upload, Download, Sparkles, Subtitles } from 'lucide-react';
 import { DEFAULT_TEXT_STYLE, MediaAsset, SequenceSettings, TextStyle, TimelineClip, Track } from '../types/editor';
-import { exportClipsToSrt, parseSrt, SrtCue } from '../utils/srt';
+import { cuesToSrt, exportClipsToSrt, mapCuesToClip, parseSrt, SrtCue } from '../utils/srt';
 
 interface SubtitlesModalProps {
   sequence: SequenceSettings;
@@ -10,6 +10,7 @@ interface SubtitlesModalProps {
   assets: Record<string, MediaAsset>;
   onAddSubtitles: (cues: SrtCue[], trackId: string, style: TextStyle, posY: number) => void;
   onClose: () => void;
+  forClip?: TimelineClip; // ถอดเสียงเฉพาะคลิปนี้ แล้ววางซับตรงตำแหน่งคลิปบนไทม์ไลน์
 }
 
 export const SubtitlesModal: React.FC<SubtitlesModalProps> = ({
@@ -19,6 +20,7 @@ export const SubtitlesModal: React.FC<SubtitlesModalProps> = ({
   assets,
   onAddSubtitles,
   onClose,
+  forClip,
 }) => {
   const videoTracks = tracks.filter((t) => t.type === 'video');
   const defaultTrackId = videoTracks[0]?.id || 'v3';
@@ -29,6 +31,7 @@ export const SubtitlesModal: React.FC<SubtitlesModalProps> = ({
   const [fontSize, setFontSize] = useState(isVertical ? 56 : 48);
   const [posY, setPosY] = useState(isVertical ? -120 : 380);
   const [selectedAssetId, setSelectedAssetId] = useState(() => {
+    if (forClip?.assetId && assets[forClip.assetId]) return forClip.assetId;
     const first = Object.values(assets).find((a) => a.hasAudio || a.mediaType === 'video' || a.mediaType === 'audio');
     return first?.id || '';
   });
@@ -103,7 +106,17 @@ export const SubtitlesModal: React.FC<SubtitlesModalProps> = ({
       });
       const data = await res.json();
       if (data.ok && data.srt) {
-        setSrtText(data.srt);
+        if (forClip && forClip.assetId === selectedAssetId) {
+          const mapped = mapCuesToClip(parseSrt(data.srt), {
+            startTime: forClip.startTime,
+            sourceStart: forClip.sourceStart,
+            duration: forClip.duration,
+            speed: forClip.effects.speed || 1,
+          });
+          setSrtText(cuesToSrt(mapped));
+        } else {
+          setSrtText(data.srt);
+        }
         setStatusMsg('ถอดเสียงสร้างซับไตเติลสำเร็จ! ตรวจสอบข้อความแล้วกดเพิ่มลง Timeline ได้เลย');
       } else {
         setStatusMsg(data.error || 'ไม่สามารถถอดเสียงอัตโนมัติได้');

@@ -1,49 +1,108 @@
 import AppKit
 import Foundation
 
-// Usage: render-title <output.png> <width> <height> <fontSize> <textHex> <bgEnabled 0|1> <bgHex> <posX> <posY> <opacity 0..1> <textFilePath>
+// Usage: render-title <output.png> <width> <height> <style.json>
+// style.json: { text, fontSize, color, fontWeight, fontFamily, italic, align, letterSpacing, lineHeight,
+//   gradientEnabled, gradientColor, strokeEnabled, strokeColor, strokeWidth,
+//   shadowEnabled, shadowColor, shadowBlur, shadowOffsetX, shadowOffsetY, shadowOpacity,
+//   bgEnabled, bgColor, bgOpacity, bgRadius, bgPadding, boxBorderEnabled, boxBorderColor, boxBorderWidth,
+//   posX, posY, opacity }  — ค่าที่เป็นขนาด (px) ถูกคูณ scale ของคลิปมาแล้วจากฝั่ง server
 let args = CommandLine.arguments
-guard args.count >= 12 else {
-    fputs("Usage: render-title out.png w h fontSize textHex bgEnabled bgHex posX posY opacity textFile\n", stderr)
+
+// render-title --list-fonts → JSON รายชื่อตระกูลฟอนต์ในเครื่อง [{family, thai, styles}]
+if args.count >= 2 && args[1] == "--list-fonts" {
+    let fm = NSFontManager.shared
+    let thaiChar = Unicode.Scalar(0x0E01)!
+    var out: [[String: Any]] = []
+    for fam in fm.availableFontFamilies {
+        if fam.hasPrefix(".") || fam.contains("Braille") || fam == "LastResort" { continue }
+        let members = fm.availableMembers(ofFontFamily: fam) ?? []
+        guard let first = members.first, let psName = first[0] as? String,
+              let font = NSFont(name: psName, size: 12) else { continue }
+        // ข้ามฟอนต์สัญลักษณ์ที่ไม่มีตัวอักษรละตินพื้นฐาน
+        let cs = font.coveredCharacterSet
+        if !cs.contains(Unicode.Scalar(0x41)!) && !cs.contains(thaiChar) { continue }
+        let styles = members.compactMap { $0.count > 1 ? $0[1] as? String : nil }
+        out.append(["family": fam, "thai": cs.contains(thaiChar), "styles": styles])
+    }
+    let data = try JSONSerialization.data(withJSONObject: out)
+    FileHandle.standardOutput.write(data)
+    exit(0)
+}
+
+guard args.count >= 5 else {
+    fputs("Usage: render-title out.png w h style.json\n", stderr)
     exit(1)
 }
 
 let outPath = args[1]
 let width = Int(args[2]) ?? 1080
 let height = Int(args[3]) ?? 1920
-let fontSize = CGFloat(Double(args[4]) ?? 56)
-let textHex = args[5]
-let bgEnabled = args[6] == "1"
-let bgHex = args[7]
-let posX = CGFloat(Double(args[8]) ?? 0)
-let posY = CGFloat(Double(args[9]) ?? 0)
-let opacity = CGFloat(Double(args[10]) ?? 1.0)
-let textFile = args[11]
+let styleData = (try? Data(contentsOf: URL(fileURLWithPath: args[4]))) ?? Data()
+let style = ((try? JSONSerialization.jsonObject(with: styleData)) as? [String: Any]) ?? [:]
 
-let text = (try? String(contentsOfFile: textFile, encoding: .utf8)) ?? "Title"
+func num(_ k: String, _ d: Double) -> CGFloat {
+    if let v = style[k] as? NSNumber { return CGFloat(v.doubleValue) }
+    if let s = style[k] as? String, let v = Double(s) { return CGFloat(v) }
+    return CGFloat(d)
+}
+func bool(_ k: String, _ d: Bool) -> Bool { (style[k] as? Bool) ?? ((style[k] as? NSNumber)?.boolValue ?? d) }
+func str(_ k: String, _ d: String) -> String { (style[k] as? String) ?? d }
 
 func colorFromHex(_ hex: String, alpha: CGFloat = 1.0) -> NSColor {
     var clean = hex.trimmingCharacters(in: .whitespacesAndNewlines)
     if clean.hasPrefix("#") { clean.removeFirst() }
     var rgb: UInt64 = 0
-    Scanner(string: clean).scanHexInt64(&rgb)
+    Scanner(string: String(clean.prefix(6))).scanHexInt64(&rgb)
     let r = CGFloat((rgb >> 16) & 0xFF) / 255.0
     let g = CGFloat((rgb >> 8) & 0xFF) / 255.0
     let b = CGFloat(rgb & 0xFF) / 255.0
     return NSColor(calibratedRed: r, green: g, blue: b, alpha: alpha)
 }
 
+let text = str("text", "Title")
+let fontSize = max(4, num("fontSize", 64))
+let opacity = max(0, min(1, num("opacity", 1)))
+let posX = num("posX", 0)
+let posY = num("posY", 0)
+let bold = str("fontWeight", "bold") == "bold"
+let italic = bool("italic", false)
+let family = str("fontFamily", "")
+let alignName = str("align", "center")
+let letterSpacing = num("letterSpacing", 0)
+let lineHeight = max(0.6, num("lineHeight", 1.25))
+
+let gradientEnabled = bool("gradientEnabled", false)
+let strokeEnabled = bool("strokeEnabled", false)
+let strokeWidth = max(0, num("strokeWidth", 0))
+let shadowEnabled = bool("shadowEnabled", true)
+let bgEnabled = bool("bgEnabled", false)
+let boxBorderEnabled = bool("boxBorderEnabled", false)
+let boxBorderWidth = max(0, num("boxBorderWidth", 4))
+
+// ---- Font ----
+var font: NSFont = bold ? NSFont.systemFont(ofSize: fontSize, weight: .bold) : NSFont.systemFont(ofSize: fontSize, weight: .regular)
+if !family.isEmpty {
+    var traits: NSFontTraitMask = []
+    if bold { traits.insert(.boldFontMask) }
+    if italic { traits.insert(.italicFontMask) }
+    if let f = NSFontManager.shared.font(withFamily: family, traits: traits, weight: bold ? 9 : 5, size: fontSize) {
+        font = f
+    } else if let f = NSFontManager.shared.font(withFamily: family, traits: [], weight: bold ? 9 : 5, size: fontSize) {
+        font = f
+    }
+}
+if italic && !NSFontManager.shared.traits(of: font).contains(.italicFontMask) {
+    font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask)
+}
+// ฟอนต์ที่ไม่มีตัวเอียงจริง → เอียงด้วย obliqueness ให้เหมือน CSS (synthetic italic)
+let needsOblique = italic && !NSFontManager.shared.traits(of: font).contains(.italicFontMask)
+
+// ---- Bitmap ----
 guard let rep = NSBitmapImageRep(
-    bitmapDataPlanes: nil,
-    pixelsWide: width,
-    pixelsHigh: height,
-    bitsPerSample: 8,
-    samplesPerPixel: 4,
-    hasAlpha: true,
-    isPlanar: false,
-    colorSpaceName: .calibratedRGB,
-    bytesPerRow: 0,
-    bitsPerPixel: 0
+    bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8,
+    samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .calibratedRGB,
+    bytesPerRow: 0, bitsPerPixel: 0
 ) else {
     fputs("Failed to create bitmap\n", stderr)
     exit(1)
@@ -55,56 +114,116 @@ guard let ctx = NSGraphicsContext(bitmapImageRep: rep) else {
     exit(1)
 }
 NSGraphicsContext.current = ctx
+let cg = ctx.cgContext
 NSColor.clear.setFill()
 NSRect(x: 0, y: 0, width: width, height: height).fill()
 
 let paragraph = NSMutableParagraphStyle()
-paragraph.alignment = .center
-paragraph.lineSpacing = fontSize * 0.2
+paragraph.alignment = alignName == "left" ? .left : (alignName == "right" ? .right : .center)
+paragraph.lineHeightMultiple = lineHeight / 1.2
 
-let shadow = NSShadow()
-shadow.shadowColor = NSColor(calibratedRed: 0, green: 0, blue: 0, alpha: 0.85 * opacity)
-shadow.shadowOffset = NSSize(width: 0, height: -2)
-shadow.shadowBlurRadius = 6
+func attrs(_ extra: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
+    var a: [NSAttributedString.Key: Any] = [.font: font, .paragraphStyle: paragraph, .kern: letterSpacing]
+    if needsOblique { a[.obliqueness] = 0.2 }
+    for (k, v) in extra { a[k] = v }
+    return a
+}
 
-let font = NSFont.systemFont(ofSize: fontSize, weight: .bold)
-let attrs: [NSAttributedString.Key: Any] = [
-    .font: font,
-    .foregroundColor: colorFromHex(textHex, alpha: opacity),
-    .paragraphStyle: paragraph,
-    .shadow: shadow,
-]
-
-let attrStr = NSAttributedString(string: text, attributes: attrs)
+let measureStr = NSAttributedString(string: text, attributes: attrs([:]))
 let maxW = CGFloat(width) * 0.88
-let bounds = attrStr.boundingRect(
-    with: NSSize(width: maxW, height: CGFloat(height) * 0.8),
+let bounds = measureStr.boundingRect(
+    with: NSSize(width: maxW, height: CGFloat(height) * 0.9),
     options: [.usesLineFragmentOrigin, .usesFontLeading]
 )
+let textW = ceil(bounds.width)
+let textH = ceil(bounds.height)
 
-let padX: CGFloat = 28
-let padY: CGFloat = 16
-let boxW = ceil(bounds.width) + padX * 2
-let boxH = ceil(bounds.height) + padY * 2
+let boxed = bgEnabled || boxBorderEnabled
+let padX: CGFloat = boxed ? num("bgPadding", 24) : 0
+let padY: CGFloat = padX * 0.45
+let boxW = textW + padX * 2
+let boxH = textH + padY * 2
 
-// macOS CoreGraphics Y=0 is bottom; CSS posY positive is DOWN, so subtract posY!
+// CoreGraphics Y=0 อยู่ล่าง; posY ของ CSS บวก = ลง จึงต้องลบ
 let centerX = CGFloat(width) / 2.0 + posX
 let centerY = CGFloat(height) / 2.0 - posY
 let boxRect = NSRect(x: centerX - boxW / 2.0, y: centerY - boxH / 2.0, width: boxW, height: boxH)
+let radius = min(num("bgRadius", 8), min(boxW, boxH) / 2)
+
+cg.setAlpha(opacity)
 
 if bgEnabled {
-    let bgPath = NSBezierPath(roundedRect: boxRect, xRadius: 14, yRadius: 14)
-    colorFromHex(bgHex, alpha: 0.68 * opacity).setFill()
+    let bgPath = NSBezierPath(roundedRect: boxRect, xRadius: radius, yRadius: radius)
+    colorFromHex(str("bgColor", "#000000"), alpha: max(0, min(1, num("bgOpacity", 65) / 100))).setFill()
     bgPath.fill()
 }
+if boxBorderEnabled && boxBorderWidth > 0 {
+    // CSS border อยู่ด้านในกล่อง
+    let inset = boxRect.insetBy(dx: boxBorderWidth / 2, dy: boxBorderWidth / 2)
+    let r = max(0, radius - boxBorderWidth / 2)
+    let path = NSBezierPath(roundedRect: inset, xRadius: r, yRadius: r)
+    path.lineWidth = boxBorderWidth
+    colorFromHex(str("boxBorderColor", "#ffffff")).setStroke()
+    path.stroke()
+}
 
+// เผื่อความกว้าง/สูงเล็กน้อย กันข้อความตัดบรรทัดเอง
+let slackW: CGFloat = 12
 let textRect = NSRect(
-    x: centerX - ceil(bounds.width) / 2.0,
-    y: centerY - ceil(bounds.height) / 2.0,
-    width: ceil(bounds.width),
-    height: ceil(bounds.height)
+    x: centerX - textW / 2.0 - slackW / 2.0,
+    y: centerY - textH / 2.0 - fontSize * 0.25,
+    width: textW + slackW,
+    height: textH + fontSize * 0.5
 )
-attrStr.draw(in: textRect)
+
+// ---- Text: เงา → เส้นขอบ (ชั้นล่าง) → สีตัวอักษร/ไล่สี (ชั้นบน) ----
+cg.saveGState()
+if shadowEnabled {
+    let sOpacity = max(0, min(1, num("shadowOpacity", 85) / 100))
+    if sOpacity > 0 {
+        cg.setShadow(
+            offset: CGSize(width: num("shadowOffsetX", 0), height: -num("shadowOffsetY", 2)),
+            blur: num("shadowBlur", 6),
+            color: colorFromHex(str("shadowColor", "#000000"), alpha: sOpacity).cgColor
+        )
+    }
+}
+cg.beginTransparencyLayer(auxiliaryInfo: nil)
+
+if strokeEnabled && strokeWidth > 0 {
+    cg.setLineJoin(.round)
+    // strokeWidth ของ NSAttributedString เป็น % ของขนาดฟอนต์ และวาดคร่อมเส้นขอบ → คูณ 2 ให้ได้ความหนาด้านนอกตามที่ตั้ง
+    let pct = strokeWidth * 2 / fontSize * 100
+    NSAttributedString(string: text, attributes: attrs([
+        .strokeWidth: pct,
+        .strokeColor: colorFromHex(str("strokeColor", "#000000")),
+        .foregroundColor: NSColor.clear,
+    ])).draw(in: textRect)
+}
+
+let fillHex = str("color", "#ffffff")
+if gradientEnabled {
+    cg.beginTransparencyLayer(auxiliaryInfo: nil)
+    NSAttributedString(string: text, attributes: attrs([.foregroundColor: NSColor.white])).draw(in: textRect)
+    cg.setBlendMode(.sourceIn)
+    if let grad = NSGradient(starting: colorFromHex(fillHex), ending: colorFromHex(str("gradientColor", "#ff9800"))) {
+        // ไล่จากบนลงล่างตามกรอบข้อความ (เหมือน linear-gradient(to bottom))
+        let gRect = NSRect(x: centerX - textW / 2, y: centerY - textH / 2, width: textW, height: textH)
+        grad.draw(in: gRect, angle: -90)
+        // ส่วนที่เกินกรอบ (หางสระ/วรรณยุกต์) ใช้สีปลายทาง
+        colorFromHex(fillHex).setFill()
+        NSRect(x: textRect.minX, y: gRect.maxY, width: textRect.width, height: textRect.maxY - gRect.maxY).fill(using: .sourceIn)
+        colorFromHex(str("gradientColor", "#ff9800")).setFill()
+        NSRect(x: textRect.minX, y: textRect.minY, width: textRect.width, height: gRect.minY - textRect.minY).fill(using: .sourceIn)
+    }
+    cg.setBlendMode(.normal)
+    cg.endTransparencyLayer()
+} else {
+    NSAttributedString(string: text, attributes: attrs([.foregroundColor: colorFromHex(fillHex)])).draw(in: textRect)
+}
+
+cg.endTransparencyLayer()
+cg.restoreGState()
 
 NSGraphicsContext.restoreGraphicsState()
 

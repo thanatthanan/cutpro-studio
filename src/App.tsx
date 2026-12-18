@@ -1,23 +1,35 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Folder, Sliders, HardDrive, RefreshCw } from 'lucide-react';
+import { Folder, Sliders, HardDrive, RefreshCw, PanelRight, LayoutTemplate, Film } from 'lucide-react';
+
+type LayoutPreset = 'classic' | 'vertical-right';
 import { useEditorStore } from './store/useEditorStore';
 import { TopMenuBar } from './components/TopMenuBar';
 import { ProjectBin } from './components/ProjectBin';
 import { EffectControls } from './components/EffectControls';
 import { NasAssetsLibrary, NasAssetItem } from './components/NasAssetsLibrary';
 import { ProgramMonitor } from './components/ProgramMonitor';
+import { SourceMonitor } from './components/SourceMonitor';
 import { Timeline } from './components/Timeline';
 import { ExportModal, ExportJobState, ExportRequestSettings, INITIAL_EXPORT_JOB } from './components/ExportModal';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import { SubtitlesModal } from './components/SubtitlesModal';
-import { MediaAsset } from './types/editor';
+import { AutoDraftModal } from './components/AutoDraftModal';
+import { FinishJobModal } from './components/FinishJobModal';
+import { AiLocalMenu } from './components/AiLocalMenu';
+import { PolishModal } from './components/PolishModal';
+import { ColorMatchModal } from './components/ColorMatchModal';
+import { SilenceCutModal } from './components/SilenceCutModal';
+import { APP_VERSION } from './version';
+import { applyFillCrop, isLowResCrop } from './utils/autoCrop';
+import { ClipEffects, MediaAsset, TimelineClip } from './types/editor';
 
 const PROJECT_PATH_KEY = 'cutpro_studio_project_path_v1';
 const ACTIVE_EXPORT_KEY = 'cutpro_active_export_v1';
 
 export default function App() {
   const store = useEditorStore();
-  const [leftTab, setLeftTab] = useState<'project' | 'effects' | 'nas'>('project');
+  const [leftTab, setLeftTab] = useState<'project' | 'effects' | 'nas' | 'source'>('project');
+  const [sourceAssetId, setSourceAssetId] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [importProgress, setImportProgress] = useState<{ percent: number; label: string } | null>(null);
   const [reloadingFootage, setReloadingFootage] = useState(false);
@@ -37,6 +49,21 @@ export default function App() {
   });
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showSubtitles, setShowSubtitles] = useState(false);
+  const [showAutoDraft, setShowAutoDraft] = useState(false);
+  const [showFinishJob, setShowFinishJob] = useState(false);
+  const [showPolish, setShowPolish] = useState(false);
+  const [showSilenceCut, setShowSilenceCut] = useState(false);
+  const [showColorMatch, setShowColorMatch] = useState(false);
+  const [colorMatchInit, setColorMatchInit] = useState<{ refId?: string; targetIds?: string[] }>({});
+  const lastColorRefRef = useRef<string | null>(null);
+  // ต้นแบบตำแหน่ง/ซูม/องศา (สำหรับคลิปที่ถ่ายมุมเดียวกัน)
+  const [copiedTransform, setCopiedTransform] = useState<{
+    label: string;
+    effects: Pick<ClipEffects, 'scale' | 'posX' | 'posY' | 'rotation'>;
+    keyframes: TimelineClip['keyframes'];
+    aspect: number;
+  } | null>(null);
+  const [subtitleClipId, setSubtitleClipId] = useState<string | null>(null);
   const [defaultExportDir, setDefaultExportDir] = useState('');
   const [timelineHeight, setTimelineHeight] = useState<number>(() => {
     try {
@@ -52,6 +79,21 @@ export default function App() {
       return saved >= 24 && saved <= 65 ? saved : 40;
     } catch {
       return 40;
+    }
+  });
+  const [layoutPreset, setLayoutPreset] = useState<LayoutPreset>(() => {
+    try {
+      return localStorage.getItem('cutpro_layout_preset_v1') === 'vertical-right' ? 'vertical-right' : 'classic';
+    } catch {
+      return 'classic';
+    }
+  });
+  const [monitorWidthPx, setMonitorWidthPx] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('cutpro_monitor_width_v1'));
+      return saved >= 260 && saved <= 2000 ? saved : 460;
+    } catch {
+      return 460;
     }
   });
   const [proxyStatus, setProxyStatus] = useState<{
@@ -79,8 +121,8 @@ export default function App() {
   useEffect(() => {
     const fileName = currentProjectPath ? currentProjectPath.split('/').pop() : null;
     document.title = fileName
-      ? `${fileName} — CutPro Studio`
-      : 'CutPro Studio — Non-Linear Video Editor';
+      ? `${fileName} — CutPro Studio v${APP_VERSION}`
+      : `CutPro Studio v${APP_VERSION} — Non-Linear Video Editor`;
   }, [currentProjectPath]);
 
   // Persistent Export job polling (stays live even when ExportModal is closed or page reloads)
@@ -142,6 +184,124 @@ export default function App() {
     }, 500);
     return () => window.clearInterval(timer);
   }, [exportJob.jobId, exportJob.status]);
+
+  // นับว่าแต่ละไฟล์ใน Bin ถูกวางบนไทม์ไลน์กี่คลิป (ไม่นับเสียงที่ลิงก์ติดมากับวิดีโอซ้ำ)
+  const binUsedCounts = React.useMemo(() => {
+    const m: Record<string, number> = {};
+    for (const c of store.clips) {
+      if (!c.assetId || (c.type === 'audio' && c.linkId)) continue;
+      m[c.assetId] = (m[c.assetId] || 0) + 1;
+    }
+    return m;
+  }, [store.clips]);
+
+  // Preview monitor: ลาก resize บนคลิปที่มี keyframe scale → ปรับ keyframe ทั้งชุดตามสัดส่วน (คงการซูมไว้)
+  const updateEffectsFromMonitor = (clipId: string, patch: Partial<ClipEffects>) => {
+    const clip = store.clips.find((c) => c.id === clipId);
+    if (patch.scale === undefined || !clip?.keyframes?.scale?.length) {
+      store.updateClipEffects(clipId, patch);
+      return;
+    }
+    store.updateClip(clipId, (c) => {
+      const base = c.effects.scale || 100;
+      const ratio = (patch.scale as number) / base;
+      const scaleKf = (c.keyframes?.scale || []).map((k) => ({
+        ...k,
+        value: Math.max(10, Math.min(400, Math.round(k.value * ratio * 10) / 10)),
+      }));
+      return { ...c, effects: { ...c.effects, ...patch }, keyframes: { ...c.keyframes, scale: scaleKf } };
+    });
+  };
+
+  // Fill / Fit / Reset: ตั้งค่าแน่นอน และล้าง keyframe ของค่านั้น
+  const setTransformAbsolute = (clipId: string, patch: Partial<ClipEffects>) => {
+    store.updateClip(clipId, (c) => {
+      const kf = { ...(c.keyframes || {}) };
+      for (const k of ['scale', 'posX', 'posY'] as const) {
+        if (patch[k] !== undefined) delete kf[k];
+      }
+      return { ...c, effects: { ...c.effects, ...patch }, keyframes: kf };
+    });
+  };
+
+  // เปิดจับคู่สี: 'reference' = ตั้งคลิปนี้เป็นต้นแบบ · 'target' = ปรับคลิปที่เลือก (ใช้ต้นแบบล่าสุดถ้ามี)
+  const openColorMatch = (mode: 'reference' | 'target' | 'menu', ids: string[] = []) => {
+    const exists = (id: string | null) => !!id && store.clips.some((c) => c.id === id);
+    if (mode === 'reference') {
+      lastColorRefRef.current = ids[0] || null;
+      setColorMatchInit({ refId: ids[0] });
+    } else {
+      const targetIds =
+        mode === 'menu'
+          ? store.clips.filter((c) => c.type === 'video' && store.selectedClipIds.includes(c.id)).map((c) => c.id)
+          : ids;
+      const ref = exists(lastColorRefRef.current) && !targetIds.includes(lastColorRefRef.current!) ? lastColorRefRef.current! : undefined;
+      setColorMatchInit(
+        mode === 'menu' && (!ref || targetIds.length === 0) ? {} : { refId: ref, targetIds }
+      );
+    }
+    setShowColorMatch(true);
+  };
+
+  // Freeze Frame ที่หัวอ่าน: คลิปวิดีโอที่เลือก (ถ้าอยู่ใต้หัวอ่าน) หรือคลิปวิดีโอบนสุดที่หัวอ่านอยู่
+  const freezeBusyRef = useRef(false);
+  const handleFreezeFrame = async () => {
+    if (freezeBusyRef.current) return;
+    const t = store.playhead;
+    const under = store.clips.filter(
+      (c) => c.type === 'video' && c.enabled && t >= c.startTime && t <= c.startTime + c.duration && store.assets[c.assetId]
+    );
+    const order = (id: string) => store.tracks.find((tr) => tr.id === id)?.order ?? 0;
+    const target =
+      under.find((c) => store.selectedClipIds.includes(c.id)) ||
+      [...under].sort((a, b) => order(b.trackId) - order(a.trackId))[0];
+    if (!target) {
+      store.showToast('วางหัวอ่านบนคลิปวิดีโอก่อน แล้วกด ⇧F');
+      return;
+    }
+    const asset = store.assets[target.assetId] as MediaAsset & { isHdr?: boolean };
+    const speed = target.effects.speed || 1;
+    const fps = asset.fps || 30;
+    const maxSrc = target.sourceStart + target.duration * speed - 1 / fps;
+    const srcTime = Math.max(target.sourceStart, Math.min(maxSrc, target.sourceStart + (t - target.startTime) * speed));
+    freezeBusyRef.current = true;
+    store.showToast('กำลังดึงภาพนิ่ง...');
+    try {
+      const res = await fetch('/api/freeze-frame', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: asset.path, time: srcTime, isHdr: !!asset.isHdr }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.asset) throw new Error(data.error || 'ดึงภาพไม่สำเร็จ');
+      store.insertFreezeFrame(target.id, t, data.asset, 2);
+    } catch (err) {
+      store.showToast(`Freeze Frame ไม่สำเร็จ: ${(err as Error).message}`);
+    } finally {
+      freezeBusyRef.current = false;
+    }
+  };
+
+  const handleAutoCrop = (onlySelected: boolean, explicitIds?: string[]) => {
+    const ids = new Set(explicitIds || store.selectedClipIds);
+    const targets = store.clips.filter(
+      (c) => c.type === 'video' && (!(onlySelected || explicitIds) || ids.has(c.id))
+    );
+    const changed = targets.filter((c) => applyFillCrop(c, store.assets[c.assetId], store.sequence) !== c);
+    if (changed.length === 0) {
+      store.showToast('ไม่มีคลิปที่ต้อง crop (สัดส่วนตรงกับโปรเจกต์ หรือ crop ไปแล้ว)');
+      return;
+    }
+    const changedIds = new Set(changed.map((c) => c.id));
+    store.updateClipsBatch(
+      (c) => (changedIds.has(c.id) ? applyFillCrop(c, store.assets[c.assetId], store.sequence) : c),
+      true
+    );
+    const low = changed.filter((c) => isLowResCrop(store.assets[c.assetId], store.sequence)).length;
+    store.showToast(
+      `Crop เต็มเฟรม ${changed.length} คลิปแล้ว` + (low ? ` — ${low} คลิปความละเอียดต่ำ ภาพอาจเบลอ` : '')
+    );
+  };
 
   const handleStartExport = async (settings: ExportRequestSettings) => {
     setExportJob({
@@ -331,6 +491,36 @@ export default function App() {
     window.addEventListener('mouseup', onUp);
   };
 
+  const toggleLayoutPreset = () => {
+    setLayoutPreset((prev) => {
+      const next: LayoutPreset = prev === 'classic' ? 'vertical-right' : 'classic';
+      try {
+        localStorage.setItem('cutpro_layout_preset_v1', next);
+      } catch {}
+      return next;
+    });
+  };
+
+  const startResizeMonitor = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const origW = monitorWidthPx;
+    const onMove = (ev: MouseEvent) => {
+      const maxW = Math.max(320, window.innerWidth - 520);
+      const next = Math.max(260, Math.min(maxW, origW - (ev.clientX - startX)));
+      setMonitorWidthPx(next);
+      try {
+        localStorage.setItem('cutpro_monitor_width_v1', String(Math.round(next)));
+      } catch {}
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
   const startResizeLeftPanel = (e: React.MouseEvent) => {
     e.preventDefault();
     const startX = e.clientX;
@@ -371,10 +561,19 @@ export default function App() {
       });
   }, []);
 
+  // เลือกวิดีโอพร้อมเสียงที่ลิงก์กัน (คลิกครั้งเดียว) ให้นับเป็น 1 คลิป → แสดง Effect Controls ของวิดีโอ
+  const selectedClipsAll = store.clips.filter((c) => store.selectedClipIds.includes(c.id));
+  const linkedPairPrimary =
+    selectedClipsAll.length === 2 &&
+    selectedClipsAll[0].linkId &&
+    selectedClipsAll[0].linkId === selectedClipsAll[1].linkId
+      ? selectedClipsAll.find((c) => c.type !== 'audio') || null
+      : null;
   const selectedClip =
     store.selectedClipIds.length === 1
       ? store.clips.find((c) => c.id === store.selectedClipIds[0]) || null
-      : null;
+      : linkedPairPrimary;
+  const effectiveSelectedCount = linkedPairPrimary ? 1 : store.selectedClipIds.length;
 
   // Master playback animation loop (supports J/K/L forward & reverse speeds)
   const lastFrameRef = useRef<number | null>(null);
@@ -542,11 +741,23 @@ export default function App() {
           setMediaReloadKey((k) => k + 1);
         }
         if (addToTimeline) {
-          store.addAssetToTimeline(
-            finalAsset,
-            finalAsset.mediaType === 'audio' ? 'a1' : 'v2',
-            store.playhead
-          );
+          let targetTrack = 'v2';
+          if (finalAsset.mediaType === 'audio') {
+            // เพลง/SFX จาก NAS ลง A2 (A1 เก็บเสียงต้นฉบับ) — ถ้า A2 มีคลิปทับช่วงนั้นอยู่ ใช้แทร็กเสียงถัดไปที่ว่าง
+            const start = store.playhead;
+            const end = start + Math.max(0.1, finalAsset.duration || 5);
+            const audioTracks = store.tracks
+              .filter((t) => t.type === 'audio' && t.id !== 'a1' && !t.locked)
+              .sort((a, b) => a.order - b.order);
+            const free = audioTracks.find(
+              (t) =>
+                !store.clips.some(
+                  (c) => c.trackId === t.id && c.startTime < end - 0.01 && c.startTime + c.duration > start + 0.01
+                )
+            );
+            targetTrack = free?.id || audioTracks[0]?.id || 'a2';
+          }
+          store.addAssetToTimeline(finalAsset, targetTrack, store.playhead);
         }
         setImportProgress({ percent: 100, label: `เพิ่ม ${item.name} แล้ว` });
         store.showToast(
@@ -672,7 +883,12 @@ export default function App() {
           target.tagName === 'TEXTAREA' ||
           target.tagName === 'SELECT' ||
           target.isContentEditable);
-      if (isInput) return;
+      // แถบเลื่อน/ช่องติ๊กไม่มี Undo ของตัวเอง — ให้ ⌘Z / Ctrl+Z ย้อนค่าในโปรแกรมได้แม้โฟกัสอยู่ที่แถบเลื่อน
+      const nonTextInput =
+        target?.tagName === 'INPUT' &&
+        ['range', 'checkbox', 'radio', 'color', 'button'].includes((target as HTMLInputElement).type);
+      const isUndoKey = (e.metaKey || e.ctrlKey) && (e.key.toLowerCase() === 'z' || e.code === 'KeyZ');
+      if (isInput && !(nonTextInput && isUndoKey)) return;
 
       const cmd = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
@@ -688,6 +904,11 @@ export default function App() {
       if (cmd && e.altKey && (key === 'c' || code === 'KeyC')) {
         e.preventDefault();
         store.copyClipAttributes();
+        return;
+      }
+      if (cmd && e.altKey && e.shiftKey && code === 'KeyV') {
+        e.preventDefault();
+        store.pasteClipColor();
         return;
       }
       if (cmd && e.altKey && (key === 'v' || code === 'KeyV')) {
@@ -717,7 +938,13 @@ export default function App() {
       }
       if (cmd && (key === 'l' || code === 'KeyL')) {
         e.preventDefault();
-        store.unlinkClips();
+        // ⌘L toggles: unlink if any selected clip is linked, otherwise link the selection
+        const selLinked = store.clips.some((c) => store.selectedClipIds.includes(c.id) && c.linkId);
+        if (selLinked && store.selectedClipIds.length > 0 && store.clips.filter((c) => store.selectedClipIds.includes(c.id)).every((c) => c.linkId)) {
+          store.unlinkClips();
+        } else {
+          store.linkClips();
+        }
         return;
       }
       if (cmd && (key === 's' || code === 'KeyS')) {
@@ -745,6 +972,12 @@ export default function App() {
           store.setPlaybackRate(1);
           store.setIsPlaying(true);
         }
+        return;
+      }
+
+      if (key === 'f' && e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        handleFreezeFrame();
         return;
       }
 
@@ -812,7 +1045,8 @@ export default function App() {
         } else if (store.selectedGap) {
           store.deleteGap();
         } else {
-          store.deleteSelected(e.shiftKey);
+          // Delete = ใช้โหมดที่ตั้งไว้ (Ripple / เว้นช่องว่าง), ⇧Delete = กลับโหมดชั่วคราว
+          store.deleteSelected(e.shiftKey ? !store.rippleDeleteMode : store.rippleDeleteMode);
         }
       } else if (e.key === 'Escape') {
         if (!showExport && !showShortcuts && (store.selectedGap || store.selectedClipIds.length > 0)) {
@@ -837,122 +1071,29 @@ export default function App() {
   const videoAssetsList = Object.values(store.assets).filter((a) => a.mediaType === 'video');
   const proxyReadyCount = videoAssetsList.filter((a) => Boolean(a.proxyUrl)).length;
 
-  return (
-    <div className="app-shell">
-      <TopMenuBar
-        sequence={store.sequence}
-        currentProjectPath={currentProjectPath}
-        proxyEnabled={store.proxyEnabled}
-        proxyStatus={proxyStatus}
-        proxyReadyCount={proxyReadyCount}
-        videoAssetCount={videoAssetsList.length}
-        onToggleProxy={() => {
-          store.setProxyEnabled((v) => {
-            store.showToast(!v ? 'เปิดโหมด Proxy 720p (พรีวิวเร็วขึ้น)' : 'ปิดโหมด Proxy (ใช้ไฟล์ต้นฉบับ)');
-            return !v;
-          });
-        }}
-        onGenerateProxies={handleGenerateProxies}
-        exportJob={exportJob}
-        onCancelExport={handleCancelExport}
-        onRevealExport={handleRevealExport}
-        onDismissExportBar={handleDismissExportBar}
-        onChangeSequence={store.setSequence}
-        onImportLocal={handleImportLocal}
-        onAddText={() => {
-          store.addTextClip(store.playhead);
-          setLeftTab('effects');
-        }}
-        onUndo={store.undo}
-        onRedo={store.redo}
-        onOpenExport={() => setShowExport(true)}
-        onOpenShortcuts={() => setShowShortcuts(true)}
-        onSaveProject={() => handleSaveProject(false)}
-        onSaveProjectAs={() => handleSaveProject(true)}
-        onOpenProjectDisk={handleOpenProjectDisk}
-        onNewProject={handleNewProject}
-        onLoadProject={store.loadProjectJson}
-        importing={importing}
-        importPercent={importProgress ? importProgress.percent : null}
-      />
-
-      {/* Upper 2-column Premiere Workspace: Project / NAS Assets / Effect Controls (Left) + Program Monitor (Right) */}
-      <div className="workspace-upper">
-        <section className="panel" style={{ width: `${leftPanelWidthPct}%`, minWidth: 300 }}>
-          <div className="panel-header">
-            <div className="panel-tabs">
-              <button
-                className={`panel-tab ${leftTab === 'project' ? 'active' : ''}`}
-                onClick={() => setLeftTab('project')}
-              >
-                <Folder size={13} />
-                Project ({Object.keys(store.assets).length})
-              </button>
-              <button
-                className={`panel-tab ${leftTab === 'nas' ? 'active' : ''}`}
-                onClick={() => setLeftTab('nas')}
-              >
-                <HardDrive size={13} />
-                NAS Assets
-              </button>
-              <button
-                className={`panel-tab ${leftTab === 'effects' ? 'active' : ''}`}
-                onClick={() => setLeftTab('effects')}
-              >
-                <Sliders size={13} />
-                Effect Controls
-              </button>
-            </div>
-          </div>
-
-          {leftTab === 'project' ? (
-            <ProjectBin
-              assets={Object.values(store.assets)}
-              onImportLocal={handleImportLocal}
-              onUploadFiles={handleUploadFiles}
-              onAddToTimeline={(asset) => store.addAssetToTimeline(asset)}
-              onAddMultipleToTimeline={(assetList) => store.addAssetsToTimeline(assetList)}
-              onSaveToNasLibrary={handleSaveToNasLibrary}
-              onDeleteAssets={store.removeAssets}
-              onReloadFootage={handleReloadFootage}
-              reloadingFootage={reloadingFootage}
-              mediaReloadKey={mediaReloadKey}
-              importing={importing}
-              importProgress={importProgress}
-            />
-          ) : leftTab === 'nas' ? (
-            <NasAssetsLibrary onImportNasAsset={handleImportNasAsset} />
-          ) : (
-            <EffectControls
-              clip={selectedClip}
-              selectedCount={store.selectedClipIds.length}
-              playhead={store.playhead}
-              hasCopiedAttributes={store.hasCopiedAttributes}
-              onUpdateEffects={store.updateClipEffects}
-              onUpdateText={store.updateClipText}
-              onUpdateTransitions={store.updateClipTransitions}
-              onUpdateKeyframes={store.updateClipKeyframes}
-              onToggleEnabled={(id) =>
-                store.updateClip(id, (c) => ({ ...c, enabled: !c.enabled }), true)
-              }
-              onCopyAttributes={store.copyClipAttributes}
-              onPasteAttributes={store.pasteClipAttributes}
-            />
-          )}
-        </section>
-
-        <div
-          className="splitter-vertical"
-          onMouseDown={startResizeLeftPanel}
-          title="ลากซ้าย/ขวาเพื่อปรับความกว้างแผง Project และ Monitor"
-        />
-
-        <section className="panel" style={{ flex: 1 }}>
+  const monitorPanel = (
+        <section
+    className="panel monitor-panel"
+    style={layoutPreset === 'vertical-right' ? { width: monitorWidthPx, flexShrink: 0 } : { flex: 1 }}
+  >
           <div className="panel-header">
             <div className="panel-tabs">
               <div className="panel-tab active">Program: {store.sequence.name}</div>
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+              <button
+                className={`btn ${layoutPreset === 'vertical-right' ? 'btn-proxy-on' : ''}`}
+                style={{ padding: '2px 8px', fontSize: 10.5 }}
+                onClick={toggleLayoutPreset}
+                title={
+                  layoutPreset === 'classic'
+                    ? 'Layout: ย้าย Monitor ไปขวาสุด เต็มความสูง (เหมาะกับคลิป 9:16)'
+                    : 'Layout: กลับเป็นแบบปกติ (Monitor อยู่บน Timeline)'
+                }
+              >
+                {layoutPreset === 'classic' ? <PanelRight size={11} /> : <LayoutTemplate size={11} />}
+                {layoutPreset === 'classic' ? '9:16 ขวา' : 'Layout ปกติ'}
+              </button>
               <button
                 className="btn"
                 style={{ padding: '2px 8px', fontSize: 10.5 }}
@@ -961,7 +1102,7 @@ export default function App() {
                 title="โหลดวิดีโอ เสียง และ Thumbnail จาก Mac/NAS ใหม่ทั้งหมด (ไม่กระทบการตัดต่อ)"
               >
                 <RefreshCw size={11} />
-                {reloadingFootage ? 'กำลังโหลด...' : 'โหลด Footage ใหม่'}
+                {layoutPreset === 'classic' && (reloadingFootage ? 'กำลังโหลด...' : 'โหลด Footage ใหม่')}
               </button>
               <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                 {store.sequence.width}×{store.sequence.height} · {store.sequence.fps} fps
@@ -1008,11 +1149,194 @@ export default function App() {
             }}
             onAddMarker={store.addMarkerAtPlayhead}
             onSelectClip={(id) => store.setSelectedClipIds([id])}
-            onUpdateClipEffects={store.updateClipEffects}
+            onUpdateClipEffects={updateEffectsFromMonitor}
+            onSetClipTransformAbsolute={setTransformAbsolute}
             onUpdateClipText={store.updateClipText}
             onCaptureHistory={() => store.pushHistory(store.captureSnapshot())}
           />
         </section>
+  );
+
+  return (
+    <div className="app-shell">
+      <TopMenuBar
+        sequence={store.sequence}
+        currentProjectPath={currentProjectPath}
+        proxyEnabled={store.proxyEnabled}
+        proxyStatus={proxyStatus}
+        proxyReadyCount={proxyReadyCount}
+        videoAssetCount={videoAssetsList.length}
+        onToggleProxy={() => {
+          store.setProxyEnabled((v) => {
+            store.showToast(!v ? 'เปิดโหมด Proxy 720p (พรีวิวเร็วขึ้น)' : 'ปิดโหมด Proxy (ใช้ไฟล์ต้นฉบับ)');
+            return !v;
+          });
+        }}
+        onGenerateProxies={handleGenerateProxies}
+        exportJob={exportJob}
+        onCancelExport={handleCancelExport}
+        onRevealExport={handleRevealExport}
+        onDismissExportBar={handleDismissExportBar}
+        onChangeSequence={store.setSequence}
+        onImportLocal={handleImportLocal}
+        onAddText={() => {
+          store.addTextClip(store.playhead);
+          setLeftTab('effects');
+        }}
+        onUndo={store.undo}
+        onRedo={store.redo}
+        onOpenExport={() => setShowExport(true)}
+        onOpenShortcuts={() => setShowShortcuts(true)}
+        onSaveProject={() => handleSaveProject(false)}
+        onSaveProjectAs={() => handleSaveProject(true)}
+        onOpenProjectDisk={handleOpenProjectDisk}
+        onNewProject={handleNewProject}
+        onLoadProject={store.loadProjectJson}
+        importing={importing}
+        importPercent={importProgress ? importProgress.percent : null}
+        aiMenu={
+          <AiLocalMenu
+            selectedVideoCount={
+              store.clips.filter((c) => c.type === 'video' && store.selectedClipIds.includes(c.id)).length
+            }
+            onAutoDraft={() => setShowAutoDraft(true)}
+            onPolish={() => setShowPolish(true)}
+            onSubtitles={() => setShowSubtitles(true)}
+            onFinishJob={() => setShowFinishJob(true)}
+            onCropSelected={() => handleAutoCrop(true)}
+            onCropAll={() => handleAutoCrop(false)}
+            onColorMatch={() => openColorMatch('menu')}
+            onSilenceCut={() => setShowSilenceCut(true)}
+            onBlurBgSelected={() => store.addBlurBackground(store.selectedClipIds)}
+            onBlurBgAll={() => store.addBlurBackground(null)}
+          />
+        }
+      />
+
+      <div className="workspace-body">
+      <div className="workspace-main-col">
+      {/* Upper 2-column Premiere Workspace: Project / NAS Assets / Effect Controls (Left) + Program Monitor (Right) */}
+      <div className="workspace-upper">
+        <section
+          className="panel"
+          style={layoutPreset === 'classic' ? { width: `${leftPanelWidthPct}%`, minWidth: 300 } : { flex: 1, minWidth: 300 }}
+        >
+          <div className="panel-header">
+            <div className="panel-tabs">
+              <button
+                className={`panel-tab ${leftTab === 'project' ? 'active' : ''}`}
+                onClick={() => setLeftTab('project')}
+              >
+                <Folder size={13} />
+                Project ({Object.keys(store.assets).length})
+              </button>
+              <button
+                className={`panel-tab ${leftTab === 'nas' ? 'active' : ''}`}
+                onClick={() => setLeftTab('nas')}
+              >
+                <HardDrive size={13} />
+                NAS Assets
+              </button>
+              <button
+                className={`panel-tab ${leftTab === 'source' ? 'active' : ''}`}
+                onClick={() => setLeftTab('source')}
+                title="Source Monitor — ดับเบิลคลิก footage ใน Project เพื่อเปิด"
+              >
+                <Film size={13} />
+                Source
+              </button>
+              <button
+                className={`panel-tab ${leftTab === 'effects' ? 'active' : ''}`}
+                onClick={() => setLeftTab('effects')}
+              >
+                <Sliders size={13} />
+                Effect Controls
+              </button>
+            </div>
+          </div>
+
+          {leftTab === 'project' ? (
+            <ProjectBin
+              assets={Object.values(store.assets)}
+              usedCounts={binUsedCounts}
+              timelineSelectedAssetIds={[
+                ...new Set(
+                  store.clips
+                    .filter((c) => store.selectedClipIds.includes(c.id) && c.assetId)
+                    .map((c) => c.assetId)
+                ),
+              ]}
+              onImportLocal={handleImportLocal}
+              onUploadFiles={handleUploadFiles}
+              onAddToTimeline={(asset) => store.addAssetToTimeline(asset)}
+              onOpenInSource={(asset) => {
+                setSourceAssetId(asset.id);
+                setLeftTab('source');
+              }}
+              onAddMultipleToTimeline={(assetList) => store.addAssetsToTimeline(assetList)}
+              onSaveToNasLibrary={handleSaveToNasLibrary}
+              onDeleteAssets={store.removeAssets}
+              onReloadFootage={handleReloadFootage}
+              reloadingFootage={reloadingFootage}
+              mediaReloadKey={mediaReloadKey}
+              importing={importing}
+              importProgress={importProgress}
+            />
+          ) : leftTab === 'source' ? (
+            <SourceMonitor
+              asset={sourceAssetId ? store.assets[sourceAssetId] ?? null : null}
+              proxyEnabled={store.proxyEnabled}
+              mediaReloadKey={mediaReloadKey}
+              timelinePlayhead={store.playhead}
+              sequenceFps={store.sequence.fps}
+              tracks={store.tracks}
+              onInsert={(asset, a, b, vt, at) => {
+                store.setIsPlaying(false);
+                store.editSourceRange(asset, a, b, 'insert', store.playhead, vt, at);
+              }}
+              onOverwrite={(asset, a, b, vt, at) => {
+                store.setIsPlaying(false);
+                store.editSourceRange(asset, a, b, 'overwrite', store.playhead, vt, at);
+              }}
+              onClose={() => {
+                setSourceAssetId(null);
+                setLeftTab('project');
+              }}
+            />
+          ) : leftTab === 'nas' ? (
+            <NasAssetsLibrary onImportNasAsset={handleImportNasAsset} />
+          ) : (
+            <EffectControls
+              clip={selectedClip}
+              selectedCount={effectiveSelectedCount}
+              playhead={store.playhead}
+              hasCopiedAttributes={store.hasCopiedAttributes}
+              onUpdateEffects={store.updateClipEffects}
+              onCaptureHistory={() => store.pushHistory(store.captureSnapshot())}
+              onUpdateText={store.updateClipText}
+              onUpdateTransitions={store.updateClipTransitions}
+              onUpdateKeyframes={store.updateClipKeyframes}
+              onToggleEnabled={(id) =>
+                store.updateClip(id, (c) => ({ ...c, enabled: !c.enabled }), true)
+              }
+              onCopyAttributes={store.copyClipAttributes}
+              onPasteAttributes={store.pasteClipAttributes}
+              onPasteColor={store.pasteClipColor}
+              onFreezeFrame={handleFreezeFrame}
+            />
+          )}
+        </section>
+
+        {layoutPreset === 'classic' && (
+          <>
+            <div
+              className="splitter-vertical"
+              onMouseDown={startResizeLeftPanel}
+              title="ลากซ้าย/ขวาเพื่อปรับความกว้างแผง Project และ Monitor"
+            />
+            {monitorPanel}
+          </>
+        )}
       </div>
 
       <div
@@ -1023,6 +1347,55 @@ export default function App() {
 
       {/* Lower Full-Width Premiere Timeline */}
       <Timeline
+        copiedTransformLabel={copiedTransform?.label ?? null}
+        onCopyTransform={(clipId) => {
+          const c = store.clips.find((x) => x.id === clipId);
+          if (!c) return;
+          const a = store.assets[c.assetId];
+          const kf = c.keyframes
+            ? { scale: c.keyframes.scale, posX: c.keyframes.posX, posY: c.keyframes.posY }
+            : undefined;
+          setCopiedTransform({
+            label: `${a?.name || c.name} · ${Math.round(c.effects.scale)}% · X${Math.round(c.effects.posX)} Y${Math.round(c.effects.posY)} · ${(c.effects.rotation || 0).toFixed(1)}°`,
+            effects: { scale: c.effects.scale, posX: c.effects.posX, posY: c.effects.posY, rotation: c.effects.rotation || 0 },
+            keyframes: kf,
+            aspect: a && a.height ? a.width / a.height : 0,
+          });
+          store.showToast('จำตำแหน่ง/ซูม/องศาของคลิปนี้แล้ว — คลิกขวาคลิปอื่น → จับคู่ตำแหน่ง');
+        }}
+        onPasteTransform={(clipIds) => {
+          if (!copiedTransform) return;
+          const ids = new Set(clipIds);
+          const diffAspect = store.clips.filter((c) => {
+            if (!ids.has(c.id)) return false;
+            const a = store.assets[c.assetId];
+            const asp = a && a.height ? a.width / a.height : 0;
+            return !!copiedTransform.aspect && !!asp && Math.abs(asp - copiedTransform.aspect) > 0.01;
+          }).length;
+          store.updateClipsBatch((c) => {
+            if (!ids.has(c.id)) return c;
+            const kf = { ...(c.keyframes || {}) };
+            for (const k of ['scale', 'posX', 'posY'] as const) {
+              const src = copiedTransform.keyframes?.[k];
+              if (src && src.length) kf[k] = src.map((x) => ({ ...x })).filter((x) => x.time <= c.duration + 0.001);
+              else delete kf[k];
+            }
+            return { ...c, effects: { ...c.effects, ...copiedTransform.effects }, keyframes: kf };
+          }, true);
+          store.showToast(
+            `จับคู่ตำแหน่ง/ซูม/องศาให้ ${clipIds.length} คลิปแล้ว` +
+              (diffAspect ? ` — ${diffAspect} คลิปสัดส่วนภาพต่างจากต้นแบบ ตำแหน่งอาจคลาดเล็กน้อย` : '')
+          );
+        }}
+        onAiColorMatch={(mode, ids) => openColorMatch(mode, ids)}
+        onAiCrop={(ids) => handleAutoCrop(true, ids)}
+        onAiSubtitles={(clipId) => {
+          setSubtitleClipId(clipId);
+          setShowSubtitles(true);
+        }}
+        onSetTrackHeight={(trackId, height) =>
+          store.setTracks((prev) => prev.map((t) => (t.id === trackId ? { ...t, height } : t)))
+        }
         tracks={store.tracks}
         clips={store.clips}
         assets={store.assets}
@@ -1053,11 +1426,23 @@ export default function App() {
         onCutAtTime={store.cutAtTime}
         onAddAssetToTimeline={store.addAssetToTimeline}
         onAddAssetsToTimeline={store.addAssetsToTimeline}
+        onDropSourceRange={(payload, trackId, startTime, mode) => {
+          const asset = store.assets[payload.assetId];
+          if (!asset) return;
+          const track = store.tracks.find((t) => t.id === trackId);
+          // ปล่อยบนแทร็กไหน = ลงแทร็กนั้น (วิดีโอ→Vn, เสียง→An) อีกฝั่งใช้ค่าที่เลือกไว้ใน Source
+          const vt = track?.type === 'video' ? trackId : payload.videoTrackId;
+          const at = track?.type === 'audio' ? trackId : payload.audioTrackId;
+          store.setIsPlaying(false);
+          store.editSourceRange(asset, payload.srcIn, payload.srcOut, mode, startTime, vt, at);
+        }}
         onAddText={(at) => {
           store.addTextClip(at);
           setLeftTab('effects');
         }}
         onDeleteSelected={store.deleteSelected}
+        rippleDeleteMode={store.rippleDeleteMode}
+        onSetRippleDeleteMode={store.setRippleDeleteMode}
         onDeleteGap={store.deleteGap}
         onUpdateClip={store.updateClip}
         onUpdateClipsBatch={store.updateClipsBatch}
@@ -1069,15 +1454,82 @@ export default function App() {
         onDuplicateClips={store.duplicateSelectedClips}
         onCopyAttributes={store.copyClipAttributes}
         onPasteAttributes={store.pasteClipAttributes}
+        onPasteColor={store.pasteClipColor}
         hasCopiedAttributes={store.hasCopiedAttributes}
         onAddTrack={store.addTrack}
         onRemoveTrack={store.removeTrack}
         onSwapTracks={store.swapTracks}
         onUnlinkClips={store.unlinkClips}
+        onLinkClips={store.linkClips}
         onDeleteLinkedAudio={store.deleteLinkedAudio}
         onOpenSubtitles={() => setShowSubtitles(true)}
         onCaptureHistory={() => store.pushHistory(store.captureSnapshot())}
       />
+      </div>
+
+      {layoutPreset === 'vertical-right' && (
+        <>
+          <div
+            className="splitter-vertical"
+            onMouseDown={startResizeMonitor}
+            title="ลากซ้าย/ขวาเพื่อปรับความกว้าง Monitor"
+          />
+          {monitorPanel}
+        </>
+      )}
+      </div>
+
+      {showColorMatch && (
+        <ColorMatchModal
+          initialRefId={colorMatchInit.refId}
+          initialTargetIds={colorMatchInit.targetIds}
+          onReferenceUsed={(id) => {
+            lastColorRefRef.current = id;
+          }}
+          clips={store.clips}
+          assets={store.assets}
+          selectedClipIds={store.selectedClipIds}
+          onApply={(patches) =>
+            store.updateClipsBatch(
+              (c) => (patches[c.id] ? { ...c, effects: { ...c.effects, ...patches[c.id] } } : c),
+              true
+            )
+          }
+          onClose={() => setShowColorMatch(false)}
+        />
+      )}
+
+      {showSilenceCut && (
+        <SilenceCutModal
+          tracks={store.tracks}
+          clips={store.clips}
+          assets={store.assets}
+          onSeek={store.setPlayhead}
+          onApply={store.removeRanges}
+          onClose={() => setShowSilenceCut(false)}
+        />
+      )}
+
+      {showPolish && (
+        <PolishModal
+          getProject={store.exportProjectJson}
+          onLoadProject={store.loadProjectJson}
+          onClose={() => setShowPolish(false)}
+        />
+      )}
+
+      {showFinishJob && (
+        <FinishJobModal getProject={store.exportProjectJson} onClose={() => setShowFinishJob(false)} />
+      )}
+
+      {showAutoDraft && (
+        <AutoDraftModal
+          assets={store.assets}
+          hasClips={store.clips.length > 0}
+          onLoadProject={store.loadProjectJson}
+          onClose={() => setShowAutoDraft(false)}
+        />
+      )}
 
       {showSubtitles && (
         <SubtitlesModal
@@ -1086,7 +1538,11 @@ export default function App() {
           clips={store.clips}
           assets={store.assets}
           onAddSubtitles={store.addSubtitleClips}
-          onClose={() => setShowSubtitles(false)}
+          forClip={subtitleClipId ? store.clips.find((c) => c.id === subtitleClipId) : undefined}
+          onClose={() => {
+            setShowSubtitles(false);
+            setSubtitleClipId(null);
+          }}
         />
       )}
 

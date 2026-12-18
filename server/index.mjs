@@ -7,8 +7,16 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { spawn, execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
+import { buildAutoDraft, aiStatus } from './autoDraft.mjs';
+import { initSheetClient, sheetStatus, setSheetUrl, getProduct, markEdited, CATEGORY_MAP } from './sheetClient.mjs';
+import { runFinishJob } from './finishJob.mjs';
+import { runPolish } from './polish.mjs';
+import { colorChannels, colorLutFilter, cssColorFilters } from './colorMatrix.mjs';
+import { matchColors } from './colorMatch.mjs';
+import { detectSilences } from './silence.mjs';
 
 const execFileAsync = promisify(execFile);
+const APP_VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
 const app = express();
 const PORT = 3001;
@@ -232,6 +240,7 @@ app.get('/api/health', (_req, res) => {
   const nasAssetsOk = fs.existsSync(NAS_ASSETS_DIR);
   res.json({
     ok: true,
+    version: APP_VERSION,
     defaultExportDir: nasExportsOk ? NAS_EXPORTS_DIR : DEFAULT_EXPORT_DIR,
     nasAssetsAvailable: nasAssetsOk,
     nasAssetsDir: NAS_ASSETS_DIR,
@@ -306,6 +315,60 @@ app.post('/api/project/open', async (_req, res) => {
     if (String(err.stderr || err.message).includes('-128')) {
       return res.json({ ok: false, cancelled: true });
     }
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// อ่านรายการโฟลเดอร์ / เขียนไฟล์ข้อความ ภายใน NAS Media_Library เท่านั้น (ใช้โดย AI ช่วยจัดเก็บโปรเจกต์)
+const NAS_ROOT = '/Volumes/Media_Library';
+function insideNas(p) {
+  const r = path.resolve(String(p || ''));
+  return r === NAS_ROOT || r.startsWith(NAS_ROOT + '/') ? r : null;
+}
+app.get('/api/nas/list', (req, res) => {
+  const dir = insideNas(req.query.dir || NAS_ROOT);
+  if (!dir) return res.status(400).json({ error: 'อนุญาตเฉพาะใน Media_Library' });
+  try {
+    const entries = fs.readdirSync(dir, { withFileTypes: true })
+      .filter((e) => !e.name.startsWith('.'))
+      .map((e) => {
+        const full = path.join(dir, e.name);
+        let size = 0, mtime = 0;
+        try { const st = fs.statSync(full); size = st.size; mtime = st.mtimeMs; } catch {}
+        return { name: e.name.normalize('NFC'), dir: e.isDirectory(), size, mtime };
+      });
+    res.json({ dir, entries });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+app.post('/api/nas/write-text', (req, res) => {
+  const { filePath, text } = req.body || {};
+  const fp = insideNas(filePath);
+  if (!fp || !/\.(md|srt|txt)$/i.test(fp)) return res.status(400).json({ error: 'อนุญาตเฉพาะ .md/.srt/.txt ใน Media_Library' });
+  try {
+    fs.mkdirSync(path.dirname(fp), { recursive: true });
+    fs.writeFileSync(fp, String(text ?? ''), 'utf8');
+    res.json({ ok: true, filePath: fp });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ย้ายไฟล์ภายใน NAS Media_Library (ไม่ลบ ไม่เขียนทับ)
+app.post('/api/nas/move', (req, res) => {
+  const { from, toDir } = req.body || {};
+  const src = insideNas(from);
+  const dstDir = insideNas(toDir);
+  if (!src || !dstDir) return res.status(400).json({ error: 'อนุญาตเฉพาะใน Media_Library' });
+  try {
+    if (!fs.existsSync(src) || !fs.statSync(src).isFile()) return res.status(404).json({ error: 'ไม่พบไฟล์' });
+    fs.mkdirSync(dstDir, { recursive: true });
+    const dst = path.join(dstDir, path.basename(src));
+    if (fs.existsSync(dst)) return res.status(409).json({ error: 'มีไฟล์ชื่อนี้อยู่แล้วที่ปลายทาง' });
+    fs.renameSync(src, dst);
+    res.json({ ok: true, to: dst });
+  } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
@@ -662,7 +725,7 @@ const waveformQueuedKeys = new Set();
 let waveformActiveCount = 0;
 const MAX_WAVEFORM_WORKERS = 1;
 
-function computeWaveformPeaks(filePath, bins = 180) {
+function computeWaveformPeaks(filePath, bins = 180, perSec = 0) {
   return new Promise((resolve) => {
     const proc = spawn('ffmpeg', [
       '-nostdin',
@@ -696,14 +759,17 @@ function computeWaveformPeaks(filePath, bins = 180) {
       const buf = Buffer.concat(chunks);
       const totalSamples = Math.floor(buf.length / 2);
       if (totalSamples === 0) return finish([]);
-      const step = Math.max(1, Math.floor(totalSamples / bins));
+      if (perSec > 0) {
+        bins = Math.max(200, Math.min(150000, Math.round((totalSamples / 4000) * perSec)));
+      }
+      // แบ่งช่วงตามสัดส่วนจริง (ไม่ปัดเศษ step) — กันเส้นเสียงเลื่อนช้ากว่าเสียงจริงในคลิปยาว
       const rawPeaks = [];
       let maxVal = 1;
       for (let b = 0; b < bins; b++) {
-        const start = b * step;
-        const end = b === bins - 1 ? totalSamples : Math.min(totalSamples, start + step);
+        const start = Math.floor((b * totalSamples) / bins);
+        const end = Math.max(start + 1, Math.floor(((b + 1) * totalSamples) / bins));
         let peak = 0;
-        for (let s = start; s < end; s += Math.max(1, Math.floor((end - start) / 64))) {
+        for (let s = start; s < end; s += perSec > 0 ? 1 : Math.max(1, Math.floor((end - start) / 64))) {
           const val = Math.abs(buf.readInt16LE(s * 2));
           if (val > peak) peak = val;
         }
@@ -711,7 +777,8 @@ function computeWaveformPeaks(filePath, bins = 180) {
         if (peak > maxVal) maxVal = peak;
       }
       const normalized = rawPeaks.map((v) => Number((v / maxVal).toFixed(3)));
-      finish(normalized);
+      // perSec: ส่งระยะเวลาต่อ 1 จุดไปด้วย ให้หน้าจอจับเวลาตรงกับเสียงจริง ไม่ต้องอิงความยาวไฟล์
+      finish(perSec > 0 ? { peaks: normalized, secPerPeak: totalSamples / 4000 / bins } : normalized);
     });
   });
 }
@@ -721,7 +788,7 @@ function pumpWaveformQueue() {
     const task = waveformQueue.shift();
     if (!task) break;
     waveformActiveCount++;
-    computeWaveformPeaks(task.sourcePath, task.bins)
+    computeWaveformPeaks(task.sourcePath, task.bins, task.perSec)
       .then((peaks) => {
         try {
           fs.writeFileSync(task.cachePath, JSON.stringify(peaks));
@@ -745,15 +812,17 @@ app.get('/api/waveform', (req, res) => {
     const filePath = String(req.query.path || '');
     const assetId = String(req.query.assetId || '').replace(/[^a-zA-Z0-9_-]/g, '');
     const bins = Math.max(40, Math.min(400, Number(req.query.bins) || 180));
+    const perSec = Math.max(0, Math.min(200, Number(req.query.perSec) || 0)); // ความละเอียดสูง: จำนวน peak ต่อวินาที
     if (!filePath || !fs.existsSync(filePath)) {
       return res.json({ status: 'ready', peaks: [] });
     }
     const stat = fs.statSync(filePath);
-    const key = hashId(`${filePath}:${stat.mtimeMs}:${stat.size}:${bins}`);
+    const key = hashId(`${filePath}:${stat.mtimeMs}:${stat.size}:${perSec ? `ps${perSec}v2` : bins}`);
     const cachePath = path.join(WAVEFORM_DIR, `${key}.json`);
     if (fs.existsSync(cachePath)) {
       const cached = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
-      return res.json({ status: 'ready', peaks: cached });
+      if (Array.isArray(cached)) return res.json({ status: 'ready', peaks: cached });
+      return res.json({ status: 'ready', peaks: cached.peaks || [], secPerPeak: cached.secPerPeak });
     }
 
     // Prefer fast local 720p SSD proxy if already generated
@@ -762,7 +831,7 @@ app.get('/api/waveform', (req, res) => {
 
     if (!waveformQueuedKeys.has(key)) {
       waveformQueuedKeys.add(key);
-      waveformQueue.push({ key, sourcePath, bins, cachePath });
+      waveformQueue.push({ key, sourcePath, bins, perSec, cachePath });
       pumpWaveformQueue();
     }
     return res.status(202).json({ status: 'pending', peaks: [] });
@@ -918,6 +987,27 @@ function findWhisperModel() {
   return null;
 }
 
+function findWhisperBin() {
+  const names = ['whisper-cli', 'whisper-cpp'];
+  const dirs = [
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+    path.join(os.homedir(), '.local', 'bin'),
+    ...String(process.env.PATH || '').split(':'),
+  ];
+  for (const n of names) {
+    for (const d of dirs) {
+      if (!d) continue;
+      const p = path.join(d, n);
+      try {
+        fs.accessSync(p, fs.constants.X_OK);
+        return p;
+      } catch {}
+    }
+  }
+  return null;
+}
+
 app.post('/api/subtitles/auto', async (req, res) => {
   try {
     const { filePath, language = 'th' } = req.body || {};
@@ -942,7 +1032,16 @@ app.post('/api/subtitles/auto', async (req, res) => {
     await execFileAsync('ffmpeg', [
       '-y', '-i', filePath, '-vn', '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', wavPath,
     ]);
-    await execFileAsync('whisper-cli', [
+    const whisperBin = findWhisperBin();
+    if (!whisperBin) {
+      try { fs.unlinkSync(wavPath); } catch {}
+      return res.json({
+        ok: false,
+        error:
+          'ไม่พบโปรแกรม whisper-cli ในเครื่อง — เปิด Terminal แล้วรัน: brew install whisper-cpp จากนั้นปิด/เปิด CutPro Studio ใหม่',
+      });
+    }
+    await execFileAsync(whisperBin, [
       '-m', modelPath,
       '-l', language,
       '-osrt',
@@ -987,10 +1086,13 @@ function buildVolumeKeyframeExpr(keyframes, trimOffset) {
 }
 
 // Helper: append FFmpeg video transition filters (dissolve / fade-black / fade-white) before PTS shift
-function appendVideoTransitionFilters(vChain, clip, clipVisibleDur) {
+function appendVideoTransitionFilters(vChain, clip, clipVisibleDur, trimOffset = 0) {
+  // คำนวณตามตำแหน่งจริงของคลิป (รองรับ export บางช่วง / แบ่ง chunk ที่ตัดกลางคลิป)
+  const untilEnd = Math.max(0, Number(clip.duration) - trimOffset); // วินาทีจากจุดเริ่มที่มองเห็น ถึงปลายคลิปจริง
   const tIn = clip.transitionIn;
-  if (tIn && tIn.type && tIn.type !== 'none' && tIn.duration > 0.01) {
-    const d = Math.min(Number(tIn.duration), clipVisibleDur).toFixed(3);
+  if (tIn && tIn.type && tIn.type !== 'none' && tIn.duration > 0.01 && trimOffset < Number(tIn.duration) - 0.01) {
+    const dNum = Math.min(Number(tIn.duration) - trimOffset, clipVisibleDur);
+    const d = dNum.toFixed(3);
     if (tIn.type === 'dissolve') {
       vChain.push(`fade=t=in:st=0:d=${d}:alpha=1`);
     } else if (tIn.type === 'fade-black') {
@@ -1001,15 +1103,18 @@ function appendVideoTransitionFilters(vChain, clip, clipVisibleDur) {
   }
   const tOut = clip.transitionOut;
   if (tOut && tOut.type && tOut.type !== 'none' && tOut.duration > 0.01) {
-    const dNum = Math.min(Number(tOut.duration), clipVisibleDur);
-    const st = Math.max(0, clipVisibleDur - dNum).toFixed(3);
-    const d = dNum.toFixed(3);
-    if (tOut.type === 'dissolve') {
-      vChain.push(`fade=t=out:st=${st}:d=${d}:alpha=1`);
-    } else if (tOut.type === 'fade-black') {
-      vChain.push(`fade=t=out:st=${st}:d=${d}:c=black`);
-    } else if (tOut.type === 'fade-white') {
-      vChain.push(`fade=t=out:st=${st}:d=${d}:c=white`);
+    const dFull = Math.min(Number(tOut.duration), Number(clip.duration));
+    const stNum = untilEnd - dFull; // อาจติดลบถ้าเริ่มก่อนช่วงที่มองเห็น
+    if (stNum < clipVisibleDur - 0.01) {
+      const st = Math.max(0, stNum).toFixed(3);
+      const d = (untilEnd - Math.max(0, stNum)).toFixed(3);
+      if (tOut.type === 'dissolve') {
+        vChain.push(`fade=t=out:st=${st}:d=${d}:alpha=1`);
+      } else if (tOut.type === 'fade-black') {
+        vChain.push(`fade=t=out:st=${st}:d=${d}:c=black`);
+      } else if (tOut.type === 'fade-white') {
+        vChain.push(`fade=t=out:st=${st}:d=${d}:c=white`);
+      }
     }
   }
 }
@@ -1034,6 +1139,22 @@ function buildAtempoChain(speed) {
 
 // Export jobs state
 const exportJobs = new Map();
+
+// Crop เป็น % ต่อด้าน → drawbox โปร่งใสทับขอบ (ใช้หลัง format=rgba)
+function cropDrawboxFilters(ef = {}) {
+  const clamp = (v) => Math.max(0, Math.min(95, Number(v) || 0)) / 100;
+  const l = clamp(ef.cropLeft);
+  const r = clamp(ef.cropRight);
+  const t = clamp(ef.cropTop);
+  const b = clamp(ef.cropBottom);
+  const box = (x, y, w, h) => `drawbox=x=${x}:y=${y}:w=${w}:h=${h}:color=black@0:t=fill:replace=1`;
+  const out = [];
+  if (l > 0) out.push(box(0, 0, `ceil(iw*${l.toFixed(4)})`, 'ih'));
+  if (r > 0) out.push(box(`floor(iw*${(1 - r).toFixed(4)})`, 0, 'iw', 'ih'));
+  if (t > 0) out.push(box(0, 0, 'iw', `ceil(ih*${t.toFixed(4)})`));
+  if (b > 0) out.push(box(0, `floor(ih*${(1 - b).toFixed(4)})`, 'iw', 'ih'));
+  return out;
+}
 
 function buildRangeExportArgs({
   tracks,
@@ -1109,33 +1230,40 @@ function buildRangeExportArgs({
       const posY = Number(ef.posY || 0);
       const rotation = Number(ef.rotation || 0);
       const opacity = Math.max(0, Math.min(100, ef.opacity ?? 100)) / 100;
-      const brightness = ((ef.brightness ?? 100) - 100) / 200; // -0.5..0.5
-      const contrast = (ef.contrast ?? 100) / 100; // 0..2
-      const saturation = (ef.saturation ?? 100) / 100; // 0..2
-      const hue = Number(ef.hue || 0);
 
       if (c.type === 'text') {
         const txt = c.textStyle || {};
-        const textFilePath = path.join(TEMP_TEXT_DIR, `${jobId}_${overlayIdx}.txt`);
+        const styleFilePath = path.join(TEMP_TEXT_DIR, `${jobId}_${overlayIdx}.json`);
         const pngFilePath = path.join(TEMP_TEXT_DIR, `${jobId}_${overlayIdx}.png`);
-        fs.writeFileSync(textFilePath, txt.content || 'Title', 'utf8');
-        tempFiles.push(textFilePath, pngFilePath);
+        tempFiles.push(styleFilePath, pngFilePath);
+
+        // ค่าที่เป็นขนาด px คูณ scale ของคลิป (ตัวอย่างบนจอใช้ CSS scale ทั้งกล่อง)
+        const sz = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d) * scalePct;
+        const style = {
+          ...txt,
+          text: txt.content || 'Title',
+          fontSize: Math.round(sz(txt.fontSize, 64)),
+          color: txt.color || '#ffffff',
+          fontWeight: txt.fontWeight || 'bold',
+          bgEnabled: !!txt.bgEnabled,
+          bgColor: txt.bgColor || '#000000',
+          letterSpacing: sz(txt.letterSpacing, 0),
+          strokeWidth: sz(txt.strokeWidth, 6),
+          shadowBlur: sz(txt.shadowBlur, 6),
+          shadowOffsetX: sz(txt.shadowOffsetX, 0),
+          shadowOffsetY: sz(txt.shadowOffsetY, 2),
+          bgRadius: sz(txt.bgRadius, 8),
+          bgPadding: sz(txt.bgPadding, 24),
+          boxBorderWidth: sz(txt.boxBorderWidth, 4),
+          posX: Math.round(posX),
+          posY: Math.round(posY),
+          opacity,
+        };
+        delete style.content;
+        fs.writeFileSync(styleFilePath, JSON.stringify(style), 'utf8');
 
         const rendererBin = path.join(CACHE_DIR, 'render-title');
-        const fontSize = Math.round((txt.fontSize || 64) * scalePct);
-        execFileSync(rendererBin, [
-          pngFilePath,
-          String(width),
-          String(height),
-          String(fontSize),
-          txt.color || '#ffffff',
-          txt.bgEnabled ? '1' : '0',
-          txt.bgColor || '#000000',
-          String(Math.round(posX)),
-          String(Math.round(posY)),
-          opacity.toFixed(3),
-          textFilePath,
-        ]);
+        execFileSync(rendererBin, [pngFilePath, String(width), String(height), styleFilePath]);
 
         const idx = inputIndex++;
         inputArgs.push('-loop', '1', '-t', clipVisibleDur.toFixed(4), '-i', pngFilePath);
@@ -1143,7 +1271,7 @@ function buildRangeExportArgs({
         const txtLabel = `tc${overlayIdx}`;
         const nextLabel = `vcomp${++overlayIdx}`;
         const txtChain = ['format=rgba'];
-        appendVideoTransitionFilters(txtChain, c, clipVisibleDur);
+        appendVideoTransitionFilters(txtChain, c, clipVisibleDur, Math.max(0, rangeStart - c.startTime));
         txtChain.push(`setpts=PTS-STARTPTS+${clipRelStart.toFixed(4)}/TB`);
         filterParts.push(`[${idx}:v]${txtChain.join(',')}[${txtLabel}]`);
         filterParts.push(
@@ -1203,15 +1331,22 @@ function buildRangeExportArgs({
         );
       }
 
+      // White balance / Gain / Lift ต่อช่องสี (Color Match)
+      const cmx = colorChannels(ef);
+      if (cmx) vChain.push(colorLutFilter(cmx));
+
       // Color adjustments
-      if (Math.abs(brightness) > 0.005 || Math.abs(contrast - 1) > 0.005 || Math.abs(saturation - 1) > 0.005) {
-        vChain.push(`eq=brightness=${brightness.toFixed(3)}:contrast=${contrast.toFixed(3)}:saturation=${saturation.toFixed(3)}`);
-      }
-      if (Math.abs(hue) > 0.5) {
-        vChain.push(`hue=h=${hue.toFixed(1)}`);
-      }
+      // สูตรเดียวกับ CSS filter ของหน้าจอพรีวิว (brightness แบบคูณ ไม่ใช่บวก)
+      vChain.push(...cssColorFilters(ef));
+
+      // Blur (px ที่ขนาด sequence → px ของภาพที่ย่อ/ขยายแล้ว ให้ตรงกับ CSS blur ของพรีวิว)
+      const blurSigma = Number(ef.blur || 0) * (height / seqHeight) * scalePct;
+      if (blurSigma > 0.05) vChain.push(`gblur=sigma=${blurSigma.toFixed(2)}`);
 
       vChain.push('format=rgba');
+
+      // Crop: ทำขอบให้โปร่งใสแทนการตัดขนาดจริง ตำแหน่ง/การหมุนจึงตรงกับพรีวิว (CSS clip-path)
+      vChain.push(...cropDrawboxFilters(ef));
       if (Math.abs(rotation) > 0.1) {
         const rad = (rotation * Math.PI) / 180;
         vChain.push(`rotate=${rad.toFixed(5)}:c=none:ow=rotw(${rad.toFixed(5)}):oh=roth(${rad.toFixed(5)})`);
@@ -1226,7 +1361,7 @@ function buildRangeExportArgs({
       } else if (opacity < 0.999) {
         vChain.push(`colorchannelmixer=aa=${opacity.toFixed(3)}`);
       }
-      appendVideoTransitionFilters(vChain, c, clipVisibleDur);
+      appendVideoTransitionFilters(vChain, c, clipVisibleDur, trimOffset);
 
       // Shift clip PTS to its timeline start time!
       vChain.push(`setpts=PTS+${clipRelStart.toFixed(4)}/TB`);
@@ -1288,12 +1423,20 @@ function buildRangeExportArgs({
       } else if (Math.abs(volume - 1) > 0.005) {
         aChain.push(`volume=${volume.toFixed(3)}`);
       }
-      if (fadeIn > 0.01) {
-        aChain.push(`afade=t=in:st=0:d=${Math.min(fadeIn, clipVisibleDur).toFixed(3)}`);
-      }
-      if (fadeOut > 0.01) {
-        const st = Math.max(0, clipVisibleDur - fadeOut);
-        aChain.push(`afade=t=out:st=${st.toFixed(3)}:d=${Math.min(fadeOut, clipVisibleDur).toFixed(3)}`);
+      {
+        // เฟดเสียงตามตำแหน่งจริงของคลิป (ไม่เฟดซ้ำตรงรอยต่อ chunk)
+        const untilEnd = Math.max(0, c.duration - trimOffset);
+        if (fadeIn > 0.01 && trimOffset < fadeIn - 0.01) {
+          aChain.push(`afade=t=in:st=0:d=${Math.min(fadeIn - trimOffset, clipVisibleDur).toFixed(3)}`);
+        }
+        if (fadeOut > 0.01) {
+          const fo = Math.min(fadeOut, c.duration);
+          const stNum = untilEnd - fo;
+          if (stNum < clipVisibleDur - 0.01) {
+            const st = Math.max(0, stNum);
+            aChain.push(`afade=t=out:st=${st.toFixed(3)}:d=${(untilEnd - st).toFixed(3)}`);
+          }
+        }
       }
       const delayMs = Math.round(clipRelStart * 1000);
       if (delayMs > 0) {
@@ -1310,7 +1453,7 @@ function buildRangeExportArgs({
     if (audioLabels.length > 0) {
       filterParts.push(
         `anullsrc=r=48000:cl=stereo,aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=0:${totalDuration.toFixed(4)},asetpts=PTS-STARTPTS[abase]`,
-        `[abase]${audioLabels.join('')}amix=inputs=${audioLabels.length + 1}:duration=first:normalize=0:dropout_transition=0,atrim=0:${totalDuration.toFixed(4)},asetpts=PTS-STARTPTS[aout]`
+        `[abase]${audioLabels.join('')}amix=inputs=${audioLabels.length + 1}:duration=first:normalize=0:dropout_transition=0,atrim=0:${totalDuration.toFixed(4)},asetpts=PTS-STARTPTS${settings.loudnorm && !settings._chunked ? `,loudnorm=I=${Number(settings.loudnormI) || -14}:TP=-1.5:LRA=11,aresample=48000` : ''}[aout]`
       );
       mapAudioArgs = ['-map', '[aout]', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000'];
     } else {
@@ -1319,6 +1462,11 @@ function buildRangeExportArgs({
       mapAudioArgs = ['-map', '[aout]', '-c:a', 'aac', '-b:a', '128k'];
     }
 
+    // ติดป้ายสี Rec.709 ที่เฟรมด้วย — ffmpeg รุ่นใหม่ใช้ค่าจากเฟรม (unknown) แทน -color_trc ทำให้ QuickTime แสดงโทนเพี้ยน
+    filterParts.push(
+      `[${currentVideoLabel}]setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709[vtagged]`
+    );
+    currentVideoLabel = 'vtagged';
     const colorTagArgs = ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv'];
     const vCodecArgs =
       codec === 'h264_videotoolbox'
@@ -1505,7 +1653,7 @@ app.post('/api/export', (req, res) => {
             tracks,
             clips,
             assets,
-            settings,
+            settings: { ...settings, _chunked: true },
             rangeStart: cStart,
             rangeEnd: cEnd,
             outputPath: chunkPath,
@@ -1560,7 +1708,9 @@ app.post('/api/export', (req, res) => {
             '-f', 'concat',
             '-safe', '0',
             '-i', concatListPath,
-            '-c', 'copy',
+            ...(settings.loudnorm
+              ? ['-c:v', 'copy', '-af', `loudnorm=I=${Number(settings.loudnormI) || -14}:TP=-1.5:LRA=11,aresample=48000`, '-c:a', 'aac', '-b:a', '192k']
+              : ['-c', 'copy']),
             '-movflags', '+faststart',
             outputPath,
           ]);
@@ -1617,6 +1767,251 @@ app.post('/api/export/:jobId/cancel', (req, res) => {
   res.json({ ok: true });
 });
 
+// ============================================================
+// Auto Draft (rule-based timeline + optional local AI via Ollama)
+// ============================================================
+const autoDraftJobs = new Map();
+
+app.get('/api/auto-draft/status', async (_req, res) => {
+  res.json(await aiStatus());
+});
+
+app.post('/api/auto-draft', (req, res) => {
+  const jobId = hashId(`draft:${Date.now()}:${Math.random()}`);
+  const job = { status: 'running', progress: 0, message: 'เริ่มงาน...', result: null, error: null };
+  autoDraftJobs.set(jobId, job);
+  buildAutoDraft(
+    req.body || {},
+    {
+      probeMedia,
+      cacheDir: CACHE_DIR,
+      nasAssetsDir: NAS_ASSETS_DIR,
+      whisperBin: findWhisperBin(),
+      whisperModel: findWhisperModel(),
+    },
+    (progress, message) => Object.assign(job, { progress, message })
+  )
+    .then((result) => Object.assign(job, { status: 'done', progress: 100, message: 'เสร็จแล้ว', result }))
+    .catch((err) => Object.assign(job, { status: 'error', error: err.message || String(err) }));
+  res.json({ jobId });
+});
+
+app.get('/api/auto-draft/:jobId', (req, res) => {
+  const job = autoDraftJobs.get(req.params.jobId);
+  if (!job) return res.status(404).json({ error: 'ไม่พบงาน Auto Draft' });
+  res.json(job);
+  if (job.status !== 'running') setTimeout(() => autoDraftJobs.delete(req.params.jobId), 60000);
+});
+
+// ============================================================
+// Google Sheet (Apps Script Web App) + ปิดงาน
+// ============================================================
+initSheetClient(ROOT_DIR);
+
+app.get('/api/sheet/status', (_req, res) => res.json(sheetStatus()));
+
+app.post('/api/sheet/config', (req, res) => {
+  try {
+    res.json(setSheetUrl((req.body || {}).url));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.get('/api/sheet/script', (_req, res) => {
+  const p = path.join(ROOT_DIR, 'apps-script', 'AffiliateTrackerAPI.gs');
+  if (!fs.existsSync(p)) return res.status(404).send('// ไม่พบไฟล์ Apps Script');
+  res.type('text/plain').send(fs.readFileSync(p, 'utf8'));
+});
+
+app.get('/api/sheet/product/:no', async (req, res) => {
+  try {
+    const product = await getProduct(req.params.no);
+    res.json({ product, categoryKey: CATEGORY_MAP[product.category] || null });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+const finishJobs = new Map();
+
+app.post('/api/finish-job', (req, res) => {
+  const jobId = hashId(`finish:${Date.now()}:${Math.random()}`);
+  const job = { status: 'running', progress: 0, message: 'เริ่มงาน...', result: null, error: null };
+  finishJobs.set(jobId, job);
+  runFinishJob(
+    req.body || {},
+    {
+      nasRoot: path.dirname(NAS_PROJECTS_DIR),
+      nasProjectsDir: NAS_PROJECTS_DIR,
+      nasExportsDir: NAS_EXPORTS_DIR,
+      selfUrl: `http://127.0.0.1:${PORT}`,
+      exportJobs,
+      getProduct,
+      markEdited,
+      sheetConfigured: () => sheetStatus().configured,
+    },
+    (progress, message) => Object.assign(job, { progress, message })
+  )
+    .then((result) => Object.assign(job, { status: 'done', progress: 100, message: 'เสร็จแล้ว', result }))
+    .catch((err) => Object.assign(job, { status: 'error', error: err.message || String(err) }));
+  res.json({ jobId });
+});
+
+app.get('/api/finish-job/:jobId', (req, res) => {
+  const job = finishJobs.get(req.params.jobId);
+  if (!job) return res.status(404).json({ error: 'ไม่พบงาน' });
+  res.json(job);
+  if (job.status !== 'running') setTimeout(() => finishJobs.delete(req.params.jobId), 60000);
+});
+
+app.get('/api/local-ai/status', async (_req, res) => {
+  const ai = await aiStatus();
+  res.json({
+    whisper: { bin: !!findWhisperBin(), model: findWhisperModel() ? path.basename(findWhisperModel()) : null },
+    ollama: { running: ai.ollama, model: ai.model, modelInstalled: ai.modelInstalled },
+    sheet: { configured: sheetStatus().configured },
+  });
+});
+
+app.post('/api/local-ai/reveal-setup', async (_req, res) => {
+  try {
+    await execFileAsync('open', ['-R', path.join(ROOT_DIR, 'Setup_Local_AI.command')]);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+const polishJobs = new Map();
+
+app.post('/api/polish', (req, res) => {
+  const jobId = hashId(`polish:${Date.now()}:${Math.random()}`);
+  const job = { status: 'running', progress: 0, message: 'เริ่มงาน...', result: null, error: null };
+  polishJobs.set(jobId, job);
+  runPolish(
+    req.body || {},
+    {
+      probeMedia,
+      cacheDir: CACHE_DIR,
+      nasAssetsDir: NAS_ASSETS_DIR,
+      whisperBin: findWhisperBin(),
+      whisperModel: findWhisperModel(),
+    },
+    (progress, message) => Object.assign(job, { progress, message })
+  )
+    .then((result) => Object.assign(job, { status: 'done', progress: 100, message: 'เสร็จแล้ว', result }))
+    .catch((err) => Object.assign(job, { status: 'error', error: err.message || String(err) }));
+  res.json({ jobId });
+});
+
+app.get('/api/polish/:jobId', (req, res) => {
+  const job = polishJobs.get(req.params.jobId);
+  if (!job) return res.status(404).json({ error: 'ไม่พบงาน' });
+  res.json(job);
+  if (job.status !== 'running') setTimeout(() => polishJobs.delete(req.params.jobId), 60000);
+});
+
+const colorJobs = new Map();
+
+app.post('/api/color-match', (req, res) => {
+  const jobId = hashId(`color:${Date.now()}:${Math.random()}`);
+  const job = { status: 'running', progress: 0, message: 'เริ่มงาน...', result: null, error: null };
+  colorJobs.set(jobId, job);
+  matchColors(req.body || {}, (progress, message) => Object.assign(job, { progress, message }))
+    .then((result) => Object.assign(job, { status: 'done', progress: 100, message: 'เสร็จแล้ว', result }))
+    .catch((err) => Object.assign(job, { status: 'error', error: err.message || String(err) }));
+  res.json({ jobId });
+});
+
+app.get('/api/color-match/:jobId', (req, res) => {
+  const job = colorJobs.get(req.params.jobId);
+  if (!job) return res.status(404).json({ error: 'ไม่พบงาน' });
+  res.json(job);
+  if (job.status !== 'running') setTimeout(() => colorJobs.delete(req.params.jobId), 60000);
+});
+
+// Freeze Frame — ดึงภาพนิ่ง 1 เฟรม (PNG เต็มความละเอียด) จากวิดีโอต้นฉบับ แล้วคืนเป็น asset ภาพ
+app.post('/api/freeze-frame', async (req, res) => {
+  try {
+    const filePath = String(req.body?.path || '');
+    const time = Math.max(0, Number(req.body?.time) || 0);
+    if (!filePath || !fs.existsSync(filePath)) return res.status(400).json({ error: 'ไม่พบไฟล์วิดีโอต้นฉบับ' });
+    const base = path.basename(filePath, path.extname(filePath)).replace(/[^\w.\-\u0E00-\u0E7F ]/g, '_');
+    const outPath = path.join(UPLOAD_DIR, 'image', `Freeze_${base}_${time.toFixed(3).replace('.', '_')}s.png`);
+    if (!fs.existsSync(outPath)) {
+      const vf = req.body?.isHdr
+        ? 'colorspace=all=bt709:ispace=bt2020nc:iprimaries=bt2020:itrc=bt2020-10:format=yuv420p,curves=preset=increase_contrast,eq=saturation=1.22:gamma=1.06'
+        : 'null';
+      await execFileAsync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-ss', time.toFixed(4), '-i', filePath, '-frames:v', '1', '-vf', vf, '-update', '1', '-y', outPath]);
+      if (!fs.existsSync(outPath)) return res.status(500).json({ error: 'ดึงภาพไม่สำเร็จ (ตำแหน่งอาจเลยท้ายไฟล์)' });
+    }
+    res.json({ asset: await probeMedia(outPath) });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+const silenceJobs = new Map();
+
+app.post('/api/silence-detect', (req, res) => {
+  const jobId = hashId(`silence:${Date.now()}:${Math.random()}`);
+  const job = { status: 'running', progress: 0, message: 'เริ่มวิเคราะห์เสียง...', result: null, error: null };
+  silenceJobs.set(jobId, job);
+  const body = req.body || {};
+  const items = (Array.isArray(body.items) ? body.items : []).map((it) => {
+    const assetId = String(it.assetId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    return { ...it, proxyPath: assetId ? path.join(PROXY_DIR, `${assetId}.mp4`) : '' };
+  });
+  detectSilences({ items, noiseDb: body.noiseDb }, (progress, message) => Object.assign(job, { progress, message }))
+    .then((result) => Object.assign(job, { status: 'done', progress: 100, message: 'เสร็จแล้ว', result }))
+    .catch((err) => Object.assign(job, { status: 'error', error: err.message || String(err) }));
+  res.json({ jobId });
+});
+
+app.get('/api/silence-detect/:jobId', (req, res) => {
+  const job = silenceJobs.get(req.params.jobId);
+  if (!job) return res.status(404).json({ error: 'ไม่พบงาน' });
+  res.json(job);
+  if (job.status !== 'running') setTimeout(() => silenceJobs.delete(req.params.jobId), 60000);
+});
+
+// รายชื่อฟอนต์ในเครื่อง (อ่านจาก macOS ผ่าน render-title --list-fonts) — แคชไว้ 60 วิ ฟอนต์ที่เพิ่งติดตั้งจะขึ้นเมื่อกดรีเฟรช
+let fontListCache = { at: 0, fonts: null };
+app.get('/api/fonts', (req, res) => {
+  try {
+    const fresh = req.query.refresh === '1';
+    if (!fresh && fontListCache.fonts && Date.now() - fontListCache.at < 60000) {
+      return res.json({ fonts: fontListCache.fonts });
+    }
+    const out = execFileSync(path.join(CACHE_DIR, 'render-title'), ['--list-fonts'], {
+      timeout: 20000,
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    const fonts = JSON.parse(out.toString('utf8')).sort((a, b) => a.family.localeCompare(b.family));
+    fontListCache = { at: Date.now(), fonts };
+    res.json({ fonts });
+  } catch (err) {
+    res.status(500).json({ error: `อ่านรายชื่อฟอนต์ไม่ได้: ${err.message}` });
+  }
+});
+
+// คอมไพล์ render-title ใหม่อัตโนมัติเมื่อไฟล์ .swift ใหม่กว่าตัวโปรแกรม
+(function ensureTitleRenderer() {
+  try {
+    const src = path.join(path.dirname(new URL(import.meta.url).pathname), 'render-title.swift');
+    const bin = path.join(CACHE_DIR, 'render-title');
+    if (!fs.existsSync(src)) return;
+    if (fs.existsSync(bin) && fs.statSync(bin).mtimeMs >= fs.statSync(src).mtimeMs) return;
+    const tmp = bin + '.new';
+    execFileSync('swiftc', ['-O', src, '-o', tmp], { stdio: 'ignore', timeout: 180000 });
+    fs.renameSync(tmp, bin);
+    console.log('render-title rebuilt');
+  } catch (err) {
+    console.warn('render-title rebuild failed:', err.message);
+  }
+})();
+
 app.listen(PORT, () => {
-  console.log(`CutPro Studio Engine listening on http://localhost:${PORT}`);
+  console.log(`CutPro Studio v${APP_VERSION} Engine listening on http://localhost:${PORT}`);
 });

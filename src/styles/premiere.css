@@ -251,6 +251,7 @@ button:disabled {
 
 .panel-body {
   flex: 1;
+  min-height: 0; /* ให้ flex child หดได้ แล้วเลื่อนดูรายการได้ครบ (ไม่ถูกตัดล่าง) */
   overflow: auto;
   position: relative;
 }
@@ -686,6 +687,7 @@ button:disabled {
 /* Program Monitor */
 .monitor-stage {
   flex: 1;
+  min-height: 0;
   background: #0c0c0c;
   display: flex;
   overflow: auto;
@@ -787,6 +789,7 @@ button:disabled {
 }
 
 .track-header-row {
+  position: relative;
   height: 52px;
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
@@ -922,7 +925,7 @@ button:disabled {
 .timeline-gap {
   position: absolute;
   top: 4px;
-  height: 44px;
+  bottom: 4px;
   border-radius: 3px;
   z-index: 1;
   display: flex;
@@ -966,7 +969,8 @@ button:disabled {
 .clip-block {
   position: absolute;
   top: 4px;
-  height: 44px;
+  bottom: 4px; /* สูงตามความสูงแทร็ก (ปรับด้วย Ctrl + Scroll) */
+  height: auto;
   border-radius: 3px;
   border: 1px solid var(--clip-video-border);
   background: var(--clip-video);
@@ -1552,4 +1556,314 @@ button:disabled {
 .monitor-zoom-select option {
   background: #1d1d1d;
   color: #f1f5f9;
+}
+
+/* ไฟล์ที่อยู่บนไทม์ไลน์แล้ว */
+.bin-list-row.used .bin-list-thumb,
+.bin-list-row.used .bin-list-filename {
+  opacity: 0.5;
+}
+.bin-used-badge {
+  flex-shrink: 0;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 3px;
+  font-size: 9.5px;
+  line-height: 15px;
+  color: #a7f3c0;
+  background: rgba(34, 197, 94, 0.18);
+  border: 1px solid rgba(34, 197, 94, 0.4);
+  white-space: nowrap;
+}
+.asset-card.used .asset-thumb img,
+.asset-card.used .asset-name {
+  opacity: 0.45;
+}
+.asset-used-overlay {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #fff;
+  background: rgba(22, 163, 74, 0.9);
+  pointer-events: none;
+}
+.asset-card.compact .asset-used-overlay {
+  font-size: 9px;
+  padding: 0 4px;
+}
+
+/* ชื่อไฟล์ของคลิปที่เลือกบนไทม์ไลน์ */
+.tl-selection-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  margin-left: 4px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: rgba(255, 184, 0, 0.12);
+  border: 1px solid rgba(255, 184, 0, 0.45);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.tl-selection-track {
+  flex-shrink: 0;
+  font-weight: 700;
+  color: #ffcf4d;
+}
+.tl-selection-name {
+  color: #fff;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 40px;
+}
+.tl-selection-meta {
+  flex-shrink: 0;
+  color: #bbb;
+  font-size: 10.5px;
+}
+.tl-selection-more {
+  flex-shrink: 0;
+  color: #ffcf4d;
+  font-size: 10.5px;
+}
+/* ไฟล์ใน Bin ที่ตรงกับคลิปที่เลือกบนไทม์ไลน์ */
+.bin-list-row.in-selection,
+.asset-card.in-selection {
+  outline: 2px solid #ffb800;
+  outline-offset: -2px;
+}
+.bin-list-row.in-selection .bin-list-thumb,
+.bin-list-row.in-selection .bin-list-filename,
+.asset-card.in-selection .asset-thumb img,
+.asset-card.in-selection .asset-name {
+  opacity: 1;
+}
+
+/* ลากขอบล่างหัวแทร็กเพื่อปรับความสูง */
+.track-resize-handle {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -3px;
+  height: 7px;
+  cursor: row-resize;
+  z-index: 5;
+}
+.track-resize-handle:hover {
+  background: rgba(79, 140, 255, 0.45);
+}
+
+/* ลากที่ชื่อค่าเพื่อปรับ (scrubby label) */
+.fx-label-scrub {
+  cursor: ew-resize;
+  user-select: none;
+}
+.fx-label-scrub:hover {
+  color: #9cc8ff;
+}
+
+/* หมุนคลิปในจอพรีวิว */
+.monitor-rotate-stem {
+  position: absolute;
+  left: 50%;
+  top: -26px;
+  width: 1px;
+  height: 26px;
+  background: #0284c7;
+  pointer-events: none;
+}
+.monitor-rotate-handle {
+  position: absolute;
+  left: 50%;
+  top: -36px;
+  width: 14px;
+  height: 14px;
+  margin-left: -7px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid #0284c7;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.75);
+  cursor: grab;
+  pointer-events: auto;
+  z-index: 57;
+}
+.monitor-rotate-handle:hover {
+  background: #bae6fd;
+}
+.monitor-hud-rotate {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 4px;
+}
+.monitor-hud-angle {
+  min-width: 40px;
+  text-align: center;
+  font-family: 'SF Mono', monospace;
+  font-size: 10.5px;
+  color: #9cc8ff;
+  cursor: default;
+}
+
+/* Layout presets: workspace body wraps main column (+ optional full-height monitor on the right) */
+.workspace-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.workspace-main-col {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.workspace-body > .monitor-panel {
+  border-right: none;
+  min-width: 260px;
+}
+.monitor-panel .panel-header {
+  gap: 6px;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+/* Source Monitor */
+.source-monitor {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  outline: 1px solid transparent;
+  outline-offset: -1px;
+}
+.source-monitor.focused {
+  outline-color: var(--accent);
+}
+.source-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 3px 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+  border-bottom: 1px solid #0e0e0e;
+}
+.source-title span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.source-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000;
+  overflow: hidden;
+  cursor: pointer;
+}
+.source-stage video,
+.source-stage img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.source-audio-icon {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #555;
+  pointer-events: none;
+}
+.source-bar {
+  position: relative;
+  height: 16px;
+  background: #1b1b1b;
+  border-top: 1px solid #0e0e0e;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.source-bar-range {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  background: rgba(80, 150, 255, 0.35);
+  pointer-events: none;
+}
+.source-bar-mark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: #9cc8ff;
+  pointer-events: none;
+}
+.source-bar-mark.out {
+  margin-left: -2px;
+}
+.source-bar-head {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: #4da3ff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+}
+.source-transport {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.source-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 20px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.source-track-select {
+  background: #1b1b1b;
+  color: var(--text-primary);
+  border: 1px solid #333;
+  border-radius: 3px;
+  font-size: 10.5px;
+  padding: 1px 2px;
+  height: 20px;
+}
+.source-drag-handle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 6px 2px 2px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  border: 1px dashed #444;
+  border-radius: 3px;
+  cursor: grab;
+  user-select: none;
+}
+.source-drag-handle:hover {
+  color: var(--text-primary);
+  border-color: var(--accent);
 }

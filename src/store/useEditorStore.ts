@@ -19,7 +19,15 @@ import {
 } from '../types/editor';
 import { uid } from '../utils/timecode';
 import { closeTrackGap } from '../utils/timelineGaps';
+import { Range, removeTimeRanges } from '../utils/silence';
+import { evaluateClipEffects } from '../utils/clipEvaluation';
+import { fillFactor } from '../utils/autoCrop';
 import { SrtCue } from '../utils/srt';
+
+const COLOR_EFFECT_KEYS: (keyof ClipEffects)[] = [
+  'brightness', 'contrast', 'saturation', 'hue',
+  'temperature', 'tint', 'gainR', 'gainG', 'gainB', 'liftR', 'liftG', 'liftB',
+];
 
 interface Snapshot {
   tracks: Track[];
@@ -75,6 +83,55 @@ function findMatchingAssetId(
   }
 
   return null;
+}
+
+// วางคลิปจาก Bin: แทร็กวิดีโอ Vn คู่กับแทร็กเสียง An (ลำดับเดียวกัน) — ถ้ายังไม่มี An จะสร้างให้
+function resolveDropTracks(
+  tracks: Track[],
+  targetTrackId: string | undefined,
+  isAudioAsset: boolean
+): { mainTrackId: string; pairedAudioId: string; newTrack: Track | null } {
+  const target = targetTrackId ? tracks.find((t) => t.id === targetTrackId) : undefined;
+  const videoTracks = tracks.filter((t) => t.type === 'video');
+  const audioTracks = tracks.filter((t) => t.type === 'audio');
+  const order = target ? target.order : 0;
+  const firstFreeAudio = audioTracks.filter((t) => !t.locked).sort((a, b) => a.order - b.order)[0];
+
+  let newTrack: Track | null = null;
+  let audioId: string;
+  const sameOrderAudio = audioTracks.find((t) => t.order === order);
+  if (target?.type === 'audio' && !target.locked) {
+    audioId = target.id;
+  } else if (sameOrderAudio && !sameOrderAudio.locked) {
+    audioId = sameOrderAudio.id;
+  } else if (!sameOrderAudio && target) {
+    const maxOrder = audioTracks.reduce((m, t) => Math.max(m, t.order), -1);
+    let num = audioTracks.length + 1;
+    while (tracks.some((t) => t.name === `A${num}`)) num += 1;
+    newTrack = {
+      id: `a${num}_${uid('tr').slice(-4)}`,
+      name: `A${num}`,
+      type: 'audio',
+      order: maxOrder + 1,
+      muted: false,
+      solo: false,
+      locked: false,
+    };
+    audioId = newTrack.id;
+  } else {
+    audioId = firstFreeAudio?.id || audioTracks[0]?.id || 'a1';
+  }
+
+  let mainTrackId: string;
+  if (isAudioAsset) {
+    mainTrackId = audioId;
+  } else if (target?.type === 'video') {
+    mainTrackId = target.id;
+  } else {
+    const v = videoTracks.find((t) => t.order === order && !t.locked);
+    mainTrackId = v?.id || videoTracks.find((t) => t.order === 0)?.id || 'v1';
+  }
+  return { mainTrackId, pairedAudioId: audioId, newTrack };
 }
 
 function ensureLinkedAudioClips(
@@ -228,6 +285,14 @@ export function useEditorStore() {
       return false;
     }
   });
+  // โหมดลบคลิป: true = Ripple (ดึงคลิปด้านหลังมาต่อ), false = เว้นช่องว่างไว้
+  const [rippleDeleteMode, setRippleDeleteMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('cutpro_ripple_delete_v1') !== '0';
+    } catch {
+      return true;
+    }
+  });
   const [hasCopiedAttributes, setHasCopiedAttributes] = useState<boolean>(false);
 
   const historyRef = useRef<Snapshot[]>([]);
@@ -247,6 +312,12 @@ export function useEditorStore() {
       localStorage.setItem('cutpro_proxy_enabled_v1', proxyEnabled ? '1' : '0');
     } catch {}
   }, [proxyEnabled]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('cutpro_ripple_delete_v1', rippleDeleteMode ? '1' : '0');
+    } catch {}
+  }, [rippleDeleteMode]);
 
   const setSelectedClipIds = useCallback((ids: string[]) => {
     setSelectedClipIdsState(ids);
@@ -396,13 +467,13 @@ export function useEditorStore() {
   const addAssetToTimeline = useCallback(
     (asset: MediaAsset, targetTrackId?: string, startAt?: number) => {
       pushHistory(captureSnapshot());
-      const defaultTrack =
-        targetTrackId ||
-        (asset.mediaType === 'audio' ? 'a1' : 'v1');
-      const defaultAudioTrack =
-        tracks.find((t) => t.type === 'audio' && !t.locked)?.id ||
-        tracks.find((t) => t.type === 'audio')?.id ||
-        'a1';
+      const resolved = resolveDropTracks(tracks, targetTrackId, asset.mediaType === 'audio');
+      if (resolved.newTrack) {
+        const nt = resolved.newTrack;
+        setTracks((prev) => [...prev, nt]);
+      }
+      const defaultTrack = resolved.mainTrackId;
+      const defaultAudioTrack = resolved.pairedAudioId;
 
       setClips((prev) => {
         let startTime = startAt;
@@ -460,10 +531,13 @@ export function useEditorStore() {
     (assetsList: MediaAsset[], targetTrackId?: string, startAt?: number) => {
       if (!assetsList || assetsList.length === 0) return;
       pushHistory(captureSnapshot());
-      const defaultAudioTrack =
-        tracks.find((t) => t.type === 'audio' && !t.locked)?.id ||
-        tracks.find((t) => t.type === 'audio')?.id ||
-        'a1';
+      const resolvedV = resolveDropTracks(tracks, targetTrackId, false);
+      if (resolvedV.newTrack) {
+        const nt = resolvedV.newTrack;
+        setTracks((prev) => [...prev, nt]);
+      }
+      const defaultAudioTrack = resolvedV.pairedAudioId;
+      const videoDropTrack = resolvedV.mainTrackId;
 
       setClips((prev) => {
         const trackEndMap = new Map<string, number>();
@@ -487,7 +561,7 @@ export function useEditorStore() {
             if (isAudio && targetTrack?.type !== 'audio') {
               trackId = defaultAudioTrack;
             } else if (!isAudio && targetTrack?.type === 'audio') {
-              trackId = 'v1';
+              trackId = videoDropTrack;
             } else {
               trackId = targetTrackId;
             }
@@ -544,6 +618,139 @@ export function useEditorStore() {
     [captureSnapshot, pushHistory, tracks, showToast]
   );
 
+  // Source Monitor → Insert (ดันคลิปเดิมไปข้างหลัง) / Overwrite (ทับคลิปเดิม) ช่วง In–Out ของ footage ลง Timeline
+  const editSourceRange = useCallback(
+    (
+      asset: MediaAsset,
+      srcIn: number,
+      srcOut: number,
+      mode: 'insert' | 'overwrite',
+      at: number,
+      targetTrackId?: string,
+      audioTrackId?: string
+    ) => {
+      const dur = Math.max(0.05, srcOut - srcIn);
+      const start = Math.max(0, at);
+      const end = start + dur;
+      const EPS = 1e-4;
+      pushHistory(captureSnapshot());
+
+      const explicitAudio = audioTrackId
+        ? tracks.find((t) => t.id === audioTrackId && t.type === 'audio')
+        : undefined;
+      const isAudioAsset = asset.mediaType === 'audio';
+      const resolved = resolveDropTracks(
+        tracks,
+        isAudioAsset && explicitAudio ? explicitAudio.id : targetTrackId,
+        isAudioAsset
+      );
+      if (resolved.newTrack && !explicitAudio) {
+        const nt = resolved.newTrack;
+        setTracks((prev) => [...prev, nt]);
+      }
+      const mainTrack = isAudioAsset && explicitAudio ? explicitAudio.id : resolved.mainTrackId;
+      const audioTrack = explicitAudio ? explicitAudio.id : resolved.pairedAudioId;
+      const withAudio = asset.mediaType === 'video' && asset.hasAudio;
+      const lockedIds = new Set(tracks.filter((t) => t.locked).map((t) => t.id));
+
+      // ตัดคลิปให้เหลือช่วง [from, to] ของ timeline (ปรับ sourceStart + keyframe ให้ตรง)
+      const trimTo = (c: TimelineClip, from: number, to: number, keepIn: boolean, keepOut: boolean): TimelineClip => {
+        const offset = from - c.startTime;
+        const speed = c.effects.speed || 1;
+        let keyframes = c.keyframes;
+        if (keyframes && offset > EPS) {
+          const shifted: ClipKeyframes = {};
+          for (const [k, arr] of Object.entries(keyframes)) {
+            if (!arr) continue;
+            shifted[k as keyof ClipKeyframes] = arr.map((kf) => ({ ...kf, time: kf.time - offset }));
+          }
+          keyframes = shifted;
+        }
+        return {
+          ...c,
+          startTime: from,
+          duration: to - from,
+          sourceStart: c.sourceStart + offset * speed,
+          keyframes,
+          transitionIn: keepIn ? c.transitionIn : undefined,
+          transitionOut: keepOut ? c.transitionOut : undefined,
+          effects: { ...c.effects },
+        };
+      };
+      const linkMap = new Map<string, string>();
+      const newLink = (id?: string) => {
+        if (!id) return undefined;
+        if (!linkMap.has(id)) linkMap.set(id, uid('lnk'));
+        return linkMap.get(id);
+      };
+
+      const next: TimelineClip[] = [];
+      if (mode === 'insert') {
+        for (const c of clips) {
+          if (lockedIds.has(c.trackId)) {
+            next.push(c);
+            continue;
+          }
+          const cEnd = c.startTime + c.duration;
+          if (c.startTime < start - EPS && cEnd > start + EPS) {
+            next.push(trimTo(c, c.startTime, start, true, false));
+            const right = trimTo(c, start, cEnd, false, true);
+            next.push({ ...right, id: uid('clip'), startTime: start + dur, linkId: newLink(c.linkId) });
+          } else if (c.startTime >= start - EPS) {
+            next.push({ ...c, startTime: c.startTime + dur });
+          } else {
+            next.push(c);
+          }
+        }
+      } else {
+        const affected = new Set([mainTrack, ...(withAudio ? [audioTrack] : [])]);
+        for (const c of clips) {
+          const cEnd = c.startTime + c.duration;
+          if (!affected.has(c.trackId) || cEnd <= start + EPS || c.startTime >= end - EPS) {
+            next.push(c);
+            continue;
+          }
+          if (c.startTime < start - EPS) next.push(trimTo(c, c.startTime, start, true, false));
+          if (cEnd > end + EPS) {
+            const right = trimTo(c, end, cEnd, false, true);
+            next.push(c.startTime < start - EPS ? { ...right, id: uid('clip'), linkId: newLink(c.linkId) } : right);
+          }
+        }
+      }
+
+      const linkId = withAudio ? uid('lnk') : undefined;
+      const base = {
+        assetId: asset.id,
+        name: asset.name,
+        startTime: start,
+        duration: dur,
+        sourceStart: srcIn,
+        sourceDuration: Math.max(srcOut, asset.duration || dur),
+        enabled: true,
+        linkId,
+      };
+      const added: TimelineClip[] = [
+        {
+          ...base,
+          id: uid('clip'),
+          type: asset.mediaType,
+          trackId: mainTrack,
+          effects: { ...DEFAULT_EFFECTS, muted: withAudio },
+        },
+      ];
+      if (withAudio) {
+        added.push({ ...base, id: uid('clip'), type: 'audio', trackId: audioTrack, effects: { ...DEFAULT_EFFECTS } });
+      }
+      setClips([...next, ...added]);
+      setSelectedClipIds(added.map((c) => c.id));
+      setPlayhead(end);
+      showToast(
+        `${mode === 'insert' ? 'Insert' : 'Overwrite'} ${dur.toFixed(2)} วิ จาก ${asset.name} ลง Timeline แล้ว`
+      );
+    },
+    [clips, tracks, captureSnapshot, pushHistory, setSelectedClipIds, showToast]
+  );
+
   const addTextClip = useCallback(
     (atTime?: number) => {
       pushHistory(captureSnapshot());
@@ -576,6 +783,10 @@ export function useEditorStore() {
       let didCut = false;
 
       const specificClip = specificClipId ? clips.find((c) => c.id === specificClipId) : undefined;
+      // Selected clips pull in their linked partners so video + audio are always cut together
+      const selectedLinkIds = new Set(
+        clips.filter((c) => selectedClipIds.includes(c.id) && c.linkId).map((c) => c.linkId!)
+      );
       const rightLinkMap = new Map<string, string>();
       const nextClips: TimelineClip[] = [];
 
@@ -583,7 +794,7 @@ export function useEditorStore() {
         const shouldConsider = specificClipId
           ? c.id === specificClipId || Boolean(specificClip?.linkId && c.linkId === specificClip.linkId)
           : selectedClipIds.length > 0
-          ? selectedClipIds.includes(c.id)
+          ? selectedClipIds.includes(c.id) || Boolean(c.linkId && selectedLinkIds.has(c.linkId))
           : true;
 
         if (
@@ -716,21 +927,39 @@ export function useEditorStore() {
       let remaining = clips.filter((c) => !deleteIds.has(c.id));
 
       if (ripple) {
-        // Shift subsequent clips on each affected track left by deleted clip duration
-        for (const del of toDelete) {
-          remaining = remaining.map((c) => {
-            if (c.trackId === del.trackId && c.startTime >= del.startTime + del.duration - 0.01) {
-              return { ...c, startTime: Math.max(0, c.startTime - del.duration) };
-            }
-            return c;
-          });
+        // Ripple: บนแทร็กของคลิปที่ลบ ดึงคลิปด้านหลังมาปิดช่องว่าง
+        // แล้วคลิปเสียง/วิดีโอที่ลิงก์กับคลิปที่ถูกเลื่อน (linkId เดียวกัน) เลื่อนตามไปด้วยระยะเท่ากัน
+        const shiftById = new Map<string, number>();
+        const deletesByTrack = new Map<string, TimelineClip[]>();
+        for (const d of toDelete) {
+          const arr = deletesByTrack.get(d.trackId) || [];
+          arr.push(d);
+          deletesByTrack.set(d.trackId, arr);
         }
+        for (const c of remaining) {
+          const dels = deletesByTrack.get(c.trackId);
+          if (!dels || lockedTrackIds.has(c.trackId)) continue;
+          const shift = dels
+            .filter((d) => d.startTime + d.duration <= c.startTime + 0.01)
+            .reduce((sum, d) => sum + d.duration, 0);
+          if (shift > 0.0005) shiftById.set(c.id, shift);
+        }
+        // ลิงก์: คลิปคู่ที่ไม่ได้ถูกเลื่อนจากแทร็กของตัวเอง ให้เลื่อนตามคู่ของมัน
+        for (const c of remaining) {
+          if (!c.linkId || shiftById.has(c.id) || lockedTrackIds.has(c.trackId)) continue;
+          const partner = remaining.find((p) => p.linkId === c.linkId && p.id !== c.id && shiftById.has(p.id));
+          if (partner) shiftById.set(c.id, shiftById.get(partner.id)!);
+        }
+        remaining = remaining.map((c) => {
+          const sh = shiftById.get(c.id);
+          return sh ? { ...c, startTime: Math.max(0, Math.round((c.startTime - sh) * 1000) / 1000) } : c;
+        });
       }
 
       setClips(remaining);
       setSelectedClipIds([]);
       setSelectedGapState(null);
-      showToast(ripple ? 'Ripple Delete (⇧+Delete)' : 'ลบคลิปแล้ว');
+      showToast(ripple ? 'ลบคลิปแล้ว — ดึงคลิปด้านหลังมาต่อ (Ripple)' : 'ลบคลิปแล้ว — เว้นช่องว่างไว้');
     },
     [selectedClipIds, clips, tracks, captureSnapshot, pushHistory, showToast, setSelectedClipIds]
   );
@@ -755,6 +984,38 @@ export function useEditorStore() {
       showToast('แยกภาพกับเสียงแล้ว (Unlink)');
     },
     [selectedClipIds, clips, captureSnapshot, pushHistory, showToast]
+  );
+
+  // Link selected clips (video + audio) so they move / trim / cut together
+  const linkClips = useCallback(
+    (explicitIds?: string[]) => {
+      const targetIds = explicitIds && explicitIds.length > 0 ? explicitIds : selectedClipIds;
+      const lockedTrackIds = new Set(tracks.filter((t) => t.locked).map((t) => t.id));
+      // Expand to any existing link groups so merged groups stay together
+      const seedLinkIds = new Set(
+        clips.filter((c) => targetIds.includes(c.id) && c.linkId).map((c) => c.linkId!)
+      );
+      const group = clips.filter(
+        (c) =>
+          !lockedTrackIds.has(c.trackId) &&
+          (targetIds.includes(c.id) || (c.linkId && seedLinkIds.has(c.linkId)))
+      );
+      if (group.length < 2) {
+        showToast('เลือกอย่างน้อย 2 คลิป (ภาพ + เสียง) เพื่อลิงค์');
+        return;
+      }
+      if (seedLinkIds.size === 1 && group.every((c) => c.linkId && seedLinkIds.has(c.linkId))) {
+        showToast('คลิปเหล่านี้ลิงค์กันอยู่แล้ว');
+        return;
+      }
+      const newLinkId = uid('lnk');
+      const groupIds = new Set(group.map((c) => c.id));
+      pushHistory(captureSnapshot());
+      setClips((prev) => prev.map((c) => (groupIds.has(c.id) ? { ...c, linkId: newLinkId } : c)));
+      setSelectedClipIds(Array.from(groupIds));
+      showToast(`ลิงค์ ${group.length} คลิปแล้ว — ตัด/ย้ายจะไปพร้อมกัน`);
+    },
+    [selectedClipIds, clips, tracks, captureSnapshot, pushHistory, showToast, setSelectedClipIds]
   );
 
   const deleteLinkedAudio = useCallback(
@@ -827,6 +1088,210 @@ export function useEditorStore() {
       return true;
     },
     [selectedGap, tracks, clips, captureSnapshot, pushHistory, showToast]
+  );
+
+  // พื้นหลังเบลอ: ทำสำเนาคลิปลงแทร็ก BG (ล่างสุด) ขยายเต็มเฟรม + เบลอ + มืดลงเล็กน้อย ปิดเสียง
+  // แล้วลิงก์กับคลิปหลัก (ย้าย/ตัด/ลบพร้อมกัน) · ข้ามคลิปที่สัดส่วนตรงกับโปรเจกต์ หรือ crop เต็มเฟรมไปแล้ว
+  const addBlurBackground = useCallback(
+    (clipIds: string[] | null) => {
+      const BG_NAME = 'BG';
+      const lockedTrackIds = new Set(tracks.filter((t) => t.locked).map((t) => t.id));
+      let bgTrack = tracks.find((t) => t.type === 'video' && t.name === BG_NAME);
+      if (bgTrack?.locked) {
+        showToast('แทร็ก BG ล็อกอยู่ — ปลดล็อกก่อน');
+        return;
+      }
+      const existingBg = clips.filter((c) => bgTrack && c.trackId === bgTrack.id);
+      const hasBg = (c: TimelineClip) =>
+        existingBg.some((b) => (c.linkId && b.linkId === c.linkId) || b.name === `BG — ${c.name}` && Math.abs(b.startTime - c.startTime) < 0.01);
+      const ids = clipIds ? new Set(clipIds) : null;
+      let skippedFit = 0;
+      const candidates = clips.filter((c) => {
+        if (c.type !== 'video' && c.type !== 'image') return false;
+        if (ids ? !ids.has(c.id) : false) return false;
+        if (bgTrack && c.trackId === bgTrack.id) return false;
+        if (lockedTrackIds.has(c.trackId) || c.aiTag === 'ai' || hasBg(c)) return false;
+        const f = fillFactor(assets[c.assetId], sequence);
+        const coverScale = 100 * f;
+        if (f <= 1.01 || c.effects.scale >= coverScale - 1) {
+          skippedFit += 1;
+          return false;
+        }
+        return true;
+      });
+      // ช่วงเวลาเดียวกันมีพื้นหลังได้ชั้นเดียว — ให้คลิปบนแทร็กล่างสุด (ฟุตเทจหลัก) ก่อน
+      const trackOrder = (id: string) => tracks.find((t) => t.id === id)?.order ?? 0;
+      const accepted: TimelineClip[] = [];
+      for (const c of [...candidates].sort((x, y) => trackOrder(x.trackId) - trackOrder(y.trackId) || x.startTime - y.startTime)) {
+        const clash = accepted.some((o) => o.startTime < c.startTime + c.duration - 0.001 && o.startTime + o.duration > c.startTime + 0.001);
+        if (!clash) accepted.push(c);
+      }
+      const targets = accepted;
+      if (targets.length === 0) {
+        showToast(
+          skippedFit
+            ? 'ไม่มีคลิปที่ต้องใส่พื้นหลังเบลอ (สัดส่วนตรงกับโปรเจกต์ หรือเต็มเฟรมอยู่แล้ว)'
+            : clipIds
+            ? 'เลือกคลิปวิดีโอ/ภาพก่อน (หรือมีพื้นหลังเบลออยู่แล้ว)'
+            : 'ไม่มีคลิปที่ต้องใส่พื้นหลังเบลอ'
+        );
+        return;
+      }
+      // แทร็ก BG ต้องว่างในช่วงของทุกคลิปที่จะใส่ ไม่งั้นสร้างแทร็กใหม่
+      const overlapsBg = (tid: string) =>
+        clips.some((b) => b.trackId === tid && targets.some((c) => b.startTime < c.startTime + c.duration - 0.001 && b.startTime + b.duration > c.startTime + 0.001));
+      pushHistory(captureSnapshot());
+      let nextTracks = tracks;
+      if (!bgTrack || overlapsBg(bgTrack.id)) {
+        const minOrder = Math.min(0, ...tracks.filter((t) => t.type === 'video').map((t) => t.order));
+        let name = BG_NAME;
+        let n = 2;
+        while (tracks.some((t) => t.name === name)) name = `${BG_NAME}${n++}`;
+        bgTrack = { id: `bg_${uid('tr').slice(-6)}`, name, type: 'video', order: minOrder - 1, muted: false, solo: false, locked: false };
+        // วางต่อท้ายแทร็กวิดีโอ (ล่างสุดในหน้าจอ Timeline) ก่อนแทร็กเสียง
+        const lastVideoIdx = tracks.reduce((m, t, i) => (t.type === 'video' ? i : m), -1);
+        nextTracks = [...tracks.slice(0, lastVideoIdx + 1), bgTrack, ...tracks.slice(lastVideoIdx + 1)];
+      }
+      const bgId = bgTrack.id;
+      const newLinks = new Map<string, string>();
+      const bgClips: TimelineClip[] = targets.map((c) => {
+        let linkId = c.linkId;
+        if (!linkId) {
+          linkId = uid('lnk');
+          newLinks.set(c.id, linkId);
+        }
+        const f = fillFactor(assets[c.assetId], sequence);
+        return {
+          ...c,
+          id: uid('clip'),
+          name: `BG — ${c.name}`,
+          trackId: bgId,
+          linkId,
+          keyframes: undefined,
+          textStyle: undefined,
+          effects: {
+            ...c.effects,
+            posX: 0,
+            posY: 0,
+            rotation: 0,
+            opacity: 100,
+            scale: Math.min(400, Math.round(100 * f * 1.06)),
+            brightness: Math.round((c.effects.brightness || 100) * 0.75),
+            blur: 45,
+            cropLeft: 0,
+            cropRight: 0,
+            cropTop: 0,
+            cropBottom: 0,
+            muted: true,
+            volume: 0,
+          },
+        };
+      });
+      setTracks(nextTracks);
+      setClips((prev) => [...prev.map((c) => (newLinks.has(c.id) ? { ...c, linkId: newLinks.get(c.id) } : c)), ...bgClips]);
+      setSelectedGapState(null);
+      showToast(
+        `ใส่พื้นหลังเบลอ ${bgClips.length} คลิปแล้ว (แทร็ก ${bgTrack.name})` +
+          (skippedFit ? ` · ข้าม ${skippedFit} คลิปที่เต็มเฟรมอยู่แล้ว` : '') +
+          ' — ปรับความเบลอ/ความสว่างได้ที่คลิปบนแทร็ก BG'
+      );
+    },
+    [clips, tracks, assets, sequence, captureSnapshot, pushHistory, showToast]
+  );
+
+  // Freeze Frame: แทรกภาพนิ่ง (asset ภาพที่ดึงจากเฟรม) ที่ time บนแทร็กของคลิป แล้วดันคลิปด้านหลังทุกแทร็กออกไป
+  // คลิปที่คร่อมจุดนี้บนแทร็กอื่น (เช่น เพลงประกอบ/ข้อความยาว) ไม่ถูกตัด — เล่นต่อไปตามปกติระหว่างภาพค้าง
+  const insertFreezeFrame = useCallback(
+    (clipId: string, time: number, frameAsset: MediaAsset, holdSeconds = 2) => {
+      const src = clips.find((c) => c.id === clipId);
+      if (!src || src.type !== 'video') return;
+      const lockedTrackIds = new Set(tracks.filter((t) => t.locked).map((t) => t.id));
+      if (lockedTrackIds.has(src.trackId)) {
+        showToast('แทร็กนี้ล็อกอยู่ — ปลดล็อกก่อนทำ Freeze Frame');
+        return;
+      }
+      const r3 = (n: number) => Math.round(n * 1000) / 1000;
+      const end = src.startTime + src.duration;
+      const t = time <= src.startTime + 0.04 ? src.startTime : time >= end - 0.04 ? end : r3(time);
+      const D = Math.max(0.1, holdSeconds);
+      const { resolved } = addAssets([frameAsset]);
+      const asset = resolved[0];
+
+      pushHistory(captureSnapshot());
+      const splitIds = new Set(clips.filter((c) => c.id === src.id || (src.linkId && c.linkId === src.linkId)).map((c) => c.id));
+      const rightLink = src.linkId ? uid('lnk') : undefined;
+      const next: TimelineClip[] = [];
+      for (const c of clips) {
+        if (lockedTrackIds.has(c.trackId)) {
+          next.push(c);
+          continue;
+        }
+        const cEnd = c.startTime + c.duration;
+        if (c.startTime >= t - 0.001) {
+          next.push({ ...c, startTime: r3(c.startTime + D) });
+        } else if (splitIds.has(c.id) && cEnd > t + 0.001) {
+          const leftDur = t - c.startTime;
+          const speed = c.effects.speed || 1;
+          next.push({ ...c, duration: r3(leftDur), transitionOut: undefined, effects: { ...c.effects, fadeOut: 0 } });
+          next.push({
+            ...c,
+            id: uid('clip'),
+            startTime: r3(t + D),
+            duration: r3(cEnd - t),
+            sourceStart: r3(c.sourceStart + leftDur * speed),
+            linkId: rightLink,
+            transitionIn: undefined,
+            effects: { ...c.effects, fadeIn: 0 },
+          });
+        } else {
+          next.push(c);
+        }
+      }
+      const ef = evaluateClipEffects(src, Math.max(0, Math.min(src.duration, t - src.startTime)));
+      const freezeClip: TimelineClip = {
+        id: uid('clip'),
+        assetId: asset.id,
+        type: 'image',
+        name: `Freeze — ${src.name}`,
+        trackId: src.trackId,
+        startTime: t,
+        duration: D,
+        sourceStart: 0,
+        sourceDuration: D,
+        enabled: true,
+        effects: { ...ef, speed: 1, fadeIn: 0, fadeOut: 0, muted: false, volume: 100 },
+      };
+      next.push(freezeClip);
+
+      setClips(next);
+      setMarkers((prev) => prev.map((m) => (m.time >= t - 0.001 ? { ...m, time: r3(m.time + D) } : m)));
+      setOutPoint((o) => (o !== null && o > t ? r3(o + D) : o));
+      setSelectedClipIds([freezeClip.id]);
+      setSelectedGapState(null);
+      showToast(`Freeze Frame ${D} วิ — ลากขอบคลิปภาพนิ่งเพื่อปรับความยาว`);
+    },
+    [clips, tracks, addAssets, captureSnapshot, pushHistory, showToast, setSelectedClipIds]
+  );
+
+  // ตัดช่วงเวลาออกแบบ Ripple บนแทร็กที่เลือก (ใช้กับ "ตัดช่วงเงียบอัตโนมัติ")
+  const removeRanges = useCallback(
+    (ranges: Range[], trackIds: string[]) => {
+      const lockedTrackIds = new Set(tracks.filter((t) => t.locked).map((t) => t.id));
+      const cutIds = new Set(trackIds.filter((id) => !lockedTrackIds.has(id)));
+      if (ranges.length === 0 || cutIds.size === 0) return 0;
+      pushHistory(captureSnapshot());
+      const r = removeTimeRanges(clips, markers, inPoint, outPoint, ranges, cutIds);
+      setClips(r.clips);
+      setMarkers(r.markers);
+      setInPoint(r.inPoint);
+      setOutPoint(r.outPoint);
+      setSelectedClipIds([]);
+      setSelectedGapState(null);
+      setPlayhead((p) => Math.min(p, Math.max(0, ...r.clips.map((c) => c.startTime + c.duration))));
+      showToast(`ตัดช่วงเงียบแล้ว ${ranges.length} ช่วง (สั้นลง ${r.removedSeconds.toFixed(1)} วิ) — ⌘Z เพื่อย้อนกลับ`);
+      return r.removedSeconds;
+    },
+    [clips, tracks, markers, inPoint, outPoint, captureSnapshot, pushHistory, showToast, setSelectedClipIds]
   );
 
   const updateClip = useCallback(
@@ -991,6 +1456,34 @@ export function useEditorStore() {
       })
     );
     showToast(`วาง Attributes ลง ${count} คลิปแล้ว (⌥⌘V)`);
+  }, [selectedClipIds, tracks, captureSnapshot, pushHistory, showToast]);
+
+  // Paste Color Only: วางเฉพาะค่าสี (ไม่แตะขนาด/ตำแหน่ง/เสียง/keyframes/transition)
+  const pasteClipColor = useCallback(() => {
+    const attrs = copiedAttributesRef.current;
+    if (!attrs) {
+      showToast('ยังไม่ได้คัดลอก Attributes');
+      return;
+    }
+    if (selectedClipIds.length === 0) {
+      showToast('กรุณาเลือกคลิปปลายทางก่อนวางค่าสี');
+      return;
+    }
+    const lockedTrackIds = new Set(tracks.filter((t) => t.locked).map((t) => t.id));
+    const src = attrs.effects;
+    const color: Partial<ClipEffects> = {};
+    for (const k of COLOR_EFFECT_KEYS) (color as Record<string, unknown>)[k] = src[k];
+    pushHistory(captureSnapshot());
+    let count = 0;
+    setClips((prev) =>
+      prev.map((c) => {
+        if (!selectedClipIds.includes(c.id) || lockedTrackIds.has(c.trackId)) return c;
+        if (c.type !== 'video' && c.type !== 'image') return c;
+        count += 1;
+        return { ...c, effects: { ...c.effects, ...color } };
+      })
+    );
+    showToast(count > 0 ? `วางเฉพาะค่าสีลง ${count} คลิปแล้ว (⌥⇧⌘V)` : 'ไม่มีคลิปวิดีโอ/ภาพที่เลือกไว้');
   }, [selectedClipIds, tracks, captureSnapshot, pushHistory, showToast]);
 
   // Track Select Forward Tool (A): select all clips from clicked time onward
@@ -1348,16 +1841,21 @@ export function useEditorStore() {
     redo,
     addAssetToTimeline,
     addAssetsToTimeline,
+    editSourceRange,
     addTextClip,
     cutAtTime,
     rippleTrimStartToPlayhead,
     rippleTrimEndToPlayhead,
     deleteSelected,
     unlinkClips,
+    linkClips,
     deleteLinkedAudio,
     deleteGap,
     updateClip,
     updateClipsBatch,
+    removeRanges,
+    insertFreezeFrame,
+    addBlurBackground,
     updateClipEffects,
     setClipSpeed,
     updateClipText,
@@ -1370,6 +1868,7 @@ export function useEditorStore() {
     hasCopiedAttributes,
     copyClipAttributes,
     pasteClipAttributes,
+    pasteClipColor,
     selectTrackForward,
     addTrack,
     removeTrack,
@@ -1377,6 +1876,8 @@ export function useEditorStore() {
     addSubtitleClips,
     proxyEnabled,
     setProxyEnabled,
+    rippleDeleteMode,
+    setRippleDeleteMode,
     setAssetProxyUrl,
     exportProjectJson,
     loadProjectJson,

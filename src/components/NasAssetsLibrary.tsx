@@ -122,7 +122,7 @@ export const NasAssetsLibrary: React.FC<NasAssetsLibraryProps> = ({ onImportNasA
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
       <div className="bin-toolbar">
         <div style={{ position: 'relative', flex: 1, display: 'flex', alignItems: 'center' }}>
           <Search size={12} color="#777" style={{ position: 'absolute', left: 8 }} />
@@ -186,6 +186,7 @@ export const NasAssetsLibrary: React.FC<NasAssetsLibraryProps> = ({ onImportNasA
                 display: 'flex',
                 alignItems: 'center',
                 gap: 8,
+                flexShrink: 0,
                 padding: '6px 8px',
                 background: '#181818',
                 border: '1px solid var(--border-subtle)',

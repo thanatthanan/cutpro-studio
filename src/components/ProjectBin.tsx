@@ -42,9 +42,12 @@ const FOLDER_MAP_STORAGE_KEY = 'cutpro_bin_folder_map_v1';
 
 interface ProjectBinProps {
   assets: MediaAsset[];
+  usedCounts?: Record<string, number>; // assetId → จำนวนคลิปบนไทม์ไลน์
+  timelineSelectedAssetIds?: string[]; // ไฟล์ของคลิปที่เลือกบนไทม์ไลน์ (ไฮไลต์ + เลื่อนให้เห็น)
   onImportLocal: () => void;
   onUploadFiles: (files: FileList, folderNames?: string[]) => Promise<MediaAsset[] | void> | void;
   onAddToTimeline: (asset: MediaAsset) => void;
+  onOpenInSource?: (asset: MediaAsset) => void;
   onAddMultipleToTimeline: (assets: MediaAsset[]) => void;
   onSaveToNasLibrary: (asset: MediaAsset) => void;
   onDeleteAssets: (assetIds: string[]) => void;
@@ -55,14 +58,20 @@ interface ProjectBinProps {
   importProgress: { percent: number; label: string } | null;
 }
 
+// ไฟล์ที่ Upload เข้ามาจะถูกเติมเลขเวลา (เช่น 1797413159723_) ไว้หน้าชื่อ — ตัดออกก่อนเรียง
+// เพื่อให้ "เรียงตามชื่อ" ใช้ชื่อไฟล์จริงจากกล้อง ไม่ใช่ลำดับที่ Upload
+const sortName = (name: string) => name.replace(/^\d{12,14}_/, '');
 const naturalCompare = (a: string, b: string) =>
-  a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+  sortName(a).localeCompare(sortName(b), undefined, { numeric: true, sensitivity: 'base' });
 
 export const ProjectBin: React.FC<ProjectBinProps> = ({
   assets,
+  usedCounts = {},
+  timelineSelectedAssetIds = [],
   onImportLocal,
   onUploadFiles,
   onAddToTimeline,
+  onOpenInSource,
   onAddMultipleToTimeline,
   onSaveToNasLibrary,
   onDeleteAssets,
@@ -84,6 +93,26 @@ export const ProjectBin: React.FC<ProjectBinProps> = ({
     }
     return 'grid';
   });
+
+  const [hideUsed, setHideUsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('cutpro_bin_hide_used_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('cutpro_bin_hide_used_v1', hideUsed ? '1' : '0');
+    } catch {}
+  }, [hideUsed]);
+
+  const firstSelectedAsset = timelineSelectedAssetIds[0];
+  useEffect(() => {
+    if (!firstSelectedAsset) return;
+    const el = document.querySelector(`[data-asset-id="${firstSelectedAsset}"]`);
+    if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [firstSelectedAsset]);
 
   const [sortMode, setSortMode] = useState<BinSortMode>(() => {
     try {
@@ -422,9 +451,10 @@ export const ProjectBin: React.FC<ProjectBinProps> = ({
         : categoryFilter === 'video' || categoryFilter === 'audio' || categoryFilter === 'image'
           ? assets.filter((a) => a.mediaType === categoryFilter)
           : assets.filter((a) => activeFolderIds?.has(folderMap[a.id]));
+    const byUse = hideUsed ? byCategory.filter((a) => !usedCounts[a.id]) : byCategory;
     const list = q
-      ? byCategory.filter((a) => a.name.toLowerCase().includes(q))
-      : [...byCategory];
+      ? byUse.filter((a) => a.name.toLowerCase().includes(q))
+      : [...byUse];
 
     if (sortMode === 'import') return list;
 
@@ -444,7 +474,7 @@ export const ProjectBin: React.FC<ProjectBinProps> = ({
           return 0;
       }
     });
-  }, [assets, categoryFilter, folderMap, query, sortMode]);
+  }, [assets, categoryFilter, folderMap, query, sortMode, hideUsed, usedCounts]);
 
   const selectedInView = useMemo(
     () => sortedFiltered.filter((a) => selectedIds.has(a.id)),
@@ -587,7 +617,7 @@ export const ProjectBin: React.FC<ProjectBinProps> = ({
 
   return (
     <div
-      style={{ display: 'flex', flexDirection: 'column', height: '100%' }}
+      style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}
       onDragOver={(e) => {
         e.preventDefault();
         setDragOver(true);
@@ -1113,6 +1143,14 @@ export const ProjectBin: React.FC<ProjectBinProps> = ({
           </div>
 
           <div className="bin-subbar-group">
+            <button
+              className={`btn ${hideUsed ? 'active' : ''}`}
+              style={{ height: 22, fontSize: 10.5, padding: '0 7px' }}
+              onClick={() => setHideUsed((v) => !v)}
+              title="ซ่อน/แสดงไฟล์ที่วางลงไทม์ไลน์แล้ว"
+            >
+              {hideUsed ? 'แสดงทั้งหมด' : 'ซ่อนที่ใช้แล้ว'} · ยังไม่ใช้ {assets.filter((a) => !usedCounts[a.id]).length}
+            </button>
             <div className="bin-sort-wrap" title="เรียงลำดับไฟล์">
               <ArrowUpDown size={11} color="#888" />
               <select
@@ -1248,11 +1286,12 @@ export const ProjectBin: React.FC<ProjectBinProps> = ({
               return (
                 <div
                   key={asset.id}
-                  className={`bin-list-row ${isSelected ? 'selected' : ''}`}
+                  className={`bin-list-row ${isSelected ? 'selected' : ''} ${usedCounts[asset.id] ? 'used' : ''} ${timelineSelectedAssetIds.includes(asset.id) ? 'in-selection' : ''}`}
+                  data-asset-id={asset.id}
                   draggable
                   onClick={(e) => handleItemClick(asset.id, e)}
                   onDragStart={(e) => handleDragStart(asset, e)}
-                  onDoubleClick={() => onAddToTimeline(asset)}
+                  onDoubleClick={() => (onOpenInSource ? onOpenInSource(asset) : onAddToTimeline(asset))}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
@@ -1294,6 +1333,11 @@ export const ProjectBin: React.FC<ProjectBinProps> = ({
                     </div>
                     <span className={`bin-list-type-dot ${asset.mediaType}`} title={asset.mediaType} />
                     <span className="bin-list-filename">{asset.name}</span>
+                    {usedCounts[asset.id] ? (
+                      <span className="bin-used-badge" title={`อยู่บนไทม์ไลน์แล้ว ${usedCounts[asset.id]} คลิป`}>
+                        ✓ ใช้แล้ว{usedCounts[asset.id] > 1 ? ` ×${usedCounts[asset.id]}` : ''}
+                      </span>
+                    ) : null}
                   </div>
                   <span className="bin-list-col-dur">{formatShortTime(asset.duration)}</span>
                   <span className="bin-list-col-info">
@@ -1339,11 +1383,12 @@ export const ProjectBin: React.FC<ProjectBinProps> = ({
               return (
                 <div
                   key={asset.id}
-                  className={`asset-card ${isSelected ? 'selected' : ''} ${viewMode === 'compact' ? 'compact' : ''}`}
+                  className={`asset-card ${isSelected ? 'selected' : ''} ${viewMode === 'compact' ? 'compact' : ''} ${usedCounts[asset.id] ? 'used' : ''} ${timelineSelectedAssetIds.includes(asset.id) ? 'in-selection' : ''}`}
+                  data-asset-id={asset.id}
                   draggable
                   onClick={(e) => handleItemClick(asset.id, e)}
                   onDragStart={(e) => handleDragStart(asset, e)}
-                  onDoubleClick={() => onAddToTimeline(asset)}
+                  onDoubleClick={() => (onOpenInSource ? onOpenInSource(asset) : onAddToTimeline(asset))}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
@@ -1385,6 +1430,11 @@ export const ProjectBin: React.FC<ProjectBinProps> = ({
                     </span>
                     <span className="asset-order-badge">#{index + 1}</span>
                     <span className="asset-badge">{formatShortTime(asset.duration)}</span>
+                    {usedCounts[asset.id] ? (
+                      <span className="asset-used-overlay" title={`อยู่บนไทม์ไลน์แล้ว ${usedCounts[asset.id]} คลิป`}>
+                        ✓ ใช้แล้ว{usedCounts[asset.id] > 1 ? ` ×${usedCounts[asset.id]}` : ''}
+                      </span>
+                    ) : null}
                   </div>
                   <div className="asset-meta">
                     <div className="asset-name">{asset.name}</div>
