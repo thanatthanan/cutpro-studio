@@ -19,6 +19,7 @@ import { AiLocalMenu } from './components/AiLocalMenu';
 import { PolishModal } from './components/PolishModal';
 import { ColorMatchModal } from './components/ColorMatchModal';
 import { SilenceCutModal } from './components/SilenceCutModal';
+import { AutoDuckModal } from './components/AutoDuckModal';
 import { APP_VERSION } from './version';
 import { applyFillCrop, isLowResCrop } from './utils/autoCrop';
 import { ClipEffects, MediaAsset, TimelineClip } from './types/editor';
@@ -53,6 +54,7 @@ export default function App() {
   const [showFinishJob, setShowFinishJob] = useState(false);
   const [showPolish, setShowPolish] = useState(false);
   const [showSilenceCut, setShowSilenceCut] = useState(false);
+  const [showAutoDuck, setShowAutoDuck] = useState(false);
   const [showColorMatch, setShowColorMatch] = useState(false);
   const [colorMatchInit, setColorMatchInit] = useState<{ refId?: string; targetIds?: string[] }>({});
   const lastColorRefRef = useRef<string | null>(null);
@@ -1209,6 +1211,7 @@ export default function App() {
             onSilenceCut={() => setShowSilenceCut(true)}
             onBlurBgSelected={() => store.addBlurBackground(store.selectedClipIds)}
             onBlurBgAll={() => store.addBlurBackground(null)}
+            onAutoDuck={() => setShowAutoDuck(true)}
           />
         }
       />
@@ -1308,6 +1311,11 @@ export default function App() {
           ) : (
             <EffectControls
               clip={selectedClip}
+              linkedAudioClip={
+                selectedClip && selectedClip.type === 'video' && selectedClip.linkId
+                  ? store.clips.find((c) => c.type === 'audio' && c.linkId === selectedClip.linkId)
+                  : undefined
+              }
               selectedCount={effectiveSelectedCount}
               playhead={store.playhead}
               hasCopiedAttributes={store.hasCopiedAttributes}
@@ -1496,6 +1504,25 @@ export default function App() {
             )
           }
           onClose={() => setShowColorMatch(false)}
+        />
+      )}
+
+      {showAutoDuck && (
+        <AutoDuckModal
+          tracks={store.tracks}
+          clips={store.clips}
+          assets={store.assets}
+          onApply={(patches, summary) => {
+            store.updateClipsBatch((c) => {
+              if (!(c.id in patches)) return c;
+              const kfs = patches[c.id];
+              const { volume: _old, ...rest } = c.keyframes || {};
+              const next = kfs ? { ...rest, volume: kfs } : rest;
+              return { ...c, keyframes: Object.keys(next).length ? next : undefined };
+            }, true);
+            store.showToast(summary);
+          }}
+          onClose={() => setShowAutoDuck(false)}
         />
       )}
 

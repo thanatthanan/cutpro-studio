@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Bot, ChevronDown, Wand2, Subtitles, CheckCircle2, Crop, Wrench, Circle, Sparkles, Palette, AudioLines, Layers } from 'lucide-react';
+import { Bot, ChevronDown, Wand2, Subtitles, CheckCircle2, Crop, Wrench, Circle, Sparkles, Palette, AudioLines, Layers, Music2 } from 'lucide-react';
 
 interface AiLocalMenuProps {
   selectedVideoCount: number;
@@ -14,6 +14,7 @@ interface AiLocalMenuProps {
   onSilenceCut: () => void;
   onBlurBgSelected: () => void;
   onBlurBgAll: () => void;
+  onAutoDuck: () => void;
 }
 
 interface LocalAiStatus {
@@ -53,6 +54,7 @@ export const AiLocalMenu: React.FC<AiLocalMenuProps> = ({
   onSilenceCut,
   onBlurBgSelected,
   onBlurBgAll,
+  onAutoDuck,
 }) => {
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState<LocalAiStatus | null>(null);
@@ -196,6 +198,12 @@ export const AiLocalMenu: React.FC<AiLocalMenuProps> = ({
             title="ตัดช่วงเงียบอัตโนมัติ"
             desc="หาช่วงที่ไม่มีเสียงพูดแล้วตัดออกแบบ Ripple (ภาพกับเสียงยังตรงกัน)"
             onClick={run(onSilenceCut)}
+          />
+          <Item
+            icon={<Music2 size={15} />}
+            title="ลดเสียงเพลงอัตโนมัติ (Auto Ducking)"
+            desc="หรี่เพลงประกอบลงเฉพาะช่วงที่มีคนพูด แล้วค่อย ๆ ดังกลับ"
+            onClick={run(onAutoDuck)}
           />
           <Item
             icon={<Subtitles size={15} />}

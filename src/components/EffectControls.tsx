@@ -66,6 +66,8 @@ interface EffectControlsProps {
   onPasteAttributes: () => void;
   onPasteColor: () => void;
   onFreezeFrame?: () => void;
+  /** คลิปเสียงที่ลิงก์กับคลิปวิดีโอที่เลือก — ใช้ตั้ง Denoise จากหน้าวิดีโอได้เลย */
+  linkedAudioClip?: TimelineClip;
 }
 
 export const EffectControls: React.FC<EffectControlsProps> = ({
@@ -83,6 +85,7 @@ export const EffectControls: React.FC<EffectControlsProps> = ({
   onPasteAttributes,
   onPasteColor,
   onFreezeFrame,
+  linkedAudioClip,
 }) => {
   const [open, setOpen] = useState({
     motion: true,
@@ -838,6 +841,45 @@ export const EffectControls: React.FC<EffectControlsProps> = ({
                   Audio Ducking ที่หัวอ่าน
                 </button>
               </div>
+              {(() => {
+                const target = clip.type === 'audio' ? clip : linkedAudioClip;
+                if (!target) {
+                  return (
+                    <div style={{ fontSize: 10.5, color: '#777', margin: '2px 0 4px' }}>
+                      ลดเสียงรบกวน: เลือกคลิปเสียงบนแทร็ก A
+                    </div>
+                  );
+                }
+                const cur = Math.round(target.effects.denoise ?? 0);
+                return (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, margin: '2px 0 4px' }}>
+                    <span
+                      style={{ color: '#bbb', minWidth: 92 }}
+                      title="ลดเสียงแอร์ พัดลม ลม ซ่า (ฟังผลได้ในพรีวิว — ครั้งแรกรอประมวลผลสักครู่)"
+                    >
+                      ลดเสียงรบกวน{target !== clip ? ' (เสียงที่ลิงก์)' : ''}
+                    </span>
+                    {(['ปิด', 'เบา', 'กลาง', 'แรง'] as const).map((label, lvl) => (
+                      <button
+                        key={label}
+                        className="btn"
+                        style={{
+                          padding: '2px 8px',
+                          fontSize: 10.5,
+                          background: cur === lvl ? 'var(--accent)' : undefined,
+                          color: cur === lvl ? '#fff' : undefined,
+                        }}
+                        onClick={() => {
+                          onCaptureHistory?.();
+                          onUpdateEffects(target.id, { denoise: lvl });
+                        }}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                );
+              })()}
               <SliderRow
                 label="Volume (%)"
                 value={ef.volume}

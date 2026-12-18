@@ -1,5 +1,5 @@
 // ตัดช่วงเงียบอัตโนมัติ — คำนวณช่วงเวลาบนไทม์ไลน์ที่เงียบ แล้วตัดออกแบบ Ripple ทุกแทร็กที่เลือก
-import { Marker, TimelineClip } from '../types/editor';
+import { Keyframe, Marker, TimelineClip } from '../types/editor';
 import { uid } from './timecode';
 
 export type Range = [number, number];
@@ -49,7 +49,7 @@ export interface SilenceOptions {
  * ช่วงไทม์ไลน์ที่ "เงียบจริง" = ช่วงที่มีคลิปเสียงที่ใช้ฟังอยู่ แต่ไม่มีคลิปไหนมีเสียงพูดเลย
  * (ถ้าสองไมค์ทับกัน ต้องเงียบทั้งคู่) ช่วงที่ไม่มีคลิปเสียงเลยจะไม่ถูกแตะ
  */
-export function computeSilentRanges(drivers: SilenceDriver[], opts: SilenceOptions): Range[] {
+function coverageAndSpeech(drivers: SilenceDriver[]) {
   const covered: Range[] = [];
   const speech: Range[] = [];
   for (const { clip, silences } of drivers) {
@@ -62,7 +62,11 @@ export function computeSilentRanges(drivers: SilenceDriver[], opts: SilenceOptio
     );
     speech.push(...subtractRanges([a, b], silentTl));
   }
-  const speechM = mergeRanges(speech);
+  return { covered, speechM: mergeRanges(speech) };
+}
+
+export function computeSilentRanges(drivers: SilenceDriver[], opts: SilenceOptions): Range[] {
+  const { covered, speechM } = coverageAndSpeech(drivers);
   const silent: Range[] = [];
   for (const span of mergeRanges(covered)) silent.push(...subtractRanges(span, speechM));
 
@@ -189,4 +193,91 @@ export function removeTimeRanges(
     outPoint: outPoint === null ? null : map(outPoint),
     removedSeconds,
   };
+}
+
+// ============================================================
+// ลดเสียงเพลงอัตโนมัติ (Auto Ducking)
+// ============================================================
+
+export interface DuckOptions {
+  duckPercent: number; // ระดับเพลงตอนมีเสียงพูด (% ของระดับปกติของคลิป)
+  attack: number; // วินาที — เริ่มหรี่ก่อนเสียงพูด
+  release: number; // วินาที — ค่อย ๆ ดังกลับหลังเสียงพูดจบ
+  holdGap: number; // วินาที — ช่วงเงียบระหว่างประโยคที่สั้นกว่านี้ เพลงไม่ดังขึ้นมา (กันเพลงกระพือ)
+}
+
+/** ช่วงเวลาบนไทม์ไลน์ที่มีเสียงพูด (รวมช่วงเว้นสั้น ๆ ระหว่างคำเข้าด้วยกัน) */
+export function computeSpeechRanges(drivers: SilenceDriver[], holdGap: number): Range[] {
+  const { speechM } = coverageAndSpeech(drivers);
+  const out: Range[] = [];
+  for (const [s, e] of speechM) {
+    const last = out[out.length - 1];
+    if (last && s - last[1] < holdGap) last[1] = e;
+    else out.push([s, e]);
+  }
+  return out.filter(([s, e]) => e - s >= 0.15).map(([s, e]) => [r3(s), r3(e)] as Range);
+}
+
+/**
+ * Keyframe ระดับเสียง (เวลาเทียบกับต้นคลิป) ของคลิปเพลง 1 คลิป
+ * คืน null ถ้าคลิปไม่ทับกับช่วงเสียงพูดเลย
+ */
+export function buildDuckKeyframes(clip: TimelineClip, speech: Range[], opts: DuckOptions): Keyframe[] | null {
+  const base = clip.effects.volume ?? 100;
+  const duck = Math.round(base * Math.max(0, Math.min(100, opts.duckPercent)) / 100);
+  const a = clip.startTime;
+  const b = clip.startTime + clip.duration;
+  // ขยายช่วงด้วย attack/release แล้วรวมช่วงที่ต่อกัน
+  const zones = mergeRanges(
+    speech
+      .map(([s, e]) => [s - opts.attack, e + opts.release] as Range)
+      .filter(([s, e]) => s < b && e > a)
+  );
+  if (zones.length === 0) return null;
+  const kfs: Keyframe[] = [];
+  const push = (t: number, v: number) => {
+    const time = r3(Math.max(0, Math.min(clip.duration, t - a)));
+    const last = kfs[kfs.length - 1];
+    if (last && Math.abs(last.time - time) < 0.002) last.value = v;
+    else kfs.push({ time, value: v });
+  };
+  for (const [zs, ze] of zones) {
+    const downEnd = zs + opts.attack; // ถึงระดับหรี่ตอนเสียงพูดเริ่ม
+    const upStart = ze - opts.release; // เริ่มดังกลับตอนเสียงพูดจบ
+    if (zs > a) push(zs, base);
+    push(Math.max(a, downEnd), duck);
+    push(Math.min(b, Math.max(downEnd, upStart)), duck);
+    if (ze < b) push(ze, base);
+  }
+  if (kfs[0].time > 0.001) kfs.unshift({ time: 0, value: base });
+  return kfs;
+}
+
+/** เรียก /api/silence-detect แล้วรอผล — คืนช่วงเงียบต่อคลิป (key = clip.id) */
+export async function detectSilencesRemote(
+  items: { key: string; name: string; assetId: string; path: string; sourceStart: number; duration: number }[],
+  noiseDb: number,
+  onProgress: (progress: number, message: string) => void
+): Promise<{ silences: Record<string, Range[]>; errors: string[] }> {
+  const res = await fetch('/api/silence-detect', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ items, noiseDb }),
+  });
+  const { jobId, error } = await res.json();
+  if (!jobId) throw new Error(error || 'เริ่มงานไม่สำเร็จ');
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 600));
+    const job = await (await fetch(`/api/silence-detect/${jobId}`)).json();
+    onProgress(job.progress || 0, job.message || '');
+    if (job.status === 'error') throw new Error(job.error);
+    if (job.status !== 'done') continue;
+    const silences: Record<string, Range[]> = {};
+    const errors: string[] = [];
+    for (const [id, r] of Object.entries(job.result.results as Record<string, { silences?: Range[]; error?: string }>)) {
+      if (r.silences) silences[id] = r.silences;
+      else errors.push(`${items.find((i) => i.key === id)?.name || id}: ${r.error}`);
+    }
+    return { silences, errors };
+  }
 }

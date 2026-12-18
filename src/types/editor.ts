@@ -82,6 +82,8 @@ export interface ClipEffects {
   cropTop?: number;
   cropBottom?: number;
   blur?: number;
+  // ลดเสียงรบกวน (เฉพาะคลิปเสียง): 0 ปิด · 1 เบา · 2 กลาง · 3 แรง
+  denoise?: number;
 }
 
 export interface TextStyle {

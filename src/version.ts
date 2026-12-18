@@ -13,6 +13,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.5.0',
+    date: '2026-12-18',
+    items: [
+      'ลดเสียงรบกวน (Denoise) ต่อคลิปเสียง: ปิด / เบา / กลาง / แรง — ฟังผลได้ในพรีวิว (Effect Controls → Audio)',
+      'ลดเสียงเพลงอัตโนมัติ (Auto Ducking) ใน AI Local — หรี่เพลงเฉพาะช่วงที่มีคนพูด',
+    ],
+  },
+  {
     version: '1.4.0',
     date: '2026-12-18',
     items: [

@@ -28,7 +28,7 @@ function loadSettings() {
   }
 }
 
-const Slider: React.FC<{
+export const Slider: React.FC<{
   label: string;
   value: number;
   min: number;

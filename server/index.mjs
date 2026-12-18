@@ -1156,6 +1156,13 @@ function cropDrawboxFilters(ef = {}) {
   return out;
 }
 
+// ลดเสียงรบกวน (afftdn + ติดตามระดับ noise อัตโนมัติ) — ระดับ 0..3 ใช้ทั้งตอน Export และไฟล์เสียงพรีวิว
+const DENOISE_NR = [0, 10, 18, 28];
+function denoiseFilters(level) {
+  const nr = DENOISE_NR[Math.max(0, Math.min(3, Math.round(Number(level) || 0)))];
+  return nr ? [`afftdn=nr=${nr}:nf=-40:tn=1`] : [];
+}
+
 function buildRangeExportArgs({
   tracks,
   clips,
@@ -1412,6 +1419,7 @@ function buildRangeExportArgs({
         'asetpts=PTS-STARTPTS',
         'aresample=48000',
         'aformat=sample_fmts=fltp:channel_layouts=stereo',
+        ...denoiseFilters(ef.denoise),
         ...buildAtempoChain(speed),
       ];
       const volKeyframes = c.keyframes?.volume;
@@ -1929,6 +1937,37 @@ app.get('/api/color-match/:jobId', (req, res) => {
   if (!job) return res.status(404).json({ error: 'ไม่พบงาน' });
   res.json(job);
   if (job.status !== 'running') setTimeout(() => colorJobs.delete(req.params.jobId), 60000);
+});
+
+// ไฟล์เสียงที่ลดเสียงรบกวนแล้ว สำหรับพรีวิว (แคชไว้ใน .cache/denoise · ทำครั้งแรกใช้เวลาสักครู่)
+const DENOISE_DIR = path.join(CACHE_DIR, 'denoise');
+fs.mkdirSync(DENOISE_DIR, { recursive: true });
+const denoiseJobs = new Map();
+app.get('/api/denoised-audio', async (req, res) => {
+  try {
+    const filePath = String(req.query.path || '');
+    const level = Math.max(1, Math.min(3, Math.round(Number(req.query.level) || 2)));
+    if (!filePath || !fs.existsSync(filePath)) return res.status(404).end();
+    const stat = fs.statSync(filePath);
+    const key = hashId(`${filePath}:${stat.mtimeMs}:${stat.size}:dn${level}`);
+    const outPath = path.join(DENOISE_DIR, `${key}.m4a`);
+    if (!fs.existsSync(outPath)) {
+      if (!denoiseJobs.has(key)) {
+        const tmp = `${outPath}.part.m4a`;
+        const job = execFileAsync('ffmpeg', [
+          '-hide_banner', '-loglevel', 'error', '-y', '-i', filePath, '-vn',
+          '-af', denoiseFilters(level).join(','), '-c:a', 'aac', '-b:a', '160k', tmp,
+        ])
+          .then(() => fs.renameSync(tmp, outPath))
+          .finally(() => denoiseJobs.delete(key));
+        denoiseJobs.set(key, job);
+      }
+      await denoiseJobs.get(key);
+    }
+    res.sendFile(outPath, { dotfiles: 'allow' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 // Freeze Frame — ดึงภาพนิ่ง 1 เฟรม (PNG เต็มความละเอียด) จากวิดีโอต้นฉบับ แล้วคืนเป็น asset ภาพ

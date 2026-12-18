@@ -663,8 +663,11 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
           {activeAudioClips.map((clip) => {
             const asset = assets[clip.assetId];
             if (!asset) return null;
+            const dn = Math.round(clip.effects.denoise || 0);
             const baseUrl =
-              proxyEnabled && asset.proxyUrl
+              dn > 0
+                ? `/api/denoised-audio?path=${encodeURIComponent(asset.path)}&level=${dn}`
+                : proxyEnabled && asset.proxyUrl
                 ? asset.proxyUrl
                 : asset.streamUrl;
             const mediaSrc =
@@ -673,7 +676,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                 : baseUrl;
             return (
               <audio
-                key={`${clip.trackId}_${clip.assetId}_${mediaReloadKey}_${proxyEnabled && asset.proxyUrl ? 'px' : 'orig'}`}
+                key={`${clip.trackId}_${clip.assetId}_${mediaReloadKey}_${dn > 0 ? `dn${dn}` : proxyEnabled && asset.proxyUrl ? 'px' : 'orig'}`}
                 ref={(el) => {
                   if (el) mediaElsRef.current.set(clip.id, el);
                   else mediaElsRef.current.delete(clip.id);
