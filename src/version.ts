@@ -13,6 +13,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.6.0',
+    date: '2026-12-18',
+    items: [
+      'ซูมสลับที่รอยตัด (AI Local) — ชิ้นถัดจากรอยตัดซูมเข้า สลับกับขนาดเดิม และเลือกใส่พร้อมตอนตัดช่วงเงียบได้',
+      'Safe zone แยกตามแพลตฟอร์ม (Shopee Video / TikTok / Reels / Shorts) จำค่าไว้ และเตือนเมื่อข้อความล้นพื้นที่ปลอดภัย',
+    ],
+  },
+  {
     version: '1.5.0',
     date: '2026-12-18',
     items: [

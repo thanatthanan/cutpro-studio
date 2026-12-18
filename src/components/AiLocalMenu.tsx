@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Bot, ChevronDown, Wand2, Subtitles, CheckCircle2, Crop, Wrench, Circle, Sparkles, Palette, AudioLines, Layers, Music2 } from 'lucide-react';
+import { Bot, ChevronDown, Wand2, Subtitles, CheckCircle2, Crop, Wrench, Circle, Sparkles, Palette, AudioLines, Layers, Music2, ZoomIn } from 'lucide-react';
 
 interface AiLocalMenuProps {
   selectedVideoCount: number;
@@ -15,6 +15,7 @@ interface AiLocalMenuProps {
   onBlurBgSelected: () => void;
   onBlurBgAll: () => void;
   onAutoDuck: () => void;
+  onJumpZoom: () => void;
 }
 
 interface LocalAiStatus {
@@ -55,6 +56,7 @@ export const AiLocalMenu: React.FC<AiLocalMenuProps> = ({
   onBlurBgSelected,
   onBlurBgAll,
   onAutoDuck,
+  onJumpZoom,
 }) => {
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState<LocalAiStatus | null>(null);
@@ -198,6 +200,12 @@ export const AiLocalMenu: React.FC<AiLocalMenuProps> = ({
             title="ตัดช่วงเงียบอัตโนมัติ"
             desc="หาช่วงที่ไม่มีเสียงพูดแล้วตัดออกแบบ Ripple (ภาพกับเสียงยังตรงกัน)"
             onClick={run(onSilenceCut)}
+          />
+          <Item
+            icon={<ZoomIn size={15} />}
+            title="ซูมสลับที่รอยตัด"
+            desc="ชิ้นถัดจากรอยตัดซูมเข้า สลับกับขนาดเดิม ให้คลิปพูดหน้ากล้องดูมีจังหวะ"
+            onClick={run(onJumpZoom)}
           />
           <Item
             icon={<Music2 size={15} />}

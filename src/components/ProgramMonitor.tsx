@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { SAFE_ZONE_PRESETS, getSafeZonePreset, safeZoneFractions } from '../utils/safeZone';
 import { StyledText, cssFontFamily, resolveTextStyle, textBoxCss } from '../utils/textStyle';
 import {
   Play,
@@ -17,6 +18,16 @@ import { ClipEffects, MediaAsset, SequenceSettings, TextStyle, TimelineClip, Tra
 import { formatTimecode } from '../utils/timecode';
 import { evaluateClipEffects, evaluateClipTransition } from '../utils/clipEvaluation';
 import { colorChannels, feColorMatrixValues } from '../utils/colorMatrix';
+
+const SAFE_CFG_KEY = 'cutpro.safeZone.v1';
+function readSafeCfg(): { on: boolean; preset: string } {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SAFE_CFG_KEY) || '{}');
+    return { on: !!raw.on, preset: typeof raw.preset === 'string' ? raw.preset : 'shopee' };
+  } catch {
+    return { on: false, preset: 'shopee' };
+  }
+}
 
 interface ProgramMonitorProps {
   sequence: SequenceSettings;
@@ -100,7 +111,41 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   const [fitSize, setFitSize] = useState({ w: 640, h: 360 });
   const [previewZoom, setPreviewZoom] = useState<number>(1);
   const [showOverflow, setShowOverflow] = useState<boolean>(true);
-  const [showSafeMargins, setShowSafeMargins] = useState(false);
+  const [showSafeMargins, setShowSafeMargins] = useState<boolean>(() => readSafeCfg().on);
+  const [safePresetId, setSafePresetId] = useState<string>(() => readSafeCfg().preset);
+  const [unsafeTextIds, setUnsafeTextIds] = useState<string[]>([]);
+  const canvasFrameRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    try {
+      localStorage.setItem(SAFE_CFG_KEY, JSON.stringify({ on: showSafeMargins, preset: safePresetId }));
+    } catch {
+      /* ignore */
+    }
+  }, [showSafeMargins, safePresetId]);
+  // ตรวจว่าข้อความชิ้นไหนล้นออกนอก Safe zone (วัดจากกล่องที่วาดจริงบนจอ)
+  useLayoutEffect(() => {
+    const frame = canvasFrameRef.current;
+    const next: string[] = [];
+    if (frame && showSafeMargins && sequence.height > sequence.width) {
+      const fr = frame.getBoundingClientRect();
+      const f = safeZoneFractions(getSafeZonePreset(safePresetId));
+      const safeL = fr.left + fr.width * f.left;
+      const safeR = fr.right - fr.width * f.right;
+      const safeT = fr.top + fr.height * f.top;
+      const safeB = fr.bottom - fr.height * f.bottom;
+      frame.querySelectorAll<HTMLElement>('[data-safe-text]').forEach((el) => {
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) return;
+        const tol = 1;
+        if (r.left < safeL - tol || r.right > safeR + tol || r.top < safeT - tol || r.bottom > safeB + tol) {
+          if (el.dataset.safeText) next.push(el.dataset.safeText);
+        }
+      });
+    }
+    setUnsafeTextIds((prev) =>
+      prev.length === next.length && prev.every((v, i) => v === next[i]) ? prev : next
+    );
+  });
   const [dragGuides, setDragGuides] = useState<{ snapX: boolean; snapY: boolean } | null>(null);
   const [editingTextClipId, setEditingTextClipId] = useState<string | null>(null);
   const [editingDraft, setEditingDraft] = useState<string>('');
@@ -430,6 +475,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
           >
             <div
               className="monitor-canvas-frame"
+              ref={canvasFrameRef}
               style={{
                 width: stageSize.w,
                 height: stageSize.h,
@@ -559,12 +605,17 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                           }, 0);
                         }}
                         title="คลิกและลากเพื่อย้ายตำแหน่ง · ดับเบิ้ลคลิกเพื่อแก้ไขข้อความ"
+                        data-safe-text={clip.id}
                         style={{
                           ...textBoxCss(rts, scaleFactorY),
                           maxWidth: '88%',
                           pointerEvents: 'auto',
                           cursor: 'move',
-                          outline: isSelected ? '1.5px dashed var(--accent)' : 'none',
+                          outline: unsafeTextIds.includes(clip.id)
+                            ? `1.5px ${isSelected ? 'dashed' : 'solid'} rgba(239, 68, 68, 0.95)`
+                            : isSelected
+                              ? '1.5px dashed var(--accent)'
+                              : 'none',
                           outlineOffset: 4,
                         }}
                       >
@@ -700,69 +751,84 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
 
           {/* Safe Margins Overlay (9:16 Shopee/TikTok vs 16:9 YouTube) */}
           {showSafeMargins && (
-            isVertical ? (
-              <>
-                <div
-                  style={{
-                    position: 'absolute',
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    height: '12%',
-                    background: 'rgba(239, 68, 68, 0.16)',
-                    borderBottom: '1px dashed rgba(248, 113, 113, 0.7)',
-                    pointerEvents: 'none',
-                    zIndex: 50,
-                  }}
-                />
-                <div
-                  style={{
-                    position: 'absolute',
-                    bottom: 0,
-                    left: 0,
-                    right: 0,
-                    height: '35%',
-                    background: 'rgba(239, 68, 68, 0.2)',
-                    borderTop: '1px dashed rgba(248, 113, 113, 0.85)',
-                    display: 'flex',
-                    alignItems: 'flex-start',
-                    justifyContent: 'center',
-                    paddingTop: 4,
-                    fontSize: 9.5,
-                    color: '#fecaca',
-                    pointerEvents: 'none',
-                    zIndex: 50,
-                  }}
-                >
-                  พื้นที่ปุ่มตะกร้า Shopee / แคปชั่น TikTok (35%)
-                </div>
-                <div
-                  style={{
-                    position: 'absolute',
-                    top: '12%',
-                    bottom: '35%',
-                    right: 0,
-                    width: '15%',
-                    background: 'rgba(239, 68, 68, 0.14)',
-                    borderLeft: '1px dashed rgba(248, 113, 113, 0.6)',
-                    pointerEvents: 'none',
-                    zIndex: 50,
-                  }}
-                />
-                <div
-                  style={{
-                    position: 'absolute',
-                    top: '14%',
-                    bottom: '37%',
-                    left: '6%',
-                    right: '17%',
-                    border: '1px dashed rgba(74, 222, 128, 0.75)',
-                    pointerEvents: 'none',
-                    zIndex: 50,
-                  }}
-                />
-              </>
-            ) : (
+            isVertical ? (() => {
+              const sp = getSafeZonePreset(safePresetId);
+              const f = safeZoneFractions(sp);
+              const pct = (v: number) => `${(v * 100).toFixed(2)}%`;
+              const band: React.CSSProperties = {
+                position: 'absolute',
+                background: 'rgba(239, 68, 68, 0.16)',
+                pointerEvents: 'none',
+                zIndex: 50,
+              };
+              const edge = '1px dashed rgba(248, 113, 113, 0.7)';
+              return (
+                <>
+                  <div style={{ ...band, top: 0, left: 0, right: 0, height: pct(f.top), borderBottom: edge }} />
+                  <div
+                    style={{
+                      ...band,
+                      bottom: 0,
+                      left: 0,
+                      right: 0,
+                      height: pct(f.bottom),
+                      background: 'rgba(239, 68, 68, 0.2)',
+                      borderTop: '1px dashed rgba(248, 113, 113, 0.85)',
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      justifyContent: 'center',
+                      paddingTop: 4,
+                      fontSize: 9.5,
+                      color: '#fecaca',
+                      textAlign: 'center',
+                    }}
+                  >
+                    {sp.label}: {sp.bottomNote}
+                  </div>
+                  <div style={{ ...band, top: pct(f.top), bottom: pct(f.bottom), right: 0, width: pct(f.right), borderLeft: edge }} />
+                  <div style={{ ...band, top: pct(f.top), bottom: pct(f.bottom), left: 0, width: pct(f.left), borderRight: edge }} />
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: pct(f.top),
+                      bottom: pct(f.bottom),
+                      left: pct(f.left),
+                      right: pct(f.right),
+                      border: '1px dashed rgba(74, 222, 128, 0.75)',
+                      pointerEvents: 'none',
+                      zIndex: 50,
+                    }}
+                  />
+                  {unsafeTextIds.length > 0 && (
+                    <div
+                      style={{
+                        position: 'absolute',
+                        top: pct(f.top),
+                        left: 0,
+                        right: 0,
+                        display: 'flex',
+                        justifyContent: 'center',
+                        pointerEvents: 'none',
+                        zIndex: 51,
+                      }}
+                    >
+                      <span
+                        style={{
+                          marginTop: 4,
+                          background: 'rgba(220, 38, 38, 0.92)',
+                          color: '#fff',
+                          fontSize: 10.5,
+                          padding: '2px 8px',
+                          borderRadius: 4,
+                        }}
+                      >
+                        ⚠ ข้อความ {unsafeTextIds.length} ชิ้นล้นพื้นที่ปลอดภัย
+                      </span>
+                    </div>
+                  )}
+                </>
+              );
+            })() : (
               <>
                 <div
                   style={{
@@ -1166,10 +1232,25 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
           <button
             className={`btn-icon ${showSafeMargins ? 'active' : ''}`}
             onClick={() => setShowSafeMargins((v) => !v)}
-            title="Toggle Safe Margins"
+            title="แสดง/ซ่อน Safe zone (พื้นที่ที่ปุ่มและแคปชันของแพลตฟอร์มบัง)"
           >
             <Grid size={14} />
           </button>
+          {showSafeMargins && isVertical && (
+            <select
+              className="monitor-zoom-select"
+              value={getSafeZonePreset(safePresetId).id}
+              onChange={(e) => setSafePresetId(e.target.value)}
+              title="แพลตฟอร์มของ Safe zone (ค่าประมาณ)"
+              style={{ width: 76 }}
+            >
+              {SAFE_ZONE_PRESETS.map((p) => (
+                <option key={p.id} value={p.id} title={p.label}>
+                  {p.short}
+                </option>
+              ))}
+            </select>
+          )}
           <span className="timecode-duration">{formatTimecode(timelineDuration, sequence.fps)}</span>
         </div>
       </div>

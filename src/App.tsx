@@ -20,6 +20,7 @@ import { PolishModal } from './components/PolishModal';
 import { ColorMatchModal } from './components/ColorMatchModal';
 import { SilenceCutModal } from './components/SilenceCutModal';
 import { AutoDuckModal } from './components/AutoDuckModal';
+import { JumpZoomModal } from './components/JumpZoomModal';
 import { APP_VERSION } from './version';
 import { applyFillCrop, isLowResCrop } from './utils/autoCrop';
 import { ClipEffects, MediaAsset, TimelineClip } from './types/editor';
@@ -55,6 +56,7 @@ export default function App() {
   const [showPolish, setShowPolish] = useState(false);
   const [showSilenceCut, setShowSilenceCut] = useState(false);
   const [showAutoDuck, setShowAutoDuck] = useState(false);
+  const [showJumpZoom, setShowJumpZoom] = useState(false);
   const [showColorMatch, setShowColorMatch] = useState(false);
   const [colorMatchInit, setColorMatchInit] = useState<{ refId?: string; targetIds?: string[] }>({});
   const lastColorRefRef = useRef<string | null>(null);
@@ -1212,6 +1214,7 @@ export default function App() {
             onBlurBgSelected={() => store.addBlurBackground(store.selectedClipIds)}
             onBlurBgAll={() => store.addBlurBackground(null)}
             onAutoDuck={() => setShowAutoDuck(true)}
+            onJumpZoom={() => setShowJumpZoom(true)}
           />
         }
       />
@@ -1504,6 +1507,19 @@ export default function App() {
             )
           }
           onClose={() => setShowColorMatch(false)}
+        />
+      )}
+
+      {showJumpZoom && (
+        <JumpZoomModal
+          tracks={store.tracks}
+          clips={store.clips}
+          seqHeight={store.sequence.height}
+          selectedClipIds={store.selectedClipIds}
+          onApply={(ids, opts) => {
+            store.jumpZoom(ids, opts);
+          }}
+          onClose={() => setShowJumpZoom(false)}
         />
       )}
 

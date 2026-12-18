@@ -84,6 +84,10 @@ export interface ClipEffects {
   blur?: number;
   // ลดเสียงรบกวน (เฉพาะคลิปเสียง): 0 ปิด · 1 เบา · 2 กลาง · 3 แรง
   denoise?: number;
+  // ซูมสลับที่รอยตัด (ใส่โดยโปรแกรม): ตัวคูณขนาด และตำแหน่งที่ขยับเพิ่ม — ใช้ถอดคืนค่าเดิม
+  zoomPunch?: number;
+  zoomPunchDx?: number;
+  zoomPunchDy?: number;
 }
 
 export interface TextStyle {

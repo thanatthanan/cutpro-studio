@@ -22,6 +22,7 @@ import { closeTrackGap } from '../utils/timelineGaps';
 import { Range, removeTimeRanges } from '../utils/silence';
 import { evaluateClipEffects } from '../utils/clipEvaluation';
 import { fillFactor } from '../utils/autoCrop';
+import { JumpZoomOptions, applyJumpZoom } from '../utils/jumpZoom';
 import { SrtCue } from '../utils/srt';
 
 const COLOR_EFFECT_KEYS: (keyof ClipEffects)[] = [
@@ -1274,24 +1275,54 @@ export function useEditorStore() {
   );
 
   // ตัดช่วงเวลาออกแบบ Ripple บนแทร็กที่เลือก (ใช้กับ "ตัดช่วงเงียบอัตโนมัติ")
+  const jumpZoom = useCallback(
+    (clipIds: string[] | null, opts: JumpZoomOptions | null) => {
+      const r = applyJumpZoom(clips, tracks, sequence.height, clipIds ? new Set(clipIds) : null, opts);
+      if (r.zoomed === 0 && r.cleared === 0) {
+        showToast(
+          opts
+            ? 'ไม่พบรอยตัดที่ต่อกันจากไฟล์เดียวกัน — ลองตัดช่วงเงียบหรือใช้มีดตัดคลิปก่อน'
+            : 'ยังไม่มีซูมสลับให้ล้าง'
+        );
+        return r;
+      }
+      pushHistory(captureSnapshot());
+      setClips(r.clips);
+      showToast(
+        opts
+          ? `ใส่ซูมสลับที่รอยตัดแล้ว ${r.zoomed} ชิ้น — ⌘Z เพื่อย้อนกลับ`
+          : `ล้างซูมสลับแล้ว ${r.cleared} ชิ้น`
+      );
+      return r;
+    },
+    [clips, tracks, sequence.height, captureSnapshot, pushHistory, showToast]
+  );
+
   const removeRanges = useCallback(
-    (ranges: Range[], trackIds: string[]) => {
+    (ranges: Range[], trackIds: string[], zoomOpts: JumpZoomOptions | null = null) => {
       const lockedTrackIds = new Set(tracks.filter((t) => t.locked).map((t) => t.id));
       const cutIds = new Set(trackIds.filter((id) => !lockedTrackIds.has(id)));
       if (ranges.length === 0 || cutIds.size === 0) return 0;
       pushHistory(captureSnapshot());
       const r = removeTimeRanges(clips, markers, inPoint, outPoint, ranges, cutIds);
-      setClips(r.clips);
+      const z = zoomOpts
+        ? applyJumpZoom(r.clips, tracks, sequence.height, new Set(r.clips.filter((c) => cutIds.has(c.trackId)).map((c) => c.id)), zoomOpts)
+        : null;
+      setClips(z ? z.clips : r.clips);
       setMarkers(r.markers);
       setInPoint(r.inPoint);
       setOutPoint(r.outPoint);
       setSelectedClipIds([]);
       setSelectedGapState(null);
       setPlayhead((p) => Math.min(p, Math.max(0, ...r.clips.map((c) => c.startTime + c.duration))));
-      showToast(`ตัดช่วงเงียบแล้ว ${ranges.length} ช่วง (สั้นลง ${r.removedSeconds.toFixed(1)} วิ) — ⌘Z เพื่อย้อนกลับ`);
+      showToast(
+        `ตัดช่วงเงียบแล้ว ${ranges.length} ช่วง (สั้นลง ${r.removedSeconds.toFixed(1)} วิ)` +
+          (z && z.zoomed ? ` · ซูมสลับ ${z.zoomed} ชิ้น` : '') +
+          ' — ⌘Z เพื่อย้อนกลับ'
+      );
       return r.removedSeconds;
     },
-    [clips, tracks, markers, inPoint, outPoint, captureSnapshot, pushHistory, showToast, setSelectedClipIds]
+    [clips, tracks, markers, inPoint, outPoint, sequence.height, captureSnapshot, pushHistory, showToast, setSelectedClipIds]
   );
 
   const updateClip = useCallback(
@@ -1854,6 +1885,7 @@ export function useEditorStore() {
     updateClip,
     updateClipsBatch,
     removeRanges,
+    jumpZoom,
     insertFreezeFrame,
     addBlurBackground,
     updateClipEffects,

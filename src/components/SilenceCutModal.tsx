@@ -2,13 +2,14 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { X, Scissors, AudioLines } from 'lucide-react';
 import { MediaAsset, TimelineClip, Track } from '../types/editor';
 import { Range, SilenceDriver, computeSilentRanges } from '../utils/silence';
+import { JumpZoomOptions, loadJumpZoomOptions, saveJumpZoomOptions } from '../utils/jumpZoom';
 
 interface SilenceCutModalProps {
   tracks: Track[];
   clips: TimelineClip[];
   assets: Record<string, MediaAsset>;
   onSeek: (time: number) => void;
-  onApply: (ranges: Range[], trackIds: string[]) => void;
+  onApply: (ranges: Range[], trackIds: string[], zoomOpts: JumpZoomOptions | null) => void;
   onClose: () => void;
 }
 
@@ -22,7 +23,7 @@ const trackLabel = (t: Track) => t.name || t.id.toUpperCase();
 
 function loadSettings() {
   try {
-    return JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') as Partial<{ noiseDb: number; minSilence: number; padding: number }>;
+    return JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') as Partial<{ noiseDb: number; minSilence: number; padding: number; jumpZoom: boolean }>;
   } catch {
     return {};
   }
@@ -54,6 +55,8 @@ export const SilenceCutModal: React.FC<SilenceCutModalProps> = ({ tracks, clips,
   const [noiseDb, setNoiseDb] = useState(saved.noiseDb ?? -38);
   const [minSilence, setMinSilence] = useState(saved.minSilence ?? 0.6);
   const [padding, setPadding] = useState(saved.padding ?? 0.12);
+  const [jumpZoomOn, setJumpZoomOn] = useState<boolean>(saved.jumpZoom ?? false);
+  const [zoomPercent, setZoomPercent] = useState<number>(() => loadJumpZoomOptions().zoomPercent);
 
   const sortedTracks = useMemo(
     () =>
@@ -90,7 +93,7 @@ export const SilenceCutModal: React.FC<SilenceCutModalProps> = ({ tracks, clips,
     []
   );
   useEffect(() => {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ noiseDb, minSilence, padding }));
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ noiseDb, minSilence, padding, jumpZoom: jumpZoomOn }));
   }, [noiseDb, minSilence, padding]);
 
   const drivers = clips.filter((c) => listenIds.has(c.trackId) && isListenable(c));
@@ -183,7 +186,12 @@ export const SilenceCutModal: React.FC<SilenceCutModalProps> = ({ tracks, clips,
 
   const handleApply = () => {
     if (ranges.length === 0) return;
-    onApply(ranges, [...cutIds]);
+    let zoomOpts: JumpZoomOptions | null = null;
+    if (jumpZoomOn) {
+      zoomOpts = { ...loadJumpZoomOptions(), zoomPercent };
+      saveJumpZoomOptions(zoomOpts);
+    }
+    onApply(ranges, [...cutIds], zoomOpts);
     onClose();
   };
 
@@ -287,6 +295,24 @@ export const SilenceCutModal: React.FC<SilenceCutModalProps> = ({ tracks, clips,
               </div>
             </div>
           )}
+
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: '#ddd' }}>
+            <input type="checkbox" checked={jumpZoomOn} disabled={running} onChange={(e) => setJumpZoomOn(e.target.checked)} />
+            ซูมสลับที่รอยตัด
+            <select
+              className="monitor-zoom-select"
+              value={zoomPercent}
+              disabled={running || !jumpZoomOn}
+              onChange={(e) => setZoomPercent(Number(e.target.value))}
+            >
+              {[5, 8, 10, 15, 20].map((v) => (
+                <option key={v} value={v}>
+                  +{v}%
+                </option>
+              ))}
+            </select>
+            <span style={{ fontSize: 10.5, color: '#888' }}>ชิ้นถัดจากรอยตัดจะซูมเข้า สลับกับขนาดเดิม ไม่ให้ภาพกระตุกตรงรอยต่อ</span>
+          </label>
 
           <div style={{ fontSize: 10.5, color: '#777' }}>
             เคล็ดลับ: ถ้าไม่อยากให้เพลงประกอบขาดเป็นช่วง ๆ ให้เอาติ๊ก <b>ตัด</b> ของแทร็กเพลงออก
