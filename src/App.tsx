@@ -24,7 +24,7 @@ import { JumpZoomModal } from './components/JumpZoomModal';
 import { PriceTagModal } from './components/PriceTagModal';
 import { APP_VERSION } from './version';
 import { applyFillCrop, isLowResCrop } from './utils/autoCrop';
-import { ClipEffects, MediaAsset, TimelineClip } from './types/editor';
+import { ClipEffects, MediaAsset, ProjectData, TimelineClip } from './types/editor';
 
 const PROJECT_PATH_KEY = 'cutpro_studio_project_path_v1';
 const ACTIVE_EXPORT_KEY = 'cutpro_active_export_v1';
@@ -734,6 +734,7 @@ export default function App() {
 
   // Import a reusable asset directly from NAS 03_Assets library
   const handleImportNasAsset = async (item: NasAssetItem, addToTimeline: boolean) => {
+    if (item.mediaType === 'project') return handleInsertNasProject(item);
     setImportProgress({ percent: 35, label: `กำลังดึงจาก NAS: ${item.name}` });
     try {
       const res = await fetch('/api/import-paths', {
@@ -779,6 +780,30 @@ export default function App() {
       store.showToast('ไม่สามารถดึงไฟล์จาก NAS ได้');
     } finally {
       window.setTimeout(() => setImportProgress(null), 700);
+    }
+  };
+
+  // แทรกโปรเจกต์ insert (.json) จาก NAS ลง timeline ที่หัวอ่าน โดยไม่แทนที่โปรเจกต์ที่เปิดอยู่
+  const latestStoreRef = useRef(store);
+  latestStoreRef.current = store;
+  const handleInsertNasProject = async (item: NasAssetItem) => {
+    const at = store.playhead;
+    const label = item.name.replace(/(\.cutpro)?\.json$/i, '');
+    setImportProgress({ percent: 35, label: `กำลังเตรียม insert: ${label}` });
+    try {
+      const res = await fetch('/api/nas-assets/insert-project', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ filePath: item.path }),
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error);
+      // ใช้ store ล่าสุด เผื่อมีการแก้ timeline ระหว่างรออ่านไฟล์จาก NAS
+      latestStoreRef.current.insertProjectJson(out.project as ProjectData, at, label);
+    } catch (err) {
+      store.showToast(`แทรกโปรเจกต์ไม่สำเร็จ: ${(err as Error).message || 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้'}`);
+    } finally {
+      setImportProgress(null);
     }
   };
 

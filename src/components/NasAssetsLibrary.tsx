@@ -9,6 +9,7 @@ import {
   Film,
   Image as ImageIcon,
   HardDrive,
+  Clapperboard,
 } from 'lucide-react';
 import { formatFileSize } from '../utils/timecode';
 
@@ -18,9 +19,12 @@ export interface NasAssetItem {
   path: string;
   category: string;
   subCategory: string;
-  mediaType: 'audio' | 'video' | 'image';
+  mediaType: 'audio' | 'video' | 'image' | 'project';
   size: number;
   streamUrl: string;
+  // เฉพาะ mediaType 'project'
+  duration?: number;
+  clipCount?: number;
 }
 
 interface NasAssetsLibraryProps {
@@ -129,7 +133,7 @@ export const NasAssetsLibrary: React.FC<NasAssetsLibraryProps> = ({ onImportNasA
           <input
             className="bin-search"
             style={{ paddingLeft: 24 }}
-            placeholder="ค้นหา SFX, เพลง, กราฟิกบน NAS..."
+            placeholder="ค้นหา SFX, เพลง, กราฟิก, insert บน NAS..."
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -202,6 +206,8 @@ export const NasAssetsLibrary: React.FC<NasAssetsLibraryProps> = ({ onImportNasA
                 >
                   {playingId === item.id ? <Square size={11} /> : <Play size={11} />}
                 </button>
+              ) : item.mediaType === 'project' ? (
+                <Clapperboard size={15} color="#8fd18a" style={{ flexShrink: 0 }} />
               ) : item.mediaType === 'video' ? (
                 <Film size={15} color="#5aa3e6" style={{ flexShrink: 0 }} />
               ) : (
@@ -222,7 +228,10 @@ export const NasAssetsLibrary: React.FC<NasAssetsLibraryProps> = ({ onImportNasA
                   {item.name}
                 </div>
                 <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>
-                  {item.subCategory} · {formatFileSize(item.size)}
+                  {item.subCategory} ·{' '}
+                  {item.mediaType === 'project'
+                    ? `โปรเจกต์ ${item.clipCount} ชิ้น · ${(item.duration ?? 0).toFixed(1)} วิ`
+                    : formatFileSize(item.size)}
                 </div>
               </div>
 
@@ -231,10 +240,14 @@ export const NasAssetsLibrary: React.FC<NasAssetsLibraryProps> = ({ onImportNasA
                 style={{ padding: '3px 7px', fontSize: 10.5, flexShrink: 0 }}
                 disabled={busyId === item.id}
                 onClick={() => handleUse(item, true)}
-                title="นำเข้าจาก NAS และวางลง Timeline ทันที"
+                title={
+                  item.mediaType === 'project'
+                    ? 'แทรกทุกชิ้นของโปรเจกต์นี้ที่หัวอ่าน บนแทร็กที่ว่าง'
+                    : 'นำเข้าจาก NAS และวางลง Timeline ทันที'
+                }
               >
                 <Plus size={12} />
-                {busyId === item.id ? '...' : 'ใช้เลย'}
+                {busyId === item.id ? '...' : item.mediaType === 'project' ? 'แทรก' : 'ใช้เลย'}
               </button>
             </div>
           ))

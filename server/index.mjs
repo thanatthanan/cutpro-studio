@@ -15,6 +15,7 @@ import { colorChannels, colorLutFilter, cssColorFilters } from './colorMatrix.mj
 import { matchColors } from './colorMatch.mjs';
 import { detectSilences } from './silence.mjs';
 import { normalizeLoudness } from './loudness.mjs';
+import { loadInsertProject, projectSummary } from './insertProject.mjs';
 
 const execFileAsync = promisify(execFile);
 const APP_VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -374,6 +375,19 @@ app.post('/api/nas/move', (req, res) => {
   }
 });
 
+// อ่านโปรเจกต์ insert จาก 03_Assets เพื่อแทรกลงโปรเจกต์ที่เปิดอยู่
+app.post('/api/nas-assets/insert-project', async (req, res) => {
+  const fp = insideNas(req.body?.filePath);
+  if (!fp || !fp.startsWith(NAS_ASSETS_DIR + '/') || path.extname(fp).toLowerCase() !== '.json') {
+    return res.status(400).json({ error: 'อนุญาตเฉพาะไฟล์ .json ใน 03_Assets' });
+  }
+  try {
+    res.json(await loadInsertProject(fp, UPLOAD_DIR, probeMedia));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // List reusable shared assets from NAS (/Volumes/Media_Library/03_Assets)
 app.get('/api/nas-assets', (_req, res) => {
   if (!fs.existsSync(NAS_ASSETS_DIR)) {
@@ -400,6 +414,8 @@ app.get('/api/nas-assets', (_req, res) => {
         if (AUDIO_EXTS.has(ext)) mediaType = 'audio';
         else if (VIDEO_EXTS.has(ext)) mediaType = 'video';
         else if (IMAGE_EXTS.has(ext)) mediaType = 'image';
+        const summary = ext === '.json' ? projectSummary(full) : null;
+        if (summary) mediaType = 'project';
         if (!mediaType) continue;
 
         const relDir = path.relative(NAS_ASSETS_DIR, dir) || 'Root';
@@ -415,6 +431,7 @@ app.get('/api/nas-assets', (_req, res) => {
           mediaType,
           size: stat.size,
           streamUrl: `/api/media?path=${encodeURIComponent(full)}`,
+          ...summary,
         });
       }
     }

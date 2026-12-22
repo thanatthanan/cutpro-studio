@@ -1,0 +1,149 @@
+import type { MediaAsset, ProjectData, TimelineClip, Track } from '../types/editor';
+
+export interface InsertPlan {
+  clips: TimelineClip[];
+  newTracks: Track[];
+  newAssets: MediaAsset[];
+  /** ชื่อแทร็กวิดีโอที่ใช้วาง */
+  videoTrackNames: string[];
+  /** มีข้อความเดิมอยู่ใต้ insert ในช่วงเดียวกัน (จะถูกบัง) */
+  coversText: boolean;
+  /** คลิปที่ข้ามเพราะไม่พบไฟล์ */
+  skipped: number;
+}
+
+interface Target {
+  tracks: Track[];
+  clips: TimelineClip[];
+  assets: Record<string, MediaAsset>;
+}
+
+const EPS = 0.01;
+
+/** ชื่อไฟล์เดิม ไม่นับเลขเวลาที่ระบบอัปโหลดเติมไว้ข้างหน้า */
+const baseName = (name: string) => name.replace(/^\d{13}_/, '').trim().toLowerCase();
+
+function findSameAsset(assets: Record<string, MediaAsset>, incoming: MediaAsset): MediaAsset | undefined {
+  // ชื่อซ้ำแต่ขนาดต่างกัน = คนละไฟล์ ห้ามทับ asset ของโปรเจกต์หลัก
+  return (
+    assets[incoming.id] ||
+    Object.values(assets).find(
+      (a) =>
+        a.path === incoming.path ||
+        (a.mediaType === incoming.mediaType && a.size === incoming.size && baseName(a.name) === baseName(incoming.name))
+    )
+  );
+}
+
+/**
+ * วางแผนแทรกโปรเจกต์ insert ลงโปรเจกต์หลักที่เวลา `at`
+ * - วิดีโอลง V2 ขึ้นไป / เสียงลง A2 ขึ้นไป เฉพาะแทร็กที่ว่างตลอดช่วง ไม่ว่างก็สร้างแทร็กใหม่
+ * - คงลำดับซ้อนและระยะห่างระหว่างชิ้นไว้ ไม่แก้คลิปเดิม
+ */
+export function planProjectInsert(
+  target: Target,
+  insert: ProjectData,
+  at: number,
+  uid: (prefix: string) => string
+): InsertPlan {
+  const usable = insert.clips.filter((c) => !c.assetId || insert.assets[c.assetId]);
+  const plan: InsertPlan = {
+    clips: [],
+    newTracks: [],
+    newAssets: [],
+    videoTrackNames: [],
+    coversText: false,
+    skipped: insert.clips.length - usable.length,
+  };
+  if (usable.length === 0) return plan;
+
+  const assetIds = new Map<string, string>();
+  for (const [oldId, asset] of Object.entries(insert.assets)) {
+    const same = findSameAsset(target.assets, asset);
+    if (!same) plan.newAssets.push(asset);
+    assetIds.set(oldId, (same || asset).id);
+  }
+
+  const shift = Math.max(0, at) - Math.min(...usable.map((c) => c.startTime));
+  const trackIds = new Map<string, string>();
+
+  for (const type of ['video', 'audio'] as const) {
+    let lastOrder = 0; // 0 = V1/A1 เก็บไว้ให้ footage หลัก
+    const sources = insert.tracks
+      .filter((t) => t.type === type && usable.some((c) => c.trackId === t.id))
+      .sort((a, b) => a.order - b.order);
+
+    for (const source of sources) {
+      const mine = usable.filter((c) => c.trackId === source.id);
+      const start = Math.min(...mine.map((c) => c.startTime)) + shift;
+      const end = Math.max(...mine.map((c) => c.startTime + c.duration)) + shift;
+      const all = [...target.tracks, ...plan.newTracks];
+      let dest = all
+        .filter((t) => t.type === type && t.order > lastOrder && !t.locked && !t.muted)
+        .sort((a, b) => a.order - b.order)
+        .find(
+          (t) =>
+            !target.clips.some(
+              (c) => c.trackId === t.id && c.startTime < end - EPS && c.startTime + c.duration > start + EPS
+            )
+        );
+      if (!dest) {
+        const letter = type === 'video' ? 'V' : 'A';
+        const siblings = all.filter((t) => t.type === type);
+        let num = siblings.length + 1;
+        while (all.some((t) => t.name === `${letter}${num}`)) num += 1;
+        dest = {
+          id: `${letter.toLowerCase()}${num}_${uid('tr').slice(-4)}`,
+          name: `${letter}${num}`,
+          type,
+          order: Math.max(lastOrder, ...siblings.map((t) => t.order)) + 1,
+          muted: false,
+          solo: false,
+          locked: false,
+        };
+        plan.newTracks.push(dest);
+      }
+      lastOrder = dest.order;
+      trackIds.set(source.id, dest.id);
+
+      if (type === 'video') {
+        const order = dest.order;
+        plan.videoTrackNames.push(dest.name);
+        plan.coversText ||=
+          mine.some((c) => c.type !== 'text') &&
+          target.clips.some(
+            (c) =>
+              c.type === 'text' &&
+              c.startTime < end - EPS &&
+              c.startTime + c.duration > start + EPS &&
+              (target.tracks.find((t) => t.id === c.trackId)?.order ?? 0) < order
+          );
+      }
+    }
+  }
+
+  const mutedSources = new Set(insert.tracks.filter((t) => t.muted).map((t) => t.id));
+  const linkIds = new Map<string, string>();
+  for (const c of usable) {
+    const trackId = trackIds.get(c.trackId);
+    if (!trackId) {
+      plan.skipped += 1;
+      continue;
+    }
+    // aiTag ถูกตัดออก ไม่ให้ AI Local ของโปรเจกต์หลักลบ insert ทิ้งเมื่อรันซ้ำ
+    const { aiTag: _aiTag, ...copy } = JSON.parse(JSON.stringify(c)) as TimelineClip;
+    if (copy.linkId) {
+      if (!linkIds.has(copy.linkId)) linkIds.set(copy.linkId, uid('lnk'));
+      copy.linkId = linkIds.get(copy.linkId);
+    }
+    plan.clips.push({
+      ...copy,
+      id: uid(c.type === 'text' ? 'txt' : 'clip'),
+      assetId: assetIds.get(c.assetId) ?? c.assetId,
+      trackId,
+      startTime: c.startTime + shift,
+      enabled: c.enabled && !mutedSources.has(c.trackId),
+    });
+  }
+  return plan;
+}

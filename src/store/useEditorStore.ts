@@ -25,6 +25,7 @@ import { fillFactor } from '../utils/autoCrop';
 import { JumpZoomOptions, applyJumpZoom } from '../utils/jumpZoom';
 import type { OverlayItem } from '../utils/priceTag';
 import { SrtCue } from '../utils/srt';
+import { planProjectInsert } from '../utils/insertProject';
 
 const COLOR_EFFECT_KEYS: (keyof ClipEffects)[] = [
   'brightness', 'contrast', 'saturation', 'hue',
@@ -1881,6 +1882,45 @@ export function useEditorStore() {
     [captureSnapshot, pushHistory, showToast, setSelectedClipIds]
   );
 
+  // แทรกโปรเจกต์ insert ลง timeline ปัจจุบันที่เวลา `at` (ไม่แทนที่ของเดิม, Undo ได้ในครั้งเดียว)
+  const insertProjectJson = useCallback(
+    (data: ProjectData, at: number, label: string) => {
+      const plan = planProjectInsert(
+        { tracks, clips, assets: assetsRef.current },
+        { ...data, clips: ensureLinkedAudioClips(data.clips, data.assets, data.tracks) },
+        at,
+        uid
+      );
+      if (plan.clips.length === 0) {
+        showToast(`แทรก "${label}" ไม่ได้ — ไม่พบไฟล์วิดีโอของ insert นี้`);
+        return;
+      }
+      pushHistory(captureSnapshot());
+      if (plan.newAssets.length > 0) {
+        const next = { ...assetsRef.current };
+        for (const a of plan.newAssets) next[a.id] = a;
+        assetsRef.current = next;
+        setAssets(next);
+      }
+      if (plan.newTracks.length > 0) setTracks((prev) => [...prev, ...plan.newTracks]);
+      setClips((prev) => [...prev, ...plan.clips]);
+      setSelectedClipIds(plan.clips.map((c) => c.id));
+
+      const where = plan.videoTrackNames.length > 0 ? ` ลง ${plan.videoTrackNames.join(', ')}` : '';
+      const notes = [
+        plan.skipped > 0 ? `ข้าม ${plan.skipped} ชิ้นที่ไม่พบไฟล์` : '',
+        plan.coversText ? 'บังข้อความเดิมบางส่วน' : '',
+        data.sequence.width !== sequence.width || data.sequence.height !== sequence.height
+          ? 'ขนาดภาพไม่ตรงกับโปรเจกต์นี้'
+          : '',
+      ].filter(Boolean);
+      showToast(
+        `แทรก "${label}" ${plan.clips.length} ชิ้น${where} แล้ว${notes.length ? ` · โปรดเช็ก: ${notes.join(', ')}` : ''}`
+      );
+    },
+    [tracks, clips, sequence, captureSnapshot, pushHistory, setSelectedClipIds, showToast]
+  );
+
   const resetProject = useCallback(() => {
     setSequence({ name: 'Sequence 01', width: 1920, height: 1080, fps: 30 });
     assetsRef.current = {};
@@ -1987,6 +2027,7 @@ export function useEditorStore() {
     setAssetProxyUrl,
     exportProjectJson,
     loadProjectJson,
+    insertProjectJson,
     resetProject,
   };
 }

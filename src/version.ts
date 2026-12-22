@@ -13,6 +13,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.8.0',
+    date: '2026-12-22',
+    items: [
+      'แทรกโปรเจกต์ insert ได้: เซฟโปรเจกต์ .json ไว้ใน 03_Assets แล้วกด "แทรก" ในแท็บ NAS Assets — ทุกชิ้นลงที่หัวอ่านบนแทร็กที่ว่าง แก้ต่อได้',
+      'insert ที่อ้างไฟล์ในแคชจะใช้ต้นฉบับบน NAS แทนเมื่อหาเจอ',
+    ],
+  },
+  {
     version: '1.7.0',
     date: '2026-12-18',
     items: [
