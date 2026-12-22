@@ -13,6 +13,11 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.8.3',
+    date: '2026-12-22',
+    items: ['เปิดหลายโปรเจกต์คนละแท็บได้ — แต่ละแท็บจำงานและไฟล์ของตัวเอง โหลดหน้าใหม่แล้วไม่สลับกัน'],
+  },
+  {
     version: '1.8.2',
     date: '2026-12-22',
     items: [

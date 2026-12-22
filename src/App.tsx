@@ -23,10 +23,10 @@ import { AutoDuckModal } from './components/AutoDuckModal';
 import { JumpZoomModal } from './components/JumpZoomModal';
 import { PriceTagModal } from './components/PriceTagModal';
 import { APP_VERSION } from './version';
+import { getTabProjectPath, setTabProjectPath } from './utils/tabStorage';
 import { applyFillCrop, isLowResCrop } from './utils/autoCrop';
 import { ClipEffects, MediaAsset, ProjectData, TimelineClip } from './types/editor';
 
-const PROJECT_PATH_KEY = 'cutpro_studio_project_path_v1';
 const ACTIVE_EXPORT_KEY = 'cutpro_active_export_v1';
 
 export default function App() {
@@ -108,20 +108,11 @@ export default function App() {
     total: number;
     currentName: string;
   } | null>(null);
-  const [currentProjectPath, setCurrentProjectPath] = useState<string | null>(() => {
-    try {
-      return localStorage.getItem(PROJECT_PATH_KEY);
-    } catch {
-      return null;
-    }
-  });
+  const [currentProjectPath, setCurrentProjectPath] = useState<string | null>(getTabProjectPath);
 
   const rememberProjectPath = (p: string | null) => {
     setCurrentProjectPath(p);
-    try {
-      if (p) localStorage.setItem(PROJECT_PATH_KEY, p);
-      else localStorage.removeItem(PROJECT_PATH_KEY);
-    } catch {}
+    setTabProjectPath(p);
   };
 
   useEffect(() => {

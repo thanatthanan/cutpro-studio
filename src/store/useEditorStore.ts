@@ -26,6 +26,7 @@ import { JumpZoomOptions, applyJumpZoom } from '../utils/jumpZoom';
 import type { OverlayItem } from '../utils/priceTag';
 import { SrtCue } from '../utils/srt';
 import { planProjectInsert } from '../utils/insertProject';
+import { restoredProjectJson, saveTabProject } from '../utils/tabStorage';
 
 const COLOR_EFFECT_KEYS: (keyof ClipEffects)[] = [
   'brightness', 'contrast', 'saturation', 'hue',
@@ -41,12 +42,10 @@ interface Snapshot {
 }
 
 const MAX_HISTORY = 50;
-const AUTOSAVE_KEY = 'cutpro_studio_autosave_v1';
 
 function loadAutosave(): Partial<ProjectData> | null {
   try {
-    const raw = localStorage.getItem(AUTOSAVE_KEY);
-    return raw ? JSON.parse(raw) : null;
+    return restoredProjectJson ? JSON.parse(restoredProjectJson) : null;
   } catch {
     return null;
   }
@@ -254,9 +253,7 @@ export function useEditorStore() {
       inPoint,
       outPoint,
     };
-    try {
-      localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(data));
-    } catch {}
+    saveTabProject(JSON.stringify(data));
 
     if (clips.length === 0 && Object.keys(assets).length === 0) return;
     const timer = window.setTimeout(() => {
@@ -1937,9 +1934,6 @@ export function useEditorStore() {
     setPlaybackRate(1);
     historyRef.current = [];
     futureRef.current = [];
-    try {
-      localStorage.removeItem(AUTOSAVE_KEY);
-    } catch {}
     showToast('เริ่มโปรเจกต์ใหม่แล้ว');
   }, [showToast, setSelectedClipIds]);
 
