@@ -275,10 +275,26 @@ app.post('/api/pick-file-paths', async (_req, res) => {
   }
 });
 
+// เวอร์ชันของไฟล์โปรเจกต์ = hash ของเนื้อไฟล์ ใช้ตรวจว่าถูกแก้จากที่อื่นหลังจากแท็บนั้นเปิด/เซฟไหม
+// อ่านโปรเจกต์จาก path ที่รู้อยู่แล้ว พร้อมเวอร์ชัน
+app.post('/api/project/read', (req, res) => {
+  const { filePath } = req.body || {};
+  if (typeof filePath !== 'string' || path.extname(filePath).toLowerCase() !== '.json') {
+    return res.status(400).json({ error: 'ต้องเป็นไฟล์ .json' });
+  }
+  try {
+    const raw = fs.readFileSync(filePath, 'utf8');
+    res.json({ data: JSON.parse(raw), version: hashId(raw) });
+  } catch (err) {
+    res.status(err.code === 'ENOENT' ? 404 : 500).json({ error: err.message });
+  }
+});
+
 // Save / Save As project directly to disk (in-place overwrite for Save, native macOS dialog for Save As!)
 app.post('/api/project/save', async (req, res) => {
   try {
-    const { data, filePath, saveAs = false, defaultName = 'Sequence_01.cutpro.json' } = req.body || {};
+    const { data, filePath, saveAs = false, defaultName = 'Sequence_01.cutpro.json', checkVersion = false, version = null } =
+      req.body || {};
     if (!data) return res.status(400).json({ error: 'Missing project data' });
 
     let targetPath = !saveAs && filePath ? filePath : null;
@@ -292,8 +308,19 @@ app.post('/api/project/save', async (req, res) => {
     }
 
     fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-    fs.writeFileSync(targetPath, JSON.stringify(data, null, 2), 'utf8');
-    res.json({ ok: true, filePath: targetPath });
+    const next = JSON.stringify(data, null, 2);
+    // Save As ไม่ต้องตรวจ: หน้าต่างของ macOS ถามก่อนแทนที่ไฟล์อยู่แล้ว
+    if (checkVersion && !saveAs && targetPath === filePath && fs.existsSync(targetPath)) {
+      const current = fs.readFileSync(targetPath, 'utf8');
+      const diskVersion = hashId(current);
+      if (diskVersion !== version && current !== next) {
+        return res.status(409).json({
+          conflict: { filePath: targetPath, diskVersion, modifiedAt: fs.statSync(targetPath).mtimeMs },
+        });
+      }
+    }
+    fs.writeFileSync(targetPath, next, 'utf8');
+    res.json({ ok: true, filePath: targetPath, version: hashId(next) });
   } catch (err) {
     if (String(err.stderr || err.message).includes('-128')) {
       return res.json({ ok: false, cancelled: true });
@@ -314,7 +341,7 @@ app.post('/api/project/open', async (_req, res) => {
     }
     const raw = fs.readFileSync(filePath, 'utf8');
     const data = JSON.parse(raw);
-    res.json({ ok: true, filePath, data });
+    res.json({ ok: true, filePath, data, version: hashId(raw) });
   } catch (err) {
     if (String(err.stderr || err.message).includes('-128')) {
       return res.json({ ok: false, cancelled: true });

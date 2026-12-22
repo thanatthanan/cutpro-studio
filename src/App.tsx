@@ -23,7 +23,8 @@ import { AutoDuckModal } from './components/AutoDuckModal';
 import { JumpZoomModal } from './components/JumpZoomModal';
 import { PriceTagModal } from './components/PriceTagModal';
 import { APP_VERSION } from './version';
-import { getTabProjectPath, setTabProjectPath } from './utils/tabStorage';
+import { SaveConflict, SaveConflictModal } from './components/SaveConflictModal';
+import { getTabProjectPath, getTabProjectVersion, setTabProjectPath } from './utils/tabStorage';
 import { applyFillCrop, isLowResCrop } from './utils/autoCrop';
 import { ClipEffects, MediaAsset, ProjectData, TimelineClip } from './types/editor';
 
@@ -110,9 +111,12 @@ export default function App() {
   } | null>(null);
   const [currentProjectPath, setCurrentProjectPath] = useState<string | null>(getTabProjectPath);
 
-  const rememberProjectPath = (p: string | null) => {
+  const [saveConflict, setSaveConflict] = useState<SaveConflict | null>(null);
+
+  // version = เวอร์ชันไฟล์ที่เพิ่งเปิด/เซฟ (null เมื่อยังไม่มีไฟล์)
+  const rememberProjectPath = (p: string | null, version: string | null) => {
     setCurrentProjectPath(p);
-    setTabProjectPath(p);
+    setTabProjectPath(p, version);
   };
 
   useEffect(() => {
@@ -546,14 +550,18 @@ export default function App() {
     const params = new URLSearchParams(window.location.search);
     const projectParam = params.get('project');
     if (!projectParam) return;
-    fetch(`/api/media?path=${encodeURIComponent(projectParam)}`)
+    fetch('/api/project/read', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filePath: projectParam }),
+    })
       .then((r) => {
         if (!r.ok) throw new Error('Load failed');
         return r.json();
       })
-      .then((data) => {
-        rememberProjectPath(projectParam);
-        store.loadProjectJson(data);
+      .then((out) => {
+        rememberProjectPath(projectParam, out.version);
+        store.loadProjectJson(out.data);
         window.history.replaceState({}, '', window.location.pathname);
       })
       .catch(() => {
@@ -871,7 +879,19 @@ export default function App() {
   };
 
   // Save (in-place overwrite if currentProjectPath exists, otherwise Save As dialog)
-  const handleSaveProject = async (saveAs = false) => {
+  // ต่อคิวทีละครั้ง: กด ⌘S รัว ๆ ครั้งหลังต้องเห็นเวอร์ชันที่ครั้งแรกเพิ่งเซฟ ไม่ใช่เตือนว่าชนกับตัวเอง
+  // path อ่านคู่กับข้อมูลจากรอบ render เดียวกัน ไม่ให้เซฟงานเก่าลงไฟล์ที่เพิ่งเปิดใหม่
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const renderedPathRef = useRef(currentProjectPath);
+  renderedPathRef.current = currentProjectPath;
+  const handleSaveProject = (saveAs = false, overwriteVersion?: string) => {
+    saveQueueRef.current = saveQueueRef.current.then(() => saveProject(saveAs, overwriteVersion));
+    return saveQueueRef.current;
+  };
+
+  const saveProject = async (saveAs: boolean, overwriteVersion?: string) => {
+    const store = latestStoreRef.current;
+    const filePath = renderedPathRef.current;
     try {
       const data = store.exportProjectJson();
       const res = await fetch('/api/project/save', {
@@ -879,19 +899,29 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           data,
-          filePath: currentProjectPath,
+          filePath,
           saveAs,
           defaultName: `${store.sequence.name.replace(/\s+/g, '_')}.cutpro.json`,
+          checkVersion: true,
+          version: overwriteVersion ?? getTabProjectVersion(),
         }),
       });
       const out = await res.json();
       if (out.cancelled) return;
+      if (res.status === 409 && out.conflict) {
+        setSaveConflict(out.conflict);
+        return;
+      }
       if (!res.ok) throw new Error(out.error || 'Save failed');
-      rememberProjectPath(out.filePath);
+      setSaveConflict(null);
+      // เปิดโปรเจกต์อื่นไประหว่างรอเซฟ: อย่าผูกงานใหม่กับไฟล์ที่เพิ่งเซฟ
+      if (renderedPathRef.current === filePath) rememberProjectPath(out.filePath, out.version);
       const fname = String(out.filePath).split('/').pop();
       store.showToast(saveAs ? `Save As: ${fname}` : `บันทึกทับไฟล์เดิมแล้ว: ${fname}`);
     } catch {
       store.showToast('บันทึกโปรเจกต์ไม่สำเร็จ');
+    } finally {
+      await new Promise((r) => window.setTimeout(r, 30)); // ให้ render ใหม่ก่อนเซฟครั้งถัดไปในคิว
     }
   };
 
@@ -904,7 +934,7 @@ export default function App() {
       return;
     }
     store.resetProject();
-    rememberProjectPath(null);
+    rememberProjectPath(null, null);
     setLeftTab('project');
   };
 
@@ -915,7 +945,7 @@ export default function App() {
       const out = await res.json();
       if (out.cancelled) return;
       if (!res.ok) throw new Error(out.error || 'Open failed');
-      rememberProjectPath(out.filePath);
+      rememberProjectPath(out.filePath, out.version);
       store.loadProjectJson(out.data);
     } catch {
       store.showToast('เปิดไฟล์โปรเจกต์ไม่สำเร็จ');
@@ -1605,6 +1635,15 @@ export default function App() {
           onSeek={store.setPlayhead}
           onApply={store.removeRanges}
           onClose={() => setShowSilenceCut(false)}
+        />
+      )}
+
+      {saveConflict && (
+        <SaveConflictModal
+          conflict={saveConflict}
+          onOverwrite={() => handleSaveProject(false, saveConflict.diskVersion)}
+          onSaveAs={() => handleSaveProject(true)}
+          onClose={() => setSaveConflict(null)}
         />
       )}
 
