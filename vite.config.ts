@@ -1,8 +1,7 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
-import { readFileSync } from 'node:fs';
-
-const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
+// import ตรง ๆ (ไม่ใช่ readFileSync) เพื่อให้ Vite เฝ้าดู package.json และรีสตาร์ตเองเมื่อเลขเวอร์ชันเปลี่ยน
+import pkg from './package.json';
 
 export default defineConfig({
   plugins: [react()],

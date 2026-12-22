@@ -13,6 +13,11 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.8.1',
+    date: '2026-12-22',
+    items: ['แก้เลขเวอร์ชันค้างหลังอัปเดต — เลขบนหน้าจออัปเดตเองโดยไม่ต้องปิดเปิดโปรแกรม'],
+  },
+  {
     version: '1.8.0',
     date: '2026-12-22',
     items: [
