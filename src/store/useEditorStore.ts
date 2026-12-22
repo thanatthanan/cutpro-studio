@@ -1902,7 +1902,7 @@ export function useEditorStore() {
         assetsRef.current = next;
         setAssets(next);
       }
-      if (plan.newTracks.length > 0) setTracks((prev) => [...prev, ...plan.newTracks]);
+      if (plan.tracks !== tracks) setTracks(plan.tracks);
       setClips((prev) => [...prev, ...plan.clips]);
       setSelectedClipIds(plan.clips.map((c) => c.id));
 

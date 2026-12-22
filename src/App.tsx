@@ -668,9 +668,13 @@ export default function App() {
   };
 
   // Drag-and-drop / Upload with real XHR upload % progress bar!
-  const handleUploadFiles = (files: FileList, folderNames?: string[]): Promise<MediaAsset[]> => {
-    const arr = Array.from(files);
-    if (arr.length === 0) return Promise.resolve([]);
+  const handleUploadFiles = async (files: FileList, folderNames?: string[]): Promise<MediaAsset[]> => {
+    const all = Array.from(files);
+    const isProjectFile = (f: File) => /\.json$/i.test(f.name);
+    const arr = all.filter((f) => !isProjectFile(f));
+    const projects = all.filter(isProjectFile);
+    if (projects.length > 0) await insertDroppedProjects(projects);
+    if (arr.length === 0) return [];
     setImporting(true);
     setImportProgress({ percent: 0, label: `กำลังอัปโหลด ${arr.length} ไฟล์...` });
 
@@ -734,7 +738,7 @@ export default function App() {
 
   // Import a reusable asset directly from NAS 03_Assets library
   const handleImportNasAsset = async (item: NasAssetItem, addToTimeline: boolean) => {
-    if (item.mediaType === 'project') return handleInsertNasProject(item);
+    if (item.mediaType === 'project') return insertProjectAt({ filePath: item.path }, item.name, store.playhead);
     setImportProgress({ percent: 35, label: `กำลังดึงจาก NAS: ${item.name}` });
     try {
       const res = await fetch('/api/import-paths', {
@@ -783,27 +787,47 @@ export default function App() {
     }
   };
 
-  // แทรกโปรเจกต์ insert (.json) จาก NAS ลง timeline ที่หัวอ่าน โดยไม่แทนที่โปรเจกต์ที่เปิดอยู่
+  // แทรกโปรเจกต์ insert (.json) ลง timeline ที่หัวอ่าน โดยไม่แทนที่โปรเจกต์ที่เปิดอยู่
   const latestStoreRef = useRef(store);
   latestStoreRef.current = store;
-  const handleInsertNasProject = async (item: NasAssetItem) => {
-    const at = store.playhead;
-    const label = item.name.replace(/(\.cutpro)?\.json$/i, '');
+  const insertProjectAt = async (
+    source: { filePath: string } | { project: unknown },
+    fileName: string,
+    at: number
+  ) => {
+    const label = fileName.replace(/(\.cutpro)?\.json$/i, '');
     setImportProgress({ percent: 35, label: `กำลังเตรียม insert: ${label}` });
     try {
       const res = await fetch('/api/nas-assets/insert-project', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ filePath: item.path }),
+        body: JSON.stringify(source),
       });
       const out = await res.json();
       if (!res.ok) throw new Error(out.error);
       // ใช้ store ล่าสุด เผื่อมีการแก้ timeline ระหว่างรออ่านไฟล์จาก NAS
       latestStoreRef.current.insertProjectJson(out.project as ProjectData, at, label);
     } catch (err) {
-      store.showToast(`แทรกโปรเจกต์ไม่สำเร็จ: ${(err as Error).message || 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้'}`);
+      store.showToast(`แทรก "${label}" ไม่สำเร็จ: ${(err as Error).message || 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้'}`);
     } finally {
       setImportProgress(null);
+    }
+  };
+
+  // ไฟล์โปรเจกต์ที่ลากเข้า Project: แทรกทีละไฟล์ (ไม่อัปโหลดเป็น footage)
+  const insertDroppedProjects = async (files: File[]) => {
+    const at = store.playhead;
+    for (const f of files) {
+      let project: unknown;
+      try {
+        project = JSON.parse(await f.text());
+      } catch {
+        store.showToast(`"${f.name}" ไม่ใช่โปรเจกต์ CutPro`);
+        continue;
+      }
+      await insertProjectAt({ project }, f.name, at);
+      // รอ React วาดรอบใหม่ ให้ไฟล์ถัดไปเห็นแทร็กที่เพิ่งใช้ไป
+      await new Promise((r) => window.setTimeout(r, 50));
     }
   };
 

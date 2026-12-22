@@ -2,7 +2,8 @@ import type { MediaAsset, ProjectData, TimelineClip, Track } from '../types/edit
 
 export interface InsertPlan {
   clips: TimelineClip[];
-  newTracks: Track[];
+  /** แทร็กทั้งหมดหลังแทรก (รวมแทร็กที่สร้างใหม่) */
+  tracks: Track[];
   newAssets: MediaAsset[];
   /** ชื่อแทร็กวิดีโอที่ใช้วาง */
   videoTrackNames: string[];
@@ -37,6 +38,7 @@ function findSameAsset(assets: Record<string, MediaAsset>, incoming: MediaAsset)
 
 /**
  * วางแผนแทรกโปรเจกต์ insert ลงโปรเจกต์หลักที่เวลา `at`
+ * - ภาพ/วิดีโอลงใต้แทร็กข้อความที่แสดงอยู่ในช่วงนั้น ไม่ให้บังซับไตเติล
  * - วิดีโอลง V2 ขึ้นไป / เสียงลง A2 ขึ้นไป เฉพาะแทร็กที่ว่างตลอดช่วง ไม่ว่างก็สร้างแทร็กใหม่
  * - คงลำดับซ้อนและระยะห่างระหว่างชิ้นไว้ ไม่แก้คลิปเดิม
  */
@@ -49,7 +51,7 @@ export function planProjectInsert(
   const usable = insert.clips.filter((c) => !c.assetId || insert.assets[c.assetId]);
   const plan: InsertPlan = {
     clips: [],
-    newTracks: [],
+    tracks: target.tracks,
     newAssets: [],
     videoTrackNames: [],
     coversText: false,
@@ -77,47 +79,54 @@ export function planProjectInsert(
       const mine = usable.filter((c) => c.trackId === source.id);
       const start = Math.min(...mine.map((c) => c.startTime)) + shift;
       const end = Math.max(...mine.map((c) => c.startTime + c.duration)) + shift;
-      const all = [...target.tracks, ...plan.newTracks];
+      const overlaps = (c: TimelineClip) => c.startTime < end - EPS && c.startTime + c.duration > start + EPS;
+      const all = plan.tracks;
+
+      // แทร็กข้อความล่างสุดในช่วงนี้ — insert ที่เป็นภาพต้องอยู่ต่ำกว่า
+      const isFootage = type === 'video' && mine.some((c) => c.type !== 'text');
+      const textOrders = isFootage
+        ? target.clips
+            .filter((c) => c.type === 'text' && overlaps(c))
+            .map((c) => all.find((t) => t.id === c.trackId)?.order ?? Infinity)
+        : [];
+      const lowestText = Math.min(Infinity, ...textOrders);
+      const ceiling = lowestText > lastOrder ? lowestText : Infinity;
+
       let dest = all
-        .filter((t) => t.type === type && t.order > lastOrder && !t.locked && !t.muted)
+        .filter((t) => t.type === type && t.order > lastOrder && t.order < ceiling && !t.locked && !t.muted)
         .sort((a, b) => a.order - b.order)
-        .find(
-          (t) =>
-            !target.clips.some(
-              (c) => c.trackId === t.id && c.startTime < end - EPS && c.startTime + c.duration > start + EPS
-            )
-        );
+        .find((t) => !target.clips.some((c) => c.trackId === t.id && overlaps(c)));
       if (!dest) {
         const letter = type === 'video' ? 'V' : 'A';
         const siblings = all.filter((t) => t.type === type);
         let num = siblings.length + 1;
         while (all.some((t) => t.name === `${letter}${num}`)) num += 1;
-        dest = {
+        const order = Number.isFinite(ceiling)
+          ? ceiling
+          : Math.max(lastOrder, ...siblings.map((t) => t.order)) + 1;
+        const created: Track = {
           id: `${letter.toLowerCase()}${num}_${uid('tr').slice(-4)}`,
           name: `${letter}${num}`,
           type,
-          order: Math.max(lastOrder, ...siblings.map((t) => t.order)) + 1,
+          order,
           muted: false,
           solo: false,
           locked: false,
         };
-        plan.newTracks.push(dest);
+        dest = created;
+        // แทรกกลาง: ดันแทร็กชนิดเดียวกันที่อยู่ตั้งแต่ตำแหน่งนี้ขึ้นไป 1 ชั้น
+        const shifted = all.map((t) => (t.type === type && t.order >= order ? { ...t, order: t.order + 1 } : t));
+        // Timeline แสดงแถวตามลำดับใน array: วิดีโอบน→ล่าง (V สูงก่อน) แล้วตามด้วยเสียง
+        const below = type === 'video' ? shifted.findIndex((t) => t.type === 'audio' || t.order < order) : -1;
+        shifted.splice(below < 0 ? shifted.length : below, 0, created);
+        plan.tracks = shifted;
       }
       lastOrder = dest.order;
       trackIds.set(source.id, dest.id);
 
       if (type === 'video') {
-        const order = dest.order;
         plan.videoTrackNames.push(dest.name);
-        plan.coversText ||=
-          mine.some((c) => c.type !== 'text') &&
-          target.clips.some(
-            (c) =>
-              c.type === 'text' &&
-              c.startTime < end - EPS &&
-              c.startTime + c.duration > start + EPS &&
-              (target.tracks.find((t) => t.id === c.trackId)?.order ?? 0) < order
-          );
+        plan.coversText ||= Number.isFinite(lowestText) && ceiling === Infinity;
       }
     }
   }

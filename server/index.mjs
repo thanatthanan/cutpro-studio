@@ -15,7 +15,7 @@ import { colorChannels, colorLutFilter, cssColorFilters } from './colorMatrix.mj
 import { matchColors } from './colorMatch.mjs';
 import { detectSilences } from './silence.mjs';
 import { normalizeLoudness } from './loudness.mjs';
-import { loadInsertProject, projectSummary } from './insertProject.mjs';
+import { loadInsertProject, projectSummary, readProjectFile } from './insertProject.mjs';
 
 const execFileAsync = promisify(execFile);
 const APP_VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -73,6 +73,8 @@ function getUploadCategory(filename = '') {
 }
 
 const upload = multer({
+  // .json ไม่ใช่ footage — เดิมถูกอ่านเป็นวิดีโอเปล่า 0.1 วิ
+  fileFilter: (_req, file, cb) => cb(null, path.extname(file.originalname).toLowerCase() !== '.json'),
   storage: multer.diskStorage({
     destination: (req, file, cb) => {
       const sanitize = (s) => s.replace(/[^\w.\-\u0E00-\u0E7F ]/g, '_').trim() || 'Folder';
@@ -375,14 +377,15 @@ app.post('/api/nas/move', (req, res) => {
   }
 });
 
-// อ่านโปรเจกต์ insert จาก 03_Assets เพื่อแทรกลงโปรเจกต์ที่เปิดอยู่
+// อ่านโปรเจกต์ insert เพื่อแทรกลงโปรเจกต์ที่เปิดอยู่: ส่ง filePath (ใน 03_Assets) หรือ project (เนื้อไฟล์ที่ลากเข้ามา)
 app.post('/api/nas-assets/insert-project', async (req, res) => {
-  const fp = insideNas(req.body?.filePath);
-  if (!fp || !fp.startsWith(NAS_ASSETS_DIR + '/') || path.extname(fp).toLowerCase() !== '.json') {
+  const { project, filePath } = req.body || {};
+  const fp = project ? null : insideNas(filePath);
+  if (!project && (!fp || !fp.startsWith(NAS_ASSETS_DIR + '/') || path.extname(fp).toLowerCase() !== '.json')) {
     return res.status(400).json({ error: 'อนุญาตเฉพาะไฟล์ .json ใน 03_Assets' });
   }
   try {
-    res.json(await loadInsertProject(fp, UPLOAD_DIR, probeMedia));
+    res.json(await loadInsertProject(project || readProjectFile(fp), fp, UPLOAD_DIR, probeMedia));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

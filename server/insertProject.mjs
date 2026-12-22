@@ -9,11 +9,14 @@ export function readProjectFile(filePath) {
   try {
     if (fs.statSync(filePath).size > MAX_PROJECT_BYTES) return null;
     const data = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    if (!data?.sequence || !Array.isArray(data.clips) || !Array.isArray(data.tracks)) return null;
-    return data;
+    return isProject(data) ? data : null;
   } catch {
     return null;
   }
+}
+
+function isProject(data) {
+  return Boolean(data?.sequence) && Array.isArray(data.clips) && Array.isArray(data.tracks);
 }
 
 /** ความยาวรวม (วินาที) และจำนวนชิ้น — ใช้แสดงในรายการ NAS Assets; null = ไม่ใช่โปรเจกต์ที่มีคลิป */
@@ -45,7 +48,7 @@ export function resolveAssetPath(asset, projectFile, uploadDir, backupDir = PHON
 
   const name = path.basename(current).replace(/^\d{13}_/, '');
   if (name && asset.size) {
-    const candidates = [path.join(path.dirname(projectFile), name)];
+    const candidates = projectFile ? [path.join(path.dirname(projectFile), name)] : [];
     const m = name.match(/^(\d{4})(\d{2})\d{2}_/);
     if (m) {
       let phones = [];
@@ -60,10 +63,12 @@ export function resolveAssetPath(asset, projectFile, uploadDir, backupDir = PHON
   return exists ? current : null;
 }
 
-/** อ่านโปรเจกต์ insert พร้อม asset ที่ตรวจไฟล์แล้ว (key = assetId เดิมในโปรเจกต์) */
-export async function loadInsertProject(filePath, uploadDir, probeMedia) {
-  const project = readProjectFile(filePath);
-  if (!project) throw new Error('ไฟล์นี้ไม่ใช่โปรเจกต์ CutPro');
+/**
+ * เตรียมโปรเจกต์ insert พร้อม asset ที่ตรวจไฟล์แล้ว (key = assetId เดิมในโปรเจกต์)
+ * filePath = null เมื่อเนื้อโปรเจกต์มาจากการลากไฟล์เข้าเบราว์เซอร์ (ไม่รู้ตำแหน่งไฟล์)
+ */
+export async function loadInsertProject(project, filePath, uploadDir, probeMedia) {
+  if (!isProject(project)) throw new Error('ไฟล์นี้ไม่ใช่โปรเจกต์ CutPro');
   const used = [...new Set(project.clips.map((c) => c.assetId).filter(Boolean))];
   const assets = {};
   const missing = [];
