@@ -25,7 +25,7 @@ import { fillFactor } from '../utils/autoCrop';
 import { JumpZoomOptions, applyJumpZoom } from '../utils/jumpZoom';
 import type { OverlayItem } from '../utils/priceTag';
 import { SrtCue } from '../utils/srt';
-import { SubtitleLook, lookOf, subtitleTrack } from '../utils/subtitles';
+import { SubtitleLook, lookOf, subtitleTrack, textClip } from '../utils/subtitles';
 import { planProjectInsert } from '../utils/insertProject';
 import { withNewPaths } from '../utils/relink';
 import { changedSinceOpened, getAutosaveId, getTabProjectPath, getTabProjectVersion, restoreTabProject, saveTabProject } from '../utils/tabStorage';
@@ -1753,22 +1753,7 @@ export function useEditorStore() {
       const track = free ?? newVideoTracks(tracks, 1)[0];
       pushHistory(captureSnapshot());
       if (!free) setTracks((prev) => [track, ...prev]);
-      const created = cues.map(({ start, end, text }): TimelineClip => ({
-        id: uid('sub'),
-        assetId: '',
-        type: 'text',
-        name: text.slice(0, 24),
-        trackId: track.id,
-        startTime: start,
-        duration: end - start,
-        sourceStart: 0,
-        sourceDuration: 60,
-        enabled: true,
-        effects: { ...DEFAULT_EFFECTS, ...look.effects },
-        textStyle: { ...look.textStyle, content: text },
-        transitionIn: look.transitionIn,
-        transitionOut: look.transitionOut,
-      }));
+      const created = cues.map((cue) => textClip(look, track.id, cue));
       setClips([...kept, ...created]);
       setSelectedClipIds([]);
       setSelectedGapState(null);

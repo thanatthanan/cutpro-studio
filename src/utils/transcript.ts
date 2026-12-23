@@ -141,7 +141,7 @@ export const isLibraryFile = (asset?: MediaAsset) => Boolean(asset?.path.include
 
 const speedOf = (c: TimelineClip) => c.effects.speed || 1;
 export const endOf = (c: TimelineClip) => c.startTime + c.duration;
-const toTimeline = (c: TimelineClip, t: number) =>
+export const toTimeline = (c: TimelineClip, t: number) =>
   Math.min(endOf(c), Math.max(c.startTime, c.startTime + (t - c.sourceStart) / speedOf(c)));
 
 /** ลำดับคำแรกที่จบหลังเวลา t */
@@ -315,8 +315,8 @@ function sharedInOrder(x: string[], y: string[], weight: (t: string) => number):
 
 // ---------- ตัด ----------
 
-const AFTER = 0.12; // เว้นหลังคำที่เก็บไว้
-const BEFORE = 0.1; // เว้นก่อนคำที่เก็บไว้
+export const AFTER = 0.12; // เว้นหลังคำที่เก็บไว้
+export const BEFORE = 0.1; // เว้นก่อนคำที่เก็บไว้
 const NIBBLE = 0.24; // จุดตัดกินเข้าไปในคำข้าง ๆ ได้ไม่เกินสัดส่วนนี้ (โดนทั้งสองฝั่งก็ยังเหลือเกินครึ่งคำ)
 const REACH = 45; // เสียงจริงอาจเริ่มก่อน/จบหลังเวลาที่ถอดได้ไม่เกินนี้ (หน่วย 10 ms)
 
@@ -367,6 +367,14 @@ export function gapBetween(source: Transcript, i: number): Range {
   return [middle, middle];
 }
 
+/** เสียงของคำนี้เริ่ม/จบจริงตรงไหนบนไทม์ไลน์ (ไม่เลยขอบคลิป) */
+export const soundStart = (w: SpokenItem, transcripts: Transcripts) =>
+  w.index > 0 ? toTimeline(w.clip!, gapBetween(transcripts[w.clip!.assetId]!, w.index - 1)[1]) : w.start;
+export const soundEnd = (w: SpokenItem, transcripts: Transcripts) => {
+  const source = transcripts[w.clip!.assetId]!;
+  return w.index + 1 < source.words.length ? toTimeline(w.clip!, gapBetween(source, w.index)[0]) : w.end;
+};
+
 /**
  * ช่วงบนไทม์ไลน์ที่ต้องตัดเมื่อเอารายการที่เลือกออก
  * ตัดตรงช่วงเงียบข้างคำ เหลือจังหวะหายใจสั้น ๆ ไว้ · ช่วงไม่มีคำพูดยาว ๆ ที่ไม่ได้เลือกยังอยู่ครบ
@@ -377,13 +385,6 @@ function rangesToCut(items: SpokenItem[], selected: Set<string>, voice: Timeline
     const [e, s] = gapBetween(transcripts[x.clip.assetId]!, x.index);
     return [toTimeline(x.clip, e), toTimeline(x.clip, s)];
   };
-  /** เสียงของคำนี้เริ่ม/จบจริงตรงไหน (ไม่เลยขอบคลิป) */
-  const soundStart = (w: SpokenItem) => (w.index > 0 ? toTimeline(w.clip!, gapBetween(transcripts[w.clip!.assetId]!, w.index - 1)[1]) : w.start);
-  const soundEnd = (w: SpokenItem) => {
-    const source = transcripts[w.clip!.assetId]!;
-    return w.index + 1 < source.words.length ? toTimeline(w.clip!, gapBetween(source, w.index)[0]) : w.end;
-  };
-
   /**
    * คำที่เก็บไว้โดนกินได้อีกข้างละกี่วินาที — คำที่ขอบคลิปตัดไปแล้วบางส่วนเหลือให้กินน้อยลง
    * และคำสั้นมากต้องเหลืออย่างน้อย 0.06 วิ ไม่งั้นจะหายไปทั้งคำ
@@ -403,22 +404,22 @@ function rangesToCut(items: SpokenItem[], selected: Set<string>, voice: Timeline
 
     let start: number;
     if (first.kind === 'pause') {
-      start = before?.clip && first.start - before.end < 0.001 ? soundEnd(before) + AFTER : first.start;
+      start = before?.clip && first.start - before.end < 0.001 ? soundEnd(before, transcripts) + AFTER : first.start;
     } else {
       const quiet = before && gap(before, first);
       if (quiet) start = Math.max(Math.min(quiet[0] + AFTER, quiet[1]), before.end - spare(before));
-      else if (before?.kind === 'pause' && first.start - before.end < 0.001) start = Math.max(before.start, soundStart(first) - 0.05);
+      else if (before?.kind === 'pause' && first.start - before.end < 0.001) start = Math.max(before.start, soundStart(first, transcripts) - 0.05);
       else start = Math.max(first.clip!.startTime, before?.end ?? 0);
       start = Math.min(start, first.start + (first.end - first.start) * NIBBLE);
     }
 
     let end: number;
     if (last.kind === 'pause') {
-      end = after?.clip && after.start - last.end < 0.001 ? soundStart(after) - BEFORE : last.end;
+      end = after?.clip && after.start - last.end < 0.001 ? soundStart(after, transcripts) - BEFORE : last.end;
     } else {
       const quiet = after && gap(last, after);
       if (quiet) end = Math.min(Math.max(quiet[1] - BEFORE, quiet[0]), after.start + spare(after));
-      else if (after?.kind === 'pause' && after.start - last.end < 0.001) end = Math.min(after.end, soundEnd(last) + 0.05);
+      else if (after?.kind === 'pause' && after.start - last.end < 0.001) end = Math.min(after.end, soundEnd(last, transcripts) + 0.05);
       else end = Math.min(endOf(last.clip!), after?.start ?? Infinity);
       end = Math.max(end, last.end - (last.end - last.start) * NIBBLE);
     }

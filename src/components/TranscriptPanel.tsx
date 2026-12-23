@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Captions, Loader2, Pencil, Repeat2, RotateCcw, Scissors, TriangleAlert, X } from 'lucide-react';
-import type { MediaAsset, SequenceSettings, TimelineClip, Track } from '../types/editor';
+import { Captions, Loader2, Pencil, Repeat2, RotateCcw, Scissors, Smartphone, TriangleAlert, X } from 'lucide-react';
+import type { Marker, MediaAsset, SequenceSettings, TimelineClip, Track } from '../types/editor';
 import type { SrtCue } from '../utils/srt';
 import {
   isLibraryFile,
@@ -16,6 +16,7 @@ import {
 } from '../utils/transcript';
 import { buildCues, commonLook, defaultLook, existingSubtitles, type SubtitleLook } from '../utils/subtitles';
 import { loadWordRules, useTranscripts, type TranscriptFile } from '../utils/useTranscripts';
+import { ShortsModal } from './ShortsModal';
 
 interface TranscriptPanelProps {
   clips: TimelineClip[];
@@ -27,6 +28,8 @@ interface TranscriptPanelProps {
   onCut: (plan: CutPlan) => void;
   onSubtitles: (cues: SrtCue[], look: SubtitleLook, replaceIds: string[]) => void;
   onMessage: (text: string, ms?: number) => void;
+  /** หน้าต่างทำ Shorts */
+  shorts: { open: boolean; setOpen: (open: boolean) => void; markers: Marker[]; projectPath: string | null; proxyEnabled: boolean };
 }
 
 const clock = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
@@ -41,7 +44,7 @@ const lastLook = (sequence: SequenceSettings): SubtitleLook | null => {
   }
 };
 
-export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({ clips, tracks, assets, sequence, playhead, onSeek, onCut, onSubtitles, onMessage }) => {
+export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({ clips, tracks, assets, sequence, playhead, onSeek, onCut, onSubtitles, onMessage, shorts }) => {
   const voice = useMemo(() => voiceClips(clips, tracks, assets), [clips, tracks, assets]);
   const files = useMemo(() => {
     const speaking = new Set(voice.map((c) => c.assetId));
@@ -56,6 +59,7 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({ clips, tracks,
   const items = useMemo(() => markFillers(spokenItems(voice, transcripts)), [voice, transcripts]);
   const lines = useMemo(() => spokenLines(items, transcripts), [items, transcripts]);
   const order = useMemo(() => lines.flatMap((l) => l.items), [lines]);
+  const source = useMemo(() => ({ timeline: { sequence, clips, tracks, assets }, items, transcripts }), [sequence, clips, tracks, assets, items, transcripts]);
 
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const anchor = useRef(0);
@@ -176,8 +180,11 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({ clips, tracks,
     l.retakeAt === undefined ? [] : [...l.items, ...(lines[i + 1]?.items[0].kind === 'pause' ? lines[i + 1].items : [])]
   );
   const hasWords = order.some((i) => i.kind === 'word');
+  // คลิปแนวตั้งสั้น ๆ เป็น Short อยู่แล้ว
+  const longVideo = sequence.width >= sequence.height || clips.some((c) => c.startTime + c.duration > 90);
 
   return (
+    <>
     <div className="speech" onKeyDown={onKeyDown}>
       <div className="speech-bar">
         <button className="btn" disabled={!fillers.length} onClick={() => select(fillers)} title="เลือกคำว่า เอ่อ อ่า และคำที่พูดติด ทั้งไทม์ไลน์">
@@ -187,6 +194,11 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({ clips, tracks,
           <i className="speech-dot repeat" /> พูดซ้ำ {retakes.length}
         </button>
         <span style={{ flex: 1 }} />
+        {longVideo && (
+          <button className="btn" disabled={!hasWords} onClick={() => shorts.setOpen(true)} title="เลือกช่วงจากบทพูด ได้โปรเจกต์ 9:16 พร้อมซับ พาดหัว เพลง และปุ่ม Subscribe">
+            <Smartphone size={13} /> ทำ Shorts
+          </button>
+        )}
         <button
           className="btn btn-primary"
           disabled={!hasWords || pending.length > 0}
@@ -248,6 +260,7 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({ clips, tracks,
           onEdit={setEditing}
           onCut={cut}
           onClear={() => select([])}
+          onShort={longVideo ? () => shorts.setOpen(true) : undefined}
           onFix={async (text, everywhere) => {
             const [first, last] = [chosen[0], chosen[chosen.length - 1]];
             const { key, words } = transcripts[first.clip!.assetId]!;
@@ -263,6 +276,24 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({ clips, tracks,
       )}
       <WordRules open={showRules} onToggle={() => setShowRules((v) => !v)} transcripts={transcripts} onForget={forgetWord} />
     </div>
+    {shorts.open && (
+      <ShortsModal
+        source={source}
+        lines={lines}
+        markers={shorts.markers}
+        projectPath={shorts.projectPath}
+        proxyEnabled={shorts.proxyEnabled}
+        picked={chosen.filter((i) => i.kind === 'word')}
+        waiting={
+          pending.length
+            ? `กำลังถอดเสียง ${speaking.length - pending.length}/${speaking.length} ไฟล์ เสร็จแล้วจะขึ้นหัวข้อให้เลือกเอง`
+            : null
+        }
+        problem={failed.length ? `ถอดเสียงไม่สำเร็จ ${failed.length} ไฟล์ ดูรายละเอียดในแท็บบทพูด` : null}
+        onClose={() => shorts.setOpen(false)}
+      />
+    )}
+    </>
   );
 };
 
@@ -316,8 +347,9 @@ const SelectionBar: React.FC<{
   onEdit: (on: boolean) => void;
   onCut: () => void;
   onClear: () => void;
+  onShort?: () => void;
   onFix: (text: string, everywhere: boolean) => void;
-}> = ({ chosen, seconds, editing, onEdit, onCut, onClear, onFix }) => {
+}> = ({ chosen, seconds, editing, onEdit, onCut, onClear, onShort, onFix }) => {
   const words = chosen.filter((i) => i.kind === 'word');
   // แก้คำได้เมื่อเลือกคำที่ติดกันในไฟล์เดียว
   const editable = words.length === chosen.length && chosen.every((w, i) => !i || (w.clip!.assetId === chosen[i - 1].clip!.assetId && w.index === chosen[i - 1].index + 1));
@@ -353,6 +385,7 @@ const SelectionBar: React.FC<{
       </span>
       <span style={{ flex: 1 }} />
       {editable && <button className="btn" onClick={() => onEdit(true)} title="ถอดเสียงมาผิด แก้คำได้ (หรือดับเบิลคลิกที่คำ)"><Pencil size={12} /> แก้คำ</button>}
+      {onShort && words.length > 0 && <button className="btn" onClick={onShort} title="ทำ Short จากคำที่เลือก (คลิปยาวไม่เปลี่ยน)"><Smartphone size={12} /> ทำ Short</button>}
       <button className="btn btn-danger" onClick={onCut} title="ตัดช่วงนี้ออกจากไทม์ไลน์ (Delete)"><Scissors size={13} /> ตัดออก</button>
       <button className="btn btn-ghost" onClick={onClear} title="ยกเลิกการเลือก (Esc)"><X size={13} /></button>
     </div>

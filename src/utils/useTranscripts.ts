@@ -26,7 +26,7 @@ function parse(raw: { key: string; rev: string; words: [string, number, number][
   return transcript;
 }
 
-async function request(url: string, body?: unknown, method = 'POST') {
+export async function request(url: string, body?: unknown, method = 'POST') {
   const res = await fetch(url, body === undefined ? undefined : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || 'เซิร์ฟเวอร์ตอบกลับผิดพลาด');

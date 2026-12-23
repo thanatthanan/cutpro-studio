@@ -43,6 +43,7 @@ interface ProgramMonitorProps {
   selectedClipIds: string[];
   proxyEnabled?: boolean;
   mediaReloadKey?: number;
+  watchOnly?: boolean;
   onTogglePlay: () => void;
   onSeek: (time: number) => void;
   onStepFrame: (deltaFrames: number) => void;
@@ -55,6 +56,31 @@ interface ProgramMonitorProps {
   onCaptureHistory: () => void;
   onSetClipTransformAbsolute?: (clipId: string, patch: Partial<ClipEffects>) => void;
 }
+
+const idle = () => {};
+/** จอดูอย่างเดียว: ภาพและเสียงเหมือนจอหลักทุกอย่าง แต่ไม่มีแถบปุ่มและแก้คลิปบนจอไม่ได้ */
+export const PreviewScreen: React.FC<
+  Pick<ProgramMonitorProps, 'sequence' | 'tracks' | 'clips' | 'assets' | 'playhead' | 'timelineDuration' | 'isPlaying' | 'proxyEnabled'>
+> = (props) => (
+  <ProgramMonitor
+    {...props}
+    watchOnly
+    playbackRate={1}
+    inPoint={null}
+    outPoint={null}
+    selectedClipIds={[]}
+    onTogglePlay={idle}
+    onSeek={idle}
+    onStepFrame={idle}
+    onSetIn={idle}
+    onSetOut={idle}
+    onAddMarker={idle}
+    onSelectClip={idle}
+    onUpdateClipEffects={idle}
+    onUpdateClipText={idle}
+    onCaptureHistory={idle}
+  />
+);
 
 // Crop: ตัดขอบเป็น % ของภาพจริง (ไม่ใช่กล่อง element ที่มีแถบดำจาก objectFit: contain)
 function cropClipPath(
@@ -93,6 +119,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   selectedClipIds,
   proxyEnabled = false,
   mediaReloadKey = 0,
+  watchOnly = false,
   onTogglePlay,
   onSeek,
   onStepFrame,
@@ -111,17 +138,18 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   const [fitSize, setFitSize] = useState({ w: 640, h: 360 });
   const [previewZoom, setPreviewZoom] = useState<number>(1);
   const [showOverflow, setShowOverflow] = useState<boolean>(true);
-  const [showSafeMargins, setShowSafeMargins] = useState<boolean>(() => readSafeCfg().on);
+  const [showSafeMargins, setShowSafeMargins] = useState<boolean>(() => !watchOnly && readSafeCfg().on);
   const [safePresetId, setSafePresetId] = useState<string>(() => readSafeCfg().preset);
   const [unsafeTextIds, setUnsafeTextIds] = useState<string[]>([]);
   const canvasFrameRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
+    if (watchOnly) return;
     try {
       localStorage.setItem(SAFE_CFG_KEY, JSON.stringify({ on: showSafeMargins, preset: safePresetId }));
     } catch {
       /* ignore */
     }
-  }, [showSafeMargins, safePresetId]);
+  }, [watchOnly, showSafeMargins, safePresetId]);
   // ตรวจว่าข้อความชิ้นไหนล้นออกนอก Safe zone (วัดจากกล่องที่วาดจริงบนจอ)
   useLayoutEffect(() => {
     const frame = canvasFrameRef.current;
@@ -448,13 +476,14 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     selectedVisibleClip?.keyframes?.posY?.length
   );
 
-  const overflowVisible = showOverflow && !isPlaying;
+  const overflowVisible = showOverflow && !isPlaying && !watchOnly;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
       <div style={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' }}>
         <div
           className="monitor-stage"
+          style={watchOnly ? { pointerEvents: 'none' } : undefined}
           ref={stageRef}
           onWheel={(e) => {
             if (e.ctrlKey || e.metaKey) {
@@ -1090,7 +1119,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
         )}
 
         {/* Proxy active badge */}
-        {usingProxyNow && (
+        {usingProxyNow && !watchOnly && (
           <div
             style={{
               position: 'absolute',
@@ -1131,7 +1160,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       </div>
 
       {/* Transport Bar */}
-      <div className="monitor-transport">
+      {!watchOnly && <div className="monitor-transport">
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <span className="timecode-display">{formatTimecode(playhead, sequence.fps)}</span>
           {(inPoint !== null || outPoint !== null) && (
@@ -1253,7 +1282,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
           )}
           <span className="timecode-duration">{formatTimecode(timelineDuration, sequence.fps)}</span>
         </div>
-      </div>
+      </div>}
     </div>
   );
 };

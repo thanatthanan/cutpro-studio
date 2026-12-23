@@ -65,6 +65,7 @@ export default function App() {
   const [showSilenceCut, setShowSilenceCut] = useState(false);
   const [showAutoDuck, setShowAutoDuck] = useState(false);
   const [showJumpZoom, setShowJumpZoom] = useState(false);
+  const [showShorts, setShowShorts] = useState(false);
   const [showPriceTag, setShowPriceTag] = useState(false);
   const [showColorMatch, setShowColorMatch] = useState(false);
   const [colorMatchInit, setColorMatchInit] = useState<{ refId?: string; targetIds?: string[] }>({});
@@ -1051,6 +1052,7 @@ export default function App() {
   // Global Premiere Pro Keyboard Shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (showShorts) return; // หน้าต่างทำ Shorts มีปุ่มลัดของตัวเอง
       const target = e.target as HTMLElement | null;
       const isInput =
         target &&
@@ -1243,7 +1245,7 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [store, currentProjectPath, showExport, showShortcuts]);
+  }, [store, currentProjectPath, showExport, showShortcuts, showShorts]);
 
   const videoAssetsList = Object.values(store.assets).filter((a) => a.mediaType === 'video');
   const proxyReadyCount = videoAssetsList.filter((a) => Boolean(a.proxyUrl)).length;
@@ -1388,6 +1390,11 @@ export default function App() {
             onColorMatch={() => openColorMatch('menu')}
             onSilenceCut={() => setShowSilenceCut(true)}
             onSpeech={() => setLeftTab('speech')}
+            onShorts={() => {
+              store.setIsPlaying(false);
+              setLeftTab('speech');
+              setShowShorts(true);
+            }}
             onBlurBgSelected={() => store.addBlurBackground(store.selectedClipIds)}
             onBlurBgAll={() => store.addBlurBackground(null)}
             onAutoDuck={() => setShowAutoDuck(true)}
@@ -1516,6 +1523,16 @@ export default function App() {
               }
               onSubtitles={store.placeSubtitles}
               onMessage={store.showToast}
+              shorts={{
+                open: showShorts,
+                setOpen: (open) => {
+                  store.setIsPlaying(false);
+                  setShowShorts(open);
+                },
+                markers: store.markers,
+                projectPath: currentProjectPath,
+                proxyEnabled: store.proxyEnabled,
+              }}
             />
           ) : (
             <EffectControls

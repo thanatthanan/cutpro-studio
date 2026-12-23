@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Bot, ChevronDown, Wand2, Subtitles, CheckCircle2, Crop, Wrench, Circle, Sparkles, Palette, AudioLines, Layers, Music2, ScrollText, ZoomIn } from 'lucide-react';
+import { Bot, ChevronDown, Wand2, Subtitles, CheckCircle2, Crop, Wrench, Circle, Sparkles, Palette, AudioLines, Layers, Music2, ScrollText, Smartphone, ZoomIn } from 'lucide-react';
 
 interface AiLocalMenuProps {
   selectedVideoCount: number;
@@ -13,6 +13,7 @@ interface AiLocalMenuProps {
   onColorMatch: () => void;
   onSilenceCut: () => void;
   onSpeech: () => void;
+  onShorts: () => void;
   onBlurBgSelected: () => void;
   onBlurBgAll: () => void;
   onAutoDuck: () => void;
@@ -55,6 +56,7 @@ export const AiLocalMenu: React.FC<AiLocalMenuProps> = ({
   onColorMatch,
   onSilenceCut,
   onSpeech,
+  onShorts,
   onBlurBgSelected,
   onBlurBgAll,
   onAutoDuck,
@@ -204,6 +206,12 @@ export const AiLocalMenu: React.FC<AiLocalMenuProps> = ({
             title="ตัดจากบทพูด + ซับทั้งไทม์ไลน์"
             desc="ลบประโยคในบทพูดแล้วคลิปตัดตาม ชี้คำว่าเอ่อและประโยคที่พูดซ้ำให้"
             onClick={run(onSpeech)}
+          />
+          <Item
+            icon={<Smartphone size={15} />}
+            title="ทำ Shorts จากคลิปยาว"
+            desc="เลือกช่วงจากบทพูด ได้โปรเจกต์ 9:16 พร้อมซับ พาดหัว เพลง และปุ่ม Subscribe"
+            onClick={run(onShorts)}
           />
           <Item
             icon={<AudioLines size={15} />}

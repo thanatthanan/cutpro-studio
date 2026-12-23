@@ -20,6 +20,7 @@ import { parseProject, writeFileAtomic } from './projectFile.mjs';
 import { createAutosaveStore } from './autosave.mjs';
 import { relinkAssets, uploadName } from './relink.mjs';
 import { createTranscripts } from './transcripts.mjs';
+import { createShorts } from './shorts.mjs';
 
 const execFileAsync = promisify(execFile);
 const APP_VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -1210,6 +1211,21 @@ app.delete('/api/word-fixes', (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
+
+// ============================================================
+// Shorts จากคลิปยาว (ดู shorts.mjs)
+// ============================================================
+const shorts = createShorts({ assetsDir: NAS_ASSETS_DIR, projectsDir: DEFAULT_PROJECTS_DIR, probeMedia });
+
+for (const action of ['context', 'song', 'headlines', 'create']) {
+  app.post(`/api/shorts/${action}`, async (req, res) => {
+    try {
+      res.json(await shorts[action](req.body || {}));
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+}
 
 // Helper: build FFmpeg piecewise linear keyframe expression (for volume or opacity)
 function buildKeyframeExpr(keyframes, trimOffset, maxRatio = 2, timeVar = 't') {

@@ -1,7 +1,8 @@
 // ซับไตเติลทั้งไทม์ไลน์จากบทพูด: เรียบเรียงคำ แบ่งบรรทัดให้พอดีจอ หน้าตาเหมือนซับที่ใช้อยู่
-import type { ClipEffects, ClipTransition, MediaAsset, SequenceSettings, TextStyle, TimelineClip, Track } from '../types/editor';
+import { DEFAULT_EFFECTS, type ClipEffects, type ClipTransition, type MediaAsset, type SequenceSettings, type TextStyle, type TimelineClip, type Track } from '../types/editor';
 import type { SrtCue } from './srt';
 import { cssFontFamily, resolveTextStyle } from './textStyle';
+import { uid } from './timecode';
 import { DIGITS, endOf, isLibraryFile, joinWords, PAUSE, splitLines, textWidth, TRAILING, type SpokenItem } from './transcript';
 
 // ---------- ข้อความ ----------
@@ -112,7 +113,7 @@ function boxWidth({ width }: Pick<SequenceSettings, 'width'>, { textStyle, effec
 }
 
 /** วัดความกว้างข้อความด้วยฟอนต์จริงของซับ */
-function measurer({ textStyle }: SubtitleLook): (text: string) => number {
+export function measurer({ textStyle }: SubtitleLook): (text: string) => number {
   const t = resolveTextStyle(textStyle);
   const context = document.createElement('canvas').getContext('2d')!;
   context.font = `${t.italic ? 'italic ' : ''}${t.fontWeight} ${t.fontSize}px ${cssFontFamily(t.fontFamily)}`;
@@ -141,6 +142,24 @@ export function lookOf({ textStyle, effects, transitionIn, transitionOut }: Time
   const { content: _content, ...style } = textStyle!;
   return { textStyle: style, effects: { ...effects }, transitionIn, transitionOut };
 }
+
+/** คลิปข้อความหนึ่งชิ้นในหน้าตานั้น (id ที่ขึ้นต้นด้วย sub คือซับ ดู existingSubtitles) */
+export const textClip = (look: SubtitleLook, trackId: string, { start, end, text }: SrtCue, kind: 'sub' | 'txt' = 'sub'): TimelineClip => ({
+  id: uid(kind),
+  assetId: '',
+  type: 'text',
+  name: text.slice(0, 24),
+  trackId,
+  startTime: start,
+  duration: end - start,
+  sourceStart: 0,
+  sourceDuration: 60,
+  enabled: true,
+  effects: { ...DEFAULT_EFFECTS, ...look.effects },
+  textStyle: { ...look.textStyle, content: text },
+  transitionIn: look.transitionIn,
+  transitionOut: look.transitionOut,
+});
 
 /**
  * ซับที่มีอยู่แล้วบนไทม์ไลน์: ข้อความที่วางตำแหน่งและขนาดเดียวกันบนแทร็กเดียวกัน ต่อเนื่องกันไปหลายบรรทัด

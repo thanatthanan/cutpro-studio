@@ -49,7 +49,7 @@ export function stripJumpZoom(c: TimelineClip): TimelineClip {
   return { ...c, effects: ef };
 }
 
-function applyPunch(c: TimelineClip, opts: JumpZoomOptions, seqHeight: number): TimelineClip {
+export function applyPunch(c: TimelineClip, opts: JumpZoomOptions, seqHeight: number): TimelineClip {
   const m = 1 + opts.zoomPercent / 100;
   const ef = { ...c.effects };
   // จุดโฟกัส F (px จากกลางจอ, +ลง) ต้องอยู่ที่เดิมหลังซูม: pos' = m·pos + F·(1−m)
