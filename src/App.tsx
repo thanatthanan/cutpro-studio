@@ -24,7 +24,11 @@ import { JumpZoomModal } from './components/JumpZoomModal';
 import { PriceTagModal } from './components/PriceTagModal';
 import { APP_VERSION } from './version';
 import { SaveConflict, SaveConflictModal } from './components/SaveConflictModal';
-import { getTabProjectPath, getTabProjectVersion, setTabProjectPath } from './utils/tabStorage';
+import { RecoverModal, UnsavedWork } from './components/RecoverModal';
+import { getAutosaveId, getTabProjectPath, getTabProjectVersion, openAutosaveIds, setTabProjectPath, startNewAutosave } from './utils/tabStorage';
+import { RelinkResult, relinkMessage, withNewPaths } from './utils/relink';
+import { shortcutKey } from './utils/shortcutKey';
+import { uid } from './utils/timecode';
 import { applyFillCrop, isLowResCrop } from './utils/autoCrop';
 import { ClipEffects, MediaAsset, ProjectData, TimelineClip } from './types/editor';
 
@@ -117,6 +121,31 @@ export default function App() {
   const rememberProjectPath = (p: string | null, version: string | null) => {
     setCurrentProjectPath(p);
     setTabProjectPath(p, version);
+  };
+
+  // งานที่บันทึกอัตโนมัติไว้แต่ยังไม่ได้เซฟ (ไม่รวมงานที่เปิดอยู่ในแท็บไหนก็ตาม)
+  const [unsavedWork, setUnsavedWork] = useState<UnsavedWork[]>([]);
+  const [showRecover, setShowRecover] = useState(false);
+  const refreshUnsavedWork = async () => {
+    try {
+      const res = await fetch(`/api/autosave?own=${getAutosaveId()}`);
+      if (!res.ok) return;
+      const { items } = (await res.json()) as { items: UnsavedWork[] };
+      const open = await openAutosaveIds();
+      setUnsavedWork(items.filter((i) => !open.has(i.id)));
+    } catch {}
+  };
+  useEffect(() => {
+    void refreshUnsavedWork();
+    window.addEventListener('focus', refreshUnsavedWork); // แท็บอื่นอาจเพิ่งปิดไปทั้งที่ยังไม่ได้เซฟ
+    return () => window.removeEventListener('focus', refreshUnsavedWork);
+  }, [showRecover]);
+
+  // เปลี่ยนไปทำอีกงาน: งานเดิมที่ยังไม่ได้เซฟอยู่ในไฟล์บันทึกอัตโนมัติของมันเอง กู้คืนได้
+  const switchProject = (p: string | null, version: string | null, autosaveId?: string) => {
+    startNewAutosave(autosaveId);
+    rememberProjectPath(p, version);
+    void refreshUnsavedWork();
   };
 
   useEffect(() => {
@@ -560,7 +589,7 @@ export default function App() {
         return r.json();
       })
       .then((out) => {
-        rememberProjectPath(projectParam, out.version);
+        switchProject(projectParam, out.version);
         store.loadProjectJson(out.data);
         window.history.replaceState({}, '', window.location.pathname);
       })
@@ -830,14 +859,57 @@ export default function App() {
     }
   };
 
+  // ไฟล์สื่อที่ย้ายที่หรือถูกล้างจากแคช: หาไฟล์เดิมบน NAS / ที่สำรองมือถือ แล้วลิงก์ใหม่
+  const relinkMissingMedia = async (): Promise<RelinkResult> => {
+    const assets = Object.values(latestStoreRef.current.assets);
+    if (assets.length === 0) return { relinked: {}, missing: [], offline: [] };
+    const res = await fetch('/api/relink-assets', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        assets: assets.map(({ id, name, path, size }) => ({ id, name, path, size })),
+        projectPath: getTabProjectPath(),
+      }),
+    });
+    if (!res.ok) throw new Error('Relink failed');
+    const out: RelinkResult = await res.json();
+    if (Object.keys(out.relinked).length > 0) latestStoreRef.current.relinkAssets(out.relinked);
+    return out;
+  };
+
+  const checkedLoadRef = useRef(-1);
+  useEffect(() => {
+    if (checkedLoadRef.current === store.loadCount) return; // StrictMode เรียก effect ซ้ำ
+    checkedLoadRef.current = store.loadCount;
+    (async () => {
+      const out = await relinkMissingMedia();
+      if (checkedLoadRef.current !== store.loadCount) return; // เปิดโปรเจกต์อื่นไปแล้ว
+      const message = relinkMessage(out);
+      if (!message) return;
+      latestStoreRef.current.showToast(message, 8000);
+      const moved = Object.entries(withNewPaths(latestStoreRef.current.assets, out.relinked)).filter(([id]) => out.relinked[id]);
+      if (moved.length === 0) return;
+      const res = await fetch('/api/reload-assets', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ assets: Object.fromEntries(moved) }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.regeneratedThumbs) return;
+      latestStoreRef.current.addAssets(Object.values(data.assets));
+      setMediaReloadKey((k) => k + 1);
+    })().catch(() => {});
+  }, [store.loadCount]);
+
   // Reload all project footage streams & regenerate missing thumbnails without touching timeline edits
   const handleReloadFootage = async () => {
     setReloadingFootage(true);
     try {
+      const relink = await relinkMissingMedia();
       const res = await fetch('/api/reload-assets', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ assets: store.assets }),
+        body: JSON.stringify({ assets: withNewPaths(store.assets, relink.relinked) }),
       });
       if (!res.ok) throw new Error('Reload failed');
       const data = await res.json();
@@ -845,15 +917,12 @@ export default function App() {
         store.addAssets(Object.values(data.assets));
       }
       setMediaReloadKey((k) => k + 1);
-      if (data.missing > 0) {
-        store.showToast(
-          `โหลด Footage ใหม่แล้ว (${data.available}/${data.total} พร้อม, ไม่พบ ${data.missing} ไฟล์ — ตรวจสอบ NAS)`
-        );
-      } else {
-        const thumbNote =
-          data.regeneratedThumbs > 0 ? ` · สร้าง Thumbnail ใหม่ ${data.regeneratedThumbs} ไฟล์` : '';
-        store.showToast(`โหลด Footage ใหม่แล้ว (${data.available}/${data.total} ไฟล์พร้อมใช้งาน${thumbNote})`);
-      }
+      const thumbNote = data.regeneratedThumbs > 0 ? ` · สร้าง Thumbnail ใหม่ ${data.regeneratedThumbs} ไฟล์` : '';
+      const note = relinkMessage(relink);
+      store.showToast(
+        `โหลด Footage ใหม่แล้ว (${data.available}/${data.total} ไฟล์พร้อมใช้งาน${thumbNote})${note ? ` · ${note}` : ''}`,
+        note ? 8000 : undefined
+      );
     } catch {
       setMediaReloadKey((k) => k + 1);
       store.showToast('เชื่อมต่อเซิร์ฟเวอร์ CutPro (port 3001) ไม่ได้ — ลองสตาร์ตใหม่');
@@ -904,6 +973,7 @@ export default function App() {
           defaultName: `${store.sequence.name.replace(/\s+/g, '_')}.cutpro.json`,
           checkVersion: true,
           version: overwriteVersion ?? getTabProjectVersion(),
+          autosaveId: getAutosaveId(),
         }),
       });
       const out = await res.json();
@@ -934,7 +1004,7 @@ export default function App() {
       return;
     }
     store.resetProject();
-    rememberProjectPath(null, null);
+    switchProject(null, null);
     setLeftTab('project');
   };
 
@@ -945,11 +1015,35 @@ export default function App() {
       const out = await res.json();
       if (out.cancelled) return;
       if (!res.ok) throw new Error(out.error || 'Open failed');
-      rememberProjectPath(out.filePath, out.version);
+      switchProject(out.filePath, out.version);
       store.loadProjectJson(out.data);
     } catch {
       store.showToast('เปิดไฟล์โปรเจกต์ไม่สำเร็จ');
     }
+  };
+
+  const handleRecover = async (item: UnsavedWork) => {
+    try {
+      const newId = uid('tab');
+      const res = await fetch(`/api/autosave/${item.id}/take`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ newId }),
+      });
+      if (!res.ok) throw new Error('Recover failed');
+      const out = await res.json();
+      switchProject(out.projectPath, out.projectVersion, newId);
+      latestStoreRef.current.loadProjectJson(out.data);
+      setShowRecover(false);
+    } catch {
+      store.showToast('กู้คืนงานนี้ไม่สำเร็จ');
+    }
+  };
+
+  const handleDeleteUnsaved = async (item: UnsavedWork) => {
+    if (!window.confirm('ลบงานที่ยังไม่ได้เซฟนี้ถาวรใช่ไหม? กู้คืนอีกไม่ได้')) return;
+    await fetch(`/api/autosave/${item.id}`, { method: 'DELETE' }).catch(() => {});
+    await refreshUnsavedWork();
   };
 
   // Global Premiere Pro Keyboard Shortcuts
@@ -970,7 +1064,7 @@ export default function App() {
       if (isInput && !(nonTextInput && isUndoKey)) return;
 
       const cmd = e.metaKey || e.ctrlKey;
-      const key = e.key.toLowerCase();
+      const key = shortcutKey(e);
       const code = e.code;
 
       // Cmd/Ctrl shortcuts (support both English e.key and Thai-layout e.code)
@@ -1060,6 +1154,8 @@ export default function App() {
         return;
       }
 
+      if (e.altKey && /^[a-z]$/.test(key) && key !== 'x') return; // ⌥ + ตัวอักษร มีแค่ ⌥X
+
       if (key === 'v') {
         store.setTool('select');
         store.showToast('Selection Tool (V)');
@@ -1132,13 +1228,13 @@ export default function App() {
           store.selectGap(null);
           store.setSelectedClipIds([]);
         }
-      } else if (e.key === '=' || e.key === '+') {
+      } else if (key === '=' || key === '+') {
         store.setZoom((z) => Math.min(400, z * 1.25));
-      } else if (e.key === '-') {
+      } else if (key === '-') {
         store.setZoom((z) => Math.max(0.05, z / 1.25));
-      } else if (e.key === '\\') {
+      } else if (key === '\\') {
         store.setZoom(Math.max(0.05, Math.min(400, 900 / Math.max(5, store.timelineDuration))));
-      } else if (e.key === '?') {
+      } else if (key === '?') {
         setShowShortcuts((v) => !v);
       }
     };
@@ -1270,6 +1366,8 @@ export default function App() {
         onSaveProject={() => handleSaveProject(false)}
         onSaveProjectAs={() => handleSaveProject(true)}
         onOpenProjectDisk={handleOpenProjectDisk}
+        unsavedCount={unsavedWork.length}
+        onOpenRecover={() => setShowRecover(true)}
         onNewProject={handleNewProject}
         onLoadProject={store.loadProjectJson}
         importing={importing}
@@ -1644,6 +1742,15 @@ export default function App() {
           onOverwrite={() => handleSaveProject(false, saveConflict.diskVersion)}
           onSaveAs={() => handleSaveProject(true)}
           onClose={() => setSaveConflict(null)}
+        />
+      )}
+
+      {showRecover && (
+        <RecoverModal
+          items={unsavedWork}
+          onRecover={handleRecover}
+          onDelete={handleDeleteUnsaved}
+          onClose={() => setShowRecover(false)}
         />
       )}
 

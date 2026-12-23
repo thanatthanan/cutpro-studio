@@ -17,11 +17,12 @@ import {
   indexAssets,
   findAsset,
   pickBgm,
+  closingText,
 } from './autoDraft.mjs';
 
 const r3 = (n) => Math.round(n * 1000) / 1000;
 const MAX_SPEECH_SECONDS = 480;
-const AI_MARKER_LABELS = new Set(['Hook 3 วิแรก', 'ภาพรวม + ใช้งานจริง', 'แกะกล่อง + วัสดุ', 'Hero + CTA', 'Hook', 'CTA']);
+const AI_MARKER_LABELS = new Set(['Hook 3 วิแรก', 'ภาพรวม + ใช้งานจริง', 'แกะกล่อง + วัสดุ', 'Hero + CTA', 'Hero ปิดท้าย', 'Hook', 'CTA', 'ปิดท้าย']);
 
 let uidN = 0;
 const uid = (p) => `${p}_${Date.now().toString(36)}_${(uidN += 1)}_${Math.random().toString(36).slice(2, 6)}`;
@@ -229,7 +230,7 @@ export async function runPolish(opts, ctx, report = () => {}) {
     }
   }
 
-  // 7) พาดหัว + CTA
+  // 7) พาดหัว + ข้อความปิดท้าย
   if (wantTexts) {
     let headlineText = headline;
     let ctaText = cta;
@@ -276,18 +277,17 @@ export async function runPolish(opts, ctx, report = () => {}) {
       } else notesOut.push('ไม่พบเสียงพูดในช่วงที่ตัดไว้ — ให้ AI เขียนจากข้อมูลสินค้าแทน');
     }
     if ((!headlineText || !ctaText) && aiReady) {
-      report(80, 'AI ร่างพาดหัวและ CTA...');
+      report(80, 'AI ร่างพาดหัวและข้อความปิดท้าย...');
       try {
         const t = await aiWriteTexts({ productName, notes });
         if (!headlineText) headlineText = t.headline || '';
-        if (!ctaText) ctaText = t.cta || '';
+        if (!ctaText) ctaText = closingText(t.closing);
         aiUsed = true;
       } catch {}
     }
     if (aiUsed) await ollamaUnload();
     if (useAI && !aiReady) notesOut.push('ไม่พบ Local AI ที่พร้อม — ใช้ข้อความมาตรฐาน');
     if (!headlineText) headlineText = productName ? `${productName} ดีจนต้องบอกต่อ!` : 'ของมันต้องมี! ดูก่อนซื้อ';
-    if (!ctaText) ctaText = 'เช็กราคา + โปรล่าสุดในตะกร้าได้เลย 👇';
     headlineText = sanitizeText(headlineText, bannedWords);
     ctaText = sanitizeText(ctaText, bannedWords);
 
@@ -314,7 +314,7 @@ export async function runPolish(opts, ctx, report = () => {}) {
         aiTag: 'ai',
       });
     text(headlineText, 0, hookEnd, isVertical ? -480 : -300, { fontSize: isVertical ? 84 : 72, color: '#ffdd00', bgColor: '#000000' });
-    if (total > 6) {
+    if (total > 6 && ctaText) {
       text(ctaText, ctaStart, total - ctaStart, isVertical ? -120 : 380, {
         fontSize: isVertical ? 64 : 56,
         color: '#ffffff',
@@ -322,7 +322,7 @@ export async function runPolish(opts, ctx, report = () => {}) {
       });
     }
     markers.push({ id: uid('mk'), time: 0, label: 'Hook', color: '#ffdd00' });
-    if (total > 6) markers.push({ id: uid('mk'), time: ctaStart, label: 'CTA', color: '#81c784' });
+    if (total > 6) markers.push({ id: uid('mk'), time: ctaStart, label: 'ปิดท้าย', color: '#81c784' });
   }
 
   report(97, 'จัดเรียงโปรเจกต์...');

@@ -4,6 +4,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { aiStatus, aiGenerateJson, sanitizeText } from './autoDraft.mjs';
+import { writeFileAtomic } from './projectFile.mjs';
+
+const TARGET_LUFS = -14; // มาตรฐานคลิปรีวิว: TikTok / Shopee / YouTube / IG
 
 const pad3 = (n) => String(n).trim().padStart(3, '0');
 
@@ -115,7 +118,7 @@ export async function runFinishJob(opts, deps, report) {
     steps = { project: true, captions: true, export: true, sheet: true },
     bannedWords = [],
   } = opts;
-  const { nasRoot, nasProjectsDir, nasExportsDir, selfUrl, exportJobs, getProduct, markEdited, sheetConfigured } = deps;
+  const { nasRoot, nasProjectsDir, nasExportsDir, selfUrl, exportJobs, getProduct, markEdited, sheetConfigured, onProjectSaved } = deps;
   const notes = [];
   const files = [];
 
@@ -149,7 +152,8 @@ export async function runFinishJob(opts, deps, report) {
   // 3) บันทึกโปรเจกต์
   if (steps.project) {
     const p = path.join(projDir, `${fileBase}.cutpro.json`);
-    fs.writeFileSync(p, JSON.stringify(project, null, 2));
+    writeFileAtomic(p, JSON.stringify(project, null, 2));
+    onProjectSaved(p);
     files.push(p);
   }
 
@@ -164,13 +168,14 @@ export async function runFinishJob(opts, deps, report) {
     const md = buildCaptionMd({ nnn, name: prod.name, link: prod.link, lazada: prod.lazada, captions: prod.captions });
     for (const d of [projDir, exportDir]) {
       const p = path.join(d, `Post_Caption_v${version}.md`);
-      fs.writeFileSync(p, md);
+      writeFileAtomic(p, md);
       files.push(p);
     }
   }
 
   // 5) Export
   let exportPath = null;
+  let loudness = null;
   if (steps.export) {
     report(18, 'เริ่ม Export...');
     const res = await fetch(`${selfUrl}/api/export`, {
@@ -188,6 +193,8 @@ export async function runFinishJob(opts, deps, report) {
           bitrate: (project.sequence?.height || 1920) > (project.sequence?.width || 1080) ? '16M' : '18M',
           rangeStart: 0,
           rangeEnd: 0,
+          loudnorm: true,
+          loudnormI: TARGET_LUFS,
           ...exportSettings,
           seqWidth: project.sequence?.width || 1080,
           seqHeight: project.sequence?.height || 1920,
@@ -202,8 +209,14 @@ export async function runFinishJob(opts, deps, report) {
       await new Promise((r) => setTimeout(r, 1000));
       const job = exportJobs.get(data.jobId);
       if (!job) throw new Error('งาน Export หายไป');
-      report(18 + Math.round((job.progress || 0) * 0.72), `กำลัง Export... ${job.progress || 0}%`);
-      if (job.status === 'done') break;
+      report(
+        18 + Math.round((job.progress || 0) * 0.72),
+        job.phase === 'loudness' ? `ปรับเสียงเป็น ${TARGET_LUFS} LUFS...` : `กำลัง Export... ${job.progress || 0}%`
+      );
+      if (job.status === 'done') {
+        loudness = job.loudness || null;
+        break;
+      }
       if (job.status === 'error' || job.status === 'cancelled') {
         throw new Error(`Export ล้มเหลว: ${job.error || job.status} (ไฟล์โปรเจกต์และแคปชันบันทึกแล้ว)`);
       }
@@ -224,5 +237,5 @@ export async function runFinishJob(opts, deps, report) {
     }
   }
 
-  return { projDir, exportDir, version, fileBase, files, exportPath, sheetUpdated, notes };
+  return { projDir, exportDir, version, fileBase, files, exportPath, loudness, sheetUpdated, notes };
 }

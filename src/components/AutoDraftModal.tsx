@@ -279,7 +279,7 @@ export const AutoDraftModal: React.FC<AutoDraftModalProps> = ({ assets, hasClips
               <input style={inputStyle} value={headline} onChange={(e) => setHeadline(e.target.value)} />
             </div>
             <div>
-              <span style={labelStyle}>ข้อความ CTA (เว้นว่าง = ให้ AI ร่าง)</span>
+              <span style={labelStyle}>ข้อความปิดท้าย (เว้นว่าง = ให้ AI ร่างแบบไม่ขาย)</span>
               <input style={inputStyle} value={cta} onChange={(e) => setCta(e.target.value)} />
             </div>
             <div>

@@ -26,7 +26,8 @@ import { JumpZoomOptions, applyJumpZoom } from '../utils/jumpZoom';
 import type { OverlayItem } from '../utils/priceTag';
 import { SrtCue } from '../utils/srt';
 import { planProjectInsert } from '../utils/insertProject';
-import { restoredProjectJson, saveTabProject } from '../utils/tabStorage';
+import { withNewPaths } from '../utils/relink';
+import { changedSinceOpened, getAutosaveId, getTabProjectPath, getTabProjectVersion, restoreTabProject, saveTabProject } from '../utils/tabStorage';
 
 const COLOR_EFFECT_KEYS: (keyof ClipEffects)[] = [
   'brightness', 'contrast', 'saturation', 'hue',
@@ -45,7 +46,8 @@ const MAX_HISTORY = 50;
 
 function loadAutosave(): Partial<ProjectData> | null {
   try {
-    return restoredProjectJson ? JSON.parse(restoredProjectJson) : null;
+    const json = restoreTabProject();
+    return json ? JSON.parse(json) : null;
   } catch {
     return null;
   }
@@ -210,7 +212,7 @@ function ensureLinkedAudioClips(
 }
 
 export function useEditorStore() {
-  const saved = useRef(loadAutosave()).current;
+  const [saved] = useState(loadAutosave);
   const [sequence, setSequence] = useState<SequenceSettings>(
     saved?.sequence || {
       name: 'Sequence 01',
@@ -255,14 +257,16 @@ export function useEditorStore() {
     };
     saveTabProject(JSON.stringify(data));
 
-    if (clips.length === 0 && Object.keys(assets).length === 0) return;
+    if (!changedSinceOpened(data) || (clips.length === 0 && Object.keys(assets).length === 0)) return;
     const timer = window.setTimeout(() => {
-      fetch('/api/project/save', {
+      fetch('/api/autosave', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          id: getAutosaveId(),
           data,
-          filePath: '/Users/maybay/.gemini/antigravity/scratch/cutpro-studio/.cache/autosave.cutpro.json',
+          projectPath: getTabProjectPath(),
+          projectVersion: getTabProjectVersion(),
         }),
       }).catch(() => {});
     }, 300);
@@ -340,10 +344,10 @@ export function useEditorStore() {
     [tracks]
   );
 
-  const showToast = useCallback((msg: string) => {
+  const showToast = useCallback((msg: string, ms = 2400) => {
     setToast(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 2400);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), ms);
   }, []);
 
   const pushHistory = useCallback(
@@ -421,6 +425,12 @@ export function useEditorStore() {
     },
     []
   );
+
+  const relinkAssets = useCallback((relinked: Record<string, string>) => {
+    const next = withNewPaths(assetsRef.current, relinked);
+    assetsRef.current = next;
+    setAssets(next);
+  }, []);
 
   const removeAssets = useCallback(
     (assetIds: string[]) => {
@@ -1850,8 +1860,11 @@ export function useEditorStore() {
     };
   }, [sequence, tracks, clips, assets, markers, inPoint, outPoint]);
 
+  /** เพิ่มทุกครั้งที่โหลดโปรเจกต์ — App ใช้ตรวจว่าไฟล์สื่อของโปรเจกต์ใหม่อยู่ครบไหม */
+  const [loadCount, setLoadCount] = useState(0);
   const loadProjectJson = useCallback(
     (data: ProjectData) => {
+      setLoadCount((n) => n + 1);
       pushHistory(captureSnapshot());
       if (data.sequence) setSequence(data.sequence);
       if (data.tracks) setTracks(data.tracks);
@@ -1942,6 +1955,7 @@ export function useEditorStore() {
     setSequence,
     assets,
     addAssets,
+    relinkAssets,
     removeAssets,
     tracks,
     setTracks,
@@ -2021,6 +2035,7 @@ export function useEditorStore() {
     setAssetProxyUrl,
     exportProjectJson,
     loadProjectJson,
+    loadCount,
     insertProjectJson,
     resetProject,
   };

@@ -155,7 +155,7 @@ export const PolishModal: React.FC<PolishModalProps> = ({ getProject, onLoadProj
               <input type="checkbox" checked={opts.bgm} onChange={() => toggle('bgm')} /> ใส่เพลงประกอบตามหมวด
             </label>
             <label style={checkRow}>
-              <input type="checkbox" checked={opts.texts} onChange={() => toggle('texts')} /> พาดหัว 3 วิแรก + CTA ท้ายคลิป
+              <input type="checkbox" checked={opts.texts} onChange={() => toggle('texts')} /> พาดหัว 3 วิแรก + ข้อความปิดท้าย
             </label>
             <label style={checkRow}>
               <input type="checkbox" checked={opts.sfx} onChange={() => toggle('sfx')} /> SFX ตอนตัดคลิป
@@ -216,7 +216,7 @@ export const PolishModal: React.FC<PolishModalProps> = ({ getProject, onLoadProj
               <input style={inputStyle} value={headline} onChange={(e) => setHeadline(e.target.value)} />
             </div>
             <div>
-              <span style={labelStyle}>CTA (เว้นว่าง = ให้ AI ร่าง)</span>
+              <span style={labelStyle}>ข้อความปิดท้าย (เว้นว่าง = ให้ AI ร่างแบบไม่ขาย)</span>
               <input style={inputStyle} value={cta} onChange={(e) => setCta(e.target.value)} />
             </div>
           </div>

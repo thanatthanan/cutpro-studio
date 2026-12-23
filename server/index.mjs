@@ -16,6 +16,9 @@ import { matchColors } from './colorMatch.mjs';
 import { detectSilences } from './silence.mjs';
 import { normalizeLoudness } from './loudness.mjs';
 import { loadInsertProject, projectSummary, readProjectFile } from './insertProject.mjs';
+import { parseProject, writeFileAtomic } from './projectFile.mjs';
+import { createAutosaveStore } from './autosave.mjs';
+import { relinkAssets, uploadName } from './relink.mjs';
 
 const execFileAsync = promisify(execFile);
 const APP_VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -37,6 +40,8 @@ const DEFAULT_PROJECTS_DIR = path.join(os.homedir(), 'Movies', 'CutPro_Projects'
 const NAS_ASSETS_DIR = '/Volumes/Media_Library/03_Assets';
 const NAS_PROJECTS_DIR = '/Volumes/Media_Library/02_Projects';
 const NAS_EXPORTS_DIR = '/Volumes/Media_Library/04_Exports';
+// ที่ที่จะหาไฟล์สื่อซึ่งย้ายที่ เรียงตามลำดับที่อยากได้ก่อน
+const MEDIA_ROOTS = ['/Volumes/Media_Library/01_Raw_Footage', NAS_ASSETS_DIR, NAS_PROJECTS_DIR, NAS_EXPORTS_DIR, UPLOAD_DIR];
 
 for (const d of [
   CACHE_DIR,
@@ -52,6 +57,8 @@ for (const d of [
 ]) {
   fs.mkdirSync(d, { recursive: true });
 }
+
+const autosave = createAutosaveStore(path.join(CACHE_DIR, 'autosave'));
 
 // Keep local API engine alive on transient NAS / aborted stream errors
 process.on('uncaughtException', (err) => {
@@ -73,6 +80,7 @@ function getUploadCategory(filename = '') {
 }
 
 const upload = multer({
+  defParamCharset: 'utf8', // ค่าเริ่มต้น latin1 ทำให้ชื่อไฟล์ไทยกลายเป็น ____
   // .json ไม่ใช่ footage — เดิมถูกอ่านเป็นวิดีโอเปล่า 0.1 วิ
   fileFilter: (_req, file, cb) => cb(null, path.extname(file.originalname).toLowerCase() !== '.json'),
   storage: multer.diskStorage({
@@ -95,8 +103,7 @@ const upload = multer({
       cb(null, subDir);
     },
     filename: (_req, file, cb) => {
-      const safe = file.originalname.replace(/[^\w.\-\u0E00-\u0E7F]/g, '_');
-      cb(null, `${Date.now()}_${safe}`);
+      cb(null, `${Date.now()}_${uploadName(file.originalname)}`);
     },
   }),
 });
@@ -284,7 +291,9 @@ app.post('/api/project/read', (req, res) => {
   }
   try {
     const raw = fs.readFileSync(filePath, 'utf8');
-    res.json({ data: JSON.parse(raw), version: hashId(raw) });
+    const data = parseProject(raw);
+    autosave.markSaved(filePath, data);
+    res.json({ data, version: hashId(raw) });
   } catch (err) {
     res.status(err.code === 'ENOENT' ? 404 : 500).json({ error: err.message });
   }
@@ -293,7 +302,7 @@ app.post('/api/project/read', (req, res) => {
 // Save / Save As project directly to disk (in-place overwrite for Save, native macOS dialog for Save As!)
 app.post('/api/project/save', async (req, res) => {
   try {
-    const { data, filePath, saveAs = false, defaultName = 'Sequence_01.cutpro.json', checkVersion = false, version = null } =
+    const { data, filePath, saveAs = false, defaultName = 'Sequence_01.cutpro.json', checkVersion = false, version = null, autosaveId = null } =
       req.body || {};
     if (!data) return res.status(400).json({ error: 'Missing project data' });
 
@@ -319,7 +328,8 @@ app.post('/api/project/save', async (req, res) => {
         });
       }
     }
-    fs.writeFileSync(targetPath, next, 'utf8');
+    writeFileAtomic(targetPath, next);
+    autosave.markSaved(targetPath, data, autosaveId);
     res.json({ ok: true, filePath: targetPath, version: hashId(next) });
   } catch (err) {
     if (String(err.stderr || err.message).includes('-128')) {
@@ -340,13 +350,48 @@ app.post('/api/project/open', async (_req, res) => {
       return res.status(404).json({ error: 'File not found' });
     }
     const raw = fs.readFileSync(filePath, 'utf8');
-    const data = JSON.parse(raw);
+    const data = parseProject(raw);
+    autosave.markSaved(filePath, data);
     res.json({ ok: true, filePath, data, version: hashId(raw) });
   } catch (err) {
     if (String(err.stderr || err.message).includes('-128')) {
       return res.json({ ok: false, cancelled: true });
     }
     res.status(500).json({ error: err.message });
+  }
+});
+
+// งานที่ยังไม่ได้เซฟของแต่ละแท็บ (ดู autosave.mjs)
+app.post('/api/autosave', (req, res) => {
+  try {
+    const { id, data, projectPath, projectVersion } = req.body || {};
+    if (!Array.isArray(data?.clips)) return res.status(400).json({ error: 'Missing project data' });
+    autosave.save({ id, data, projectPath, projectVersion });
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+app.get('/api/autosave', (req, res) => {
+  try {
+    res.json({ items: autosave.list(req.query.own) });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+app.post('/api/autosave/:id/take', (req, res) => {
+  try {
+    res.json(autosave.take(req.params.id, req.body?.newId));
+  } catch (err) {
+    res.status(404).json({ error: err.message });
+  }
+});
+app.delete('/api/autosave/:id', (req, res) => {
+  try {
+    autosave.remove(req.params.id);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
   }
 });
 
@@ -379,7 +424,7 @@ app.post('/api/nas/write-text', (req, res) => {
   if (!fp || !/\.(md|srt|txt)$/i.test(fp)) return res.status(400).json({ error: 'อนุญาตเฉพาะ .md/.srt/.txt ใน Media_Library' });
   try {
     fs.mkdirSync(path.dirname(fp), { recursive: true });
-    fs.writeFileSync(fp, String(text ?? ''), 'utf8');
+    writeFileAtomic(fp, String(text ?? ''));
     res.json({ ok: true, filePath: fp });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -412,7 +457,7 @@ app.post('/api/nas-assets/insert-project', async (req, res) => {
     return res.status(400).json({ error: 'อนุญาตเฉพาะไฟล์ .json ใน 03_Assets' });
   }
   try {
-    res.json(await loadInsertProject(project || readProjectFile(fp), fp, UPLOAD_DIR, probeMedia));
+    res.json(await loadInsertProject(project || readProjectFile(fp), fp, { uploadDir: UPLOAD_DIR, roots: MEDIA_ROOTS, probeMedia }));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -671,6 +716,16 @@ app.post('/api/reload-assets', async (req, res) => {
       regeneratedThumbs,
       assets: updatedAssets,
     });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// สื่อที่ย้ายที่หรือถูกล้างจากแคช: หาไฟล์เดิมแล้วส่ง path ใหม่กลับไป
+app.post('/api/relink-assets', async (req, res) => {
+  try {
+    const { assets = [], projectPath = null } = req.body || {};
+    res.json(await relinkAssets(assets, { projectFile: projectPath, uploadDir: UPLOAD_DIR, roots: MEDIA_ROOTS }));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -1933,8 +1988,9 @@ app.post('/api/finish-job', (req, res) => {
   const jobId = hashId(`finish:${Date.now()}:${Math.random()}`);
   const job = { status: 'running', progress: 0, message: 'เริ่มงาน...', result: null, error: null };
   finishJobs.set(jobId, job);
+  const { autosaveId = null, ...body } = req.body || {};
   runFinishJob(
-    req.body || {},
+    body,
     {
       nasRoot: path.dirname(NAS_PROJECTS_DIR),
       nasProjectsDir: NAS_PROJECTS_DIR,
@@ -1944,6 +2000,7 @@ app.post('/api/finish-job', (req, res) => {
       getProduct,
       markEdited,
       sheetConfigured: () => sheetStatus().configured,
+      onProjectSaved: (filePath) => autosave.markSaved(filePath, body.project, autosaveId),
     },
     (progress, message) => Object.assign(job, { progress, message })
   )

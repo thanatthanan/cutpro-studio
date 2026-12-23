@@ -1,6 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X, CheckCircle2, Copy, Link2, FolderOpen } from 'lucide-react';
 import { ProjectData } from '../types/editor';
+import type { ExportLoudnessResult } from './ExportModal';
+import { loudnessSummary } from '../utils/loudness';
+import { getAutosaveId } from '../utils/tabStorage';
 
 interface FinishJobModalProps {
   getProject: () => ProjectData;
@@ -21,6 +24,7 @@ interface FinishResult {
   version: number;
   files: string[];
   exportPath: string | null;
+  loudness: ExportLoudnessResult | null;
   sheetUpdated: boolean;
   notes: string[];
 }
@@ -149,6 +153,7 @@ export const FinishJobModal: React.FC<FinishJobModalProps> = ({ getProject, onCl
           folderName,
           aspectTag,
           project: getProject(),
+          autosaveId: getAutosaveId(),
           steps,
           bannedWords: bannedWords.split(',').map((w) => w.trim()).filter(Boolean),
         }),
@@ -185,7 +190,7 @@ export const FinishJobModal: React.FC<FinishJobModalProps> = ({ getProject, onCl
   const stepLabels: Record<keyof typeof steps, string> = {
     project: 'บันทึก .cutpro.json ใน 02_Projects',
     captions: 'สร้าง Post_Caption.md (Project + Export)',
-    export: `Export ${aspectTag === '9x16' ? '1080×1920' : '1920×1080'} ลง 04_Exports`,
+    export: `Export ${aspectTag === '9x16' ? '1080×1920' : '1920×1080'} ลง 04_Exports (เสียง -14 LUFS)`,
     sheet: 'ตั้งสถานะใน Sheet เป็น "ตัดต่อแล้ว"',
   };
 
@@ -285,6 +290,7 @@ export const FinishJobModal: React.FC<FinishJobModalProps> = ({ getProject, onCl
           {result && (
             <div style={{ fontSize: 11.5, color: '#ccc', background: '#1b1b1b', borderRadius: 4, padding: 8 }}>
               <div>เวอร์ชัน v{result.version} · Sheet: {result.sheetUpdated ? 'อัปเดตเป็น "ตัดต่อแล้ว" ✅' : 'ไม่ได้อัปเดต'}</div>
+              {result.loudness && <div>{loudnessSummary(result.loudness)}</div>}
               {result.files.map((f) => (
                 <div key={f} style={{ color: '#9cc8ff', wordBreak: 'break-all' }}>• {f}</div>
               ))}

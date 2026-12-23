@@ -15,6 +15,7 @@ import {
   Keyboard,
   Film,
   FileText,
+  History,
   Smartphone,
   Monitor,
   Zap,
@@ -51,6 +52,9 @@ interface TopMenuBarProps {
   onSaveProject: () => void;
   onSaveProjectAs: () => void;
   onOpenProjectDisk: () => void;
+  /** จำนวนงานที่ยังไม่ได้เซฟและไม่ได้เปิดอยู่ */
+  unsavedCount: number;
+  onOpenRecover: () => void;
   onNewProject: () => void;
   onLoadProject: (data: ProjectData) => void;
   importing: boolean;
@@ -82,6 +86,8 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
   onSaveProject,
   onSaveProjectAs,
   onOpenProjectDisk,
+  unsavedCount,
+  onOpenRecover,
   onNewProject,
   onLoadProject,
   importing,
@@ -333,6 +339,18 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
           <Upload size={14} />
           Open
         </button>
+
+        {unsavedCount > 0 && (
+          <button
+            className="btn-ghost btn"
+            onClick={onOpenRecover}
+            title="งานที่ปิดไปทั้งที่ยังไม่ได้เซฟ — กดเพื่อเลือกกลับมาทำต่อ"
+            style={{ color: '#ffb74d' }}
+          >
+            <History size={14} />
+            กู้คืนงาน ({unsavedCount})
+          </button>
+        )}
         {/* Hidden input fallback for automated/browser file loading */}
         <input
           ref={fileRef}

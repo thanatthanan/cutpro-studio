@@ -192,7 +192,7 @@ export const AiLocalMenu: React.FC<AiLocalMenuProps> = ({
           <Item
             icon={<Sparkles size={15} />}
             title="ตกแต่งไทม์ไลน์ — งานที่ตัดเองแล้ว"
-            desc="เก็บคลิปบน V1 ไว้ แล้วเติมเพลง พาดหัว CTA SFX และปิดช่องว่าง"
+            desc="เก็บคลิปบน V1 ไว้ แล้วเติมเพลง พาดหัว ข้อความปิดท้าย SFX และปิดช่องว่าง"
             onClick={run(onPolish)}
           />
           <Item

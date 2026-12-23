@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { X, FolderOpen, Download, CheckCircle2, AlertCircle, ExternalLink, Minimize2 } from 'lucide-react';
 import { MediaAsset, SequenceSettings, TimelineClip, Track } from '../types/editor';
 import { formatTimecode } from '../utils/timecode';
+import { loudnessSummary } from '../utils/loudness';
 
 export interface ExportJobState {
   jobId: string | null;
@@ -321,10 +322,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   </div>
                   {exportJob.loudness && (
                     <div style={{ fontSize: 10.5, color: '#9fd8b4', marginTop: 2 }}>
-                      {exportJob.loudness.skipped
-                        ? `ไม่ได้ปรับความดัง: ${exportJob.loudness.skipped}`
-                        : `ความดัง ${exportJob.loudness.inputI?.toFixed(1)} → ${(exportJob.loudness.outputI ?? exportJob.loudness.targetI).toFixed(1)} LUFS` +
-                          (exportJob.loudness.outputTP != null ? ` · Peak ${exportJob.loudness.outputTP.toFixed(1)} dBTP` : '')}
+                      {loudnessSummary(exportJob.loudness)}
                     </div>
                   )}
                 </div>

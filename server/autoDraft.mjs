@@ -144,11 +144,11 @@ async function aiScoreFrame(jpgPath) {
 export async function aiWriteTexts({ productName, notes }) {
   const prompt =
     'คุณเป็นนักเขียนแคปชันคลิปรีวิวสินค้าสั้นภาษาไทย ตอบเป็น JSON เท่านั้น ในรูปแบบ ' +
-    '{"headline": "...", "cta": "...", "caption": "..."}\n' +
+    '{"headline": "...", "closing": "...", "caption": "..."}\n' +
     'กฎ: ห้ามใส่ตัวเลขราคาเด็ดขาด ห้ามใส่ชื่อแบรนด์ ใช้คำเรียกสินค้าแบบทั่วไป ไม่แต่งสเปกเอง ' +
     'ใช้น้ำเสียงผู้ชายเป็นกันเอง ลงท้ายด้วย "ครับ" (ห้ามใช้ ค่ะ/คะ/จ้า/นะคะ)\n' +
     '- headline: พาดหัว 3 วินาทีแรก ดึงความสนใจ ไม่เกิน 22 ตัวอักษร\n' +
-    '- cta: ชวนกดตะกร้าเช็กราคาและโปรล่าสุด ไม่เกิน 30 ตัวอักษร\n' +
+    '- closing: สรุปความรู้สึกหลังใช้งานจริงแบบเรียบง่าย ไม่เกิน 30 ตัวอักษร ห้ามชวนซื้อ ห้ามพูดถึงตะกร้า ราคา โปร หรือลิงก์\n' +
     '- caption: แคปชัน TikTok/Reels 2-3 บรรทัด ปิดท้ายด้วยแฮชแท็กภาษาไทย 4-6 อัน\n' +
     `สินค้า: ${productName || 'สินค้าในคลิป'}\n` +
     (notes ? `จุดเด่น: ${notes}\n` : '');
@@ -239,6 +239,15 @@ export async function ollamaUnload() {
 }
 
 // กฎ "ห้ามราคา / ห้ามชื่อแบรนด์" บังคับด้วยโค้ด ไม่เชื่อโมเดลอย่างเดียว
+// กฎคลิปรีวิว (skill affiliate-review-edit บน NAS): ท้ายคลิปห้ามชวนกดตะกร้าหรือเร่งขาย
+const SALES_WORDS = /ตะกร้า|สั่งซื้อ|สั่งเลย|กดสั่ง|กดซื้อ|กดเลย|ซื้อเลย|รีบ|(?<!ทาง)ด่วน|ราคา|ส่วนลด|ลดราคา|โปร(?!่|แกรม|เจ|ตีน|ไฟล์|เซส)|พิกัด|ลิงก์|ลิ้งก์|จำนวนจำกัด|🛒|👇/;
+
+/** ข้อความปิดท้ายที่ AI ร่าง: ถ้าหลุดเป็นข้อความขาย ให้เว้นว่าง (ปล่อยภาพคลีน) */
+export function closingText(text) {
+  const s = String(text || '').trim();
+  return SALES_WORDS.test(s) ? '' : s;
+}
+
 export function sanitizeText(text, bannedWords = []) {
   let s = String(text || '');
   s = s.replace(/(฿|THB)\s*\d[\d,.]*/gi, '');
@@ -492,7 +501,7 @@ export async function buildAutoDraft(opts, ctx, report = () => {}) {
     { key: 'hook', label: 'Hook 3 วิแรก', color: '#ffdd00', budget: 3.0, each: 3.0, speed: 1, kinds: ['usage', 'closeup'], hook: true },
     { key: 'usage', label: 'ภาพรวม + ใช้งานจริง', color: '#4fc3f7', budget: 9.0, each: 9.0 / P.usage, speed: 1, kinds: ['usage', 'closeup'] },
     { key: 'unbox', label: 'แกะกล่อง + วัสดุ', color: '#ba68c8', budget: 6.5, each: 6.5 / P.unbox, speed: P.unboxSpeed, kinds: ['unboxing', 'closeup', 'other'] },
-    { key: 'hero', label: 'Hero + CTA', color: '#81c784', budget: 6.5, each: 3.25, speed: heroSpeed, kinds: ['closeup', 'usage'] },
+    { key: 'hero', label: 'Hero ปิดท้าย', color: '#81c784', budget: 6.5, each: 3.25, speed: heroSpeed, kinds: ['closeup', 'usage'] },
   ];
 
   const clips = [];
@@ -653,7 +662,7 @@ export async function buildAutoDraft(opts, ctx, report = () => {}) {
     try {
       const t = await aiWriteTexts({ productName, notes });
       if (!headlineText) headlineText = t.headline || '';
-      if (!ctaText) ctaText = t.cta || '';
+      if (!ctaText) ctaText = closingText(t.closing);
       captionDraft = t.caption || '';
     } catch {
       notesOut.push('AI ร่างข้อความไม่สำเร็จ — ใช้ข้อความมาตรฐานแทน');
@@ -661,7 +670,6 @@ export async function buildAutoDraft(opts, ctx, report = () => {}) {
   }
   if (!headline && speechHook?.headline) headlineText = speechHook.headline;
   if (!headlineText) headlineText = productName ? `${productName} ดีจนต้องบอกต่อ!` : 'ของมันต้องมี! ดูก่อนซื้อ';
-  if (!ctaText) ctaText = 'เช็กราคา + โปรล่าสุดในตะกร้าได้เลย 👇';
   headlineText = sanitizeText(headlineText, bannedWords);
   ctaText = sanitizeText(ctaText, bannedWords);
   captionDraft = sanitizeText(captionDraft, bannedWords);
@@ -682,7 +690,7 @@ export async function buildAutoDraft(opts, ctx, report = () => {}) {
     aiTag: 'ai',
   });
   clips.push(textClip(headlineText, 0, Math.min(3.0, total), -480, { fontSize: 84, color: '#ffdd00', bgColor: '#000000' }));
-  clips.push(textClip(ctaText, ctaStart, total - ctaStart, -120, { fontSize: 64, color: '#ffffff', bgColor: '#000000' }));
+  if (ctaText) clips.push(textClip(ctaText, ctaStart, total - ctaStart, -120, { fontSize: 64, color: '#ffffff', bgColor: '#000000' }));
 
   if (aiUsed) await ollamaUnload();
   report(97, 'จัดเรียงโปรเจกต์...');
