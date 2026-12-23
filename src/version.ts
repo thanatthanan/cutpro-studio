@@ -13,6 +13,11 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.9.1',
+    date: '2026-12-23',
+    items: ['แก้เฟรมดำ 1–2 เฟรมตรงจุดตัดและท้ายคลิปตอน Export — ทุกคลิปลงตรงเฟรมตาม Timeline'],
+  },
+  {
     version: '1.9.0',
     date: '2026-12-22',
     items: ['เตือนก่อนเซฟทับ: ถ้าไฟล์โปรเจกต์ถูกแก้จากอีกแท็บหรือที่อื่น ⌘S จะให้เลือก Save As, เซฟทับ หรือยกเลิก'],

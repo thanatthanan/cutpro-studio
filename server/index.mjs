@@ -1229,6 +1229,8 @@ function buildRangeExportArgs({
   const codec = settings.codec || 'h264_videotoolbox';
   const bitrate = settings.bitrate || '20M';
   const totalDuration = Math.max(0.1, rangeEnd - rangeStart);
+  // จำนวนเฟรมที่พื้นดำ (color=…:d=) สร้างจริง — คลิปที่จบท้ายช่วงต้องคลุมให้ถึงเฟรมสุดท้าย
+  const totalFrames = Math.ceil((Number(totalDuration.toFixed(4)) - 5e-7) * fps);
 
   const trackMap = new Map(tracks.map((t) => [t.id, t]));
   const anyAudioSolo = tracks.some((t) => t.type === 'audio' && t.solo);
@@ -1339,6 +1341,14 @@ function buildRangeExportArgs({
       const asset = assets[c.assetId];
       if (!asset || !fs.existsSync(asset.path)) continue;
 
+      // วางขอบคลิปเป็นเลขเฟรมเต็ม — เวลาที่ปัดเหลือ 4 ตำแหน่งทำให้เฟรมแรก/เฟรมสุดท้ายหลุดเป็นสีดำตรงจุดตัด
+      // เผื่อขอบด้านละ 5 ms: ช่องว่างไม่เกิน 10 ms ที่ Timeline ไม่ถือเป็นช่องว่าง (GAP_EPSILON) จะปิดสนิท
+      const snap = Math.min(0.005 * fps, 0.3);
+      const startFrame = Math.max(0, Math.round(clipRelStart * fps - snap));
+      const endFrame = clipRelEnd > totalDuration - 0.9 / fps ? totalFrames : Math.round(clipRelEnd * fps + snap);
+      const frameCount = endFrame - startFrame;
+      if (frameCount <= 0) continue;
+
       const idx = inputIndex++;
       if (asset.mediaType === 'image') {
         inputArgs.push('-loop', '1', '-t', clipVisibleDur.toFixed(4), '-i', asset.path);
@@ -1357,7 +1367,8 @@ function buildRangeExportArgs({
       } else {
         vChain.push(`setpts=PTS-STARTPTS`);
       }
-      vChain.push(`fps=${fps}`);
+      // ให้ได้เฟรมพอดีช่องของคลิป: ต้นทางหมดก่อนให้ค้างภาพสุดท้าย เกินมาให้ตัดทิ้ง
+      vChain.push(`fps=${fps}`, `tpad=stop_mode=clone:stop=${frameCount}`, `trim=end_frame=${frameCount}`);
 
       // Fit within sequence frame preserving aspect ratio (even dimensions for yuv420p/colorspace)
       const targetW = Math.max(2, Math.round((width * scalePct) / 2) * 2);
@@ -1419,7 +1430,8 @@ function buildRangeExportArgs({
       appendVideoTransitionFilters(vChain, c, clipVisibleDur, trimOffset);
 
       // Shift clip PTS to its timeline start time!
-      vChain.push(`setpts=PTS+${clipRelStart.toFixed(4)}/TB`);
+      // round(): setpts ตัดเศษทิ้ง 7.033333/TB จึงเคยได้เฟรม 210 แทน 211
+      vChain.push(`setpts=round(PTS+${(startFrame / fps).toFixed(6)}/TB)`);
 
       const clipLabel = `vc${overlayIdx}`;
       const nextLabel = `vcomp${++overlayIdx}`;
@@ -1433,8 +1445,11 @@ function buildRangeExportArgs({
         ox = `${ox}${sign}if(lt(t-${clipRelStart.toFixed(3)},${d}),W*(1-(t-${clipRelStart.toFixed(3)})/${d}),0)`;
       }
       const oy = `(H-h)/2+(${Math.round(posY * (height / seqHeight))})`;
+      // ถอยขอบทั้งสองด้านครึ่งเฟรม: รวมเฟรมแรก ไม่รวมเฟรมแรกของคลิปถัดไป
+      const showFrom = ((startFrame - 0.5) / fps).toFixed(4);
+      const showTo = ((endFrame - 0.5) / fps).toFixed(4);
       filterParts.push(
-        `[${currentVideoLabel}][${clipLabel}]overlay=x='${ox}':y='${oy}':eof_action=pass:enable='between(t,${clipRelStart.toFixed(4)},${clipRelEnd.toFixed(4)})'[${nextLabel}]`
+        `[${currentVideoLabel}][${clipLabel}]overlay=x='${ox}':y='${oy}':eof_action=pass:enable='between(t,${showFrom},${showTo})'[${nextLabel}]`
       );
       currentVideoLabel = nextLabel;
     }
