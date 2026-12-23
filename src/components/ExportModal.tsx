@@ -58,7 +58,7 @@ interface ExportModalProps {
   inPoint: number | null;
   outPoint: number | null;
   timelineDuration: number;
-  defaultExportDir: string;
+  projectPath: string | null;
   exportJob: ExportJobState;
   onStartExport: (settings: ExportRequestSettings) => Promise<void>;
   onCancelExport: () => Promise<void>;
@@ -95,7 +95,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   inPoint,
   outPoint,
   timelineDuration,
-  defaultExportDir,
+  projectPath,
   exportJob,
   onStartExport,
   onCancelExport,
@@ -107,7 +107,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [filename, setFilename] = useState(
     exportJob.filename || `${sequence.name.replace(/\s+/g, '_')}_Export`
   );
-  const [outputDir, setOutputDir] = useState(defaultExportDir);
+  const [outputDir, setOutputDir] = useState('');
+  useEffect(() => {
+    // โฟลเดอร์ล่าสุดของงานนี้ (ดู startFolder.export ใน server)
+    fetch(`/api/export-folder?project=${encodeURIComponent(projectPath ?? '')}`)
+      .then((r) => r.json())
+      .then((d) => setOutputDir((typed) => typed || d.path || ''))
+      .catch(() => {});
+  }, [projectPath]);
   const [fps, setFps] = useState(sequence.fps || 30);
   const [useInOut, setUseInOut] = useState(inPoint !== null || outPoint !== null);
   const [localError, setLocalError] = useState('');
@@ -126,7 +133,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const displayError = localError || errorMsg;
 
   const pickFolder = async () => {
-    const res = await fetch('/api/pick-folder', { method: 'POST' });
+    const res = await fetch('/api/pick-folder', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: outputDir, projectPath }),
+    });
     const data = await res.json();
     if (data.path) setOutputDir(data.path);
   };
@@ -183,17 +194,24 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             />
 
             <label className="fx-label">โฟลเดอร์ปลายทาง</label>
-            <div style={{ display: 'flex', gap: 6 }}>
-              <input
-                value={outputDir}
-                onChange={(e) => setOutputDir(e.target.value)}
-                disabled={status === 'running'}
-                style={{ flex: 1, height: 28, padding: '0 8px', fontSize: 11 }}
-              />
-              <button className="btn" onClick={pickFolder} disabled={status === 'running'}>
-                <FolderOpen size={13} />
-                เลือก
-              </button>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <input
+                  value={outputDir}
+                  onChange={(e) => setOutputDir(e.target.value)}
+                  disabled={status === 'running'}
+                  title={outputDir}
+                  style={{ flex: 1, minWidth: 0, height: 28, padding: '0 8px', fontSize: 11 }}
+                />
+                <button className="btn" onClick={pickFolder} disabled={status === 'running'}>
+                  <FolderOpen size={13} />
+                  เลือก
+                </button>
+              </div>
+              {/* path ยาวเกินช่อง ท้ายที่บอกว่าเป็นโฟลเดอร์ของงานไหนจึงถูกตัด */}
+              <div style={{ marginTop: 5, fontSize: 11.5, color: '#bbb', overflowWrap: 'anywhere' }}>
+                {outputDir.split('/').filter(Boolean).slice(-2).join(' / ')}
+              </div>
             </div>
 
             <label className="fx-label">Preset</label>
@@ -369,7 +387,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               <button className="btn" onClick={onClose}>
                 ปิด
               </button>
-              <button className="btn btn-primary" onClick={handleStart}>
+              <button className="btn btn-primary" onClick={handleStart} disabled={!outputDir.trim()}>
                 <Download size={14} />
                 Export Video
               </button>

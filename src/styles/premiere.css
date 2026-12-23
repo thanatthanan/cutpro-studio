@@ -1119,7 +1119,8 @@ button:disabled {
 
 .form-grid {
   display: grid;
-  grid-template-columns: 140px 1fr;
+  /* minmax(0, …): ตัวเลือกข้อความยาวต้องไม่ดันปุ่มเลือกโฟลเดอร์ให้ตกขอบหน้าต่าง */
+  grid-template-columns: 140px minmax(0, 1fr);
   align-items: center;
   gap: 10px;
 }

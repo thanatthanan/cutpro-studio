@@ -18,6 +18,7 @@ import { normalizeLoudness } from './loudness.mjs';
 import { loadInsertProject, projectSummary, readProjectFile } from './insertProject.mjs';
 import { parseProject, writeFileAtomic } from './projectFile.mjs';
 import { createAutosaveStore } from './autosave.mjs';
+import { createLastFolders, firstExisting, matchingExportDir } from './lastFolders.mjs';
 import { relinkAssets, uploadName } from './relink.mjs';
 import { createTranscripts } from './transcripts.mjs';
 import { createShorts } from './shorts.mjs';
@@ -39,11 +40,12 @@ const PROXY_DIR = path.join(CACHE_DIR, 'proxies');
 const WHISPER_DIR = path.join(CACHE_DIR, 'whisper');
 const DEFAULT_EXPORT_DIR = path.join(os.homedir(), 'Movies', 'CutPro_Exports');
 const DEFAULT_PROJECTS_DIR = path.join(os.homedir(), 'Movies', 'CutPro_Projects');
+const NAS_RAW_DIR = '/Volumes/Media_Library/01_Raw_Footage';
 const NAS_ASSETS_DIR = '/Volumes/Media_Library/03_Assets';
 const NAS_PROJECTS_DIR = '/Volumes/Media_Library/02_Projects';
 const NAS_EXPORTS_DIR = '/Volumes/Media_Library/04_Exports';
 // ที่ที่จะหาไฟล์สื่อซึ่งย้ายที่ เรียงตามลำดับที่อยากได้ก่อน
-const MEDIA_ROOTS = ['/Volumes/Media_Library/01_Raw_Footage', NAS_ASSETS_DIR, NAS_PROJECTS_DIR, NAS_EXPORTS_DIR, UPLOAD_DIR];
+const MEDIA_ROOTS = [NAS_RAW_DIR, NAS_ASSETS_DIR, NAS_PROJECTS_DIR, NAS_EXPORTS_DIR, UPLOAD_DIR];
 
 for (const d of [
   CACHE_DIR,
@@ -61,6 +63,22 @@ for (const d of [
 }
 
 const autosave = createAutosaveStore(path.join(CACHE_DIR, 'autosave'));
+const lastFolders = createLastFolders(path.join(CACHE_DIR, 'last-folders.json'));
+/** โฟลเดอร์ที่หน้าต่างเลือกไฟล์แต่ละแบบเปิดขึ้นมา: ตัวแรกในรายการที่ยังมีอยู่จริง */
+const startFolder = {
+  import: (projectPath) =>
+    firstExisting(lastFolders.ofProject('import', projectPath), lastFolders.ofApp('import'), NAS_RAW_DIR, os.homedir()),
+  export: (projectPath) =>
+    firstExisting(
+      lastFolders.ofProject('export', projectPath),
+      matchingExportDir(projectPath, NAS_PROJECTS_DIR, NAS_EXPORTS_DIR),
+      lastFolders.ofApp('export'),
+      NAS_EXPORTS_DIR,
+      DEFAULT_EXPORT_DIR
+    ),
+  project: (projectPath) =>
+    firstExisting(projectPath && path.dirname(projectPath), lastFolders.ofApp('project'), NAS_PROJECTS_DIR, DEFAULT_PROJECTS_DIR),
+};
 const transcripts = createTranscripts({
   cacheDir: CACHE_DIR,
   whisper: () => ({ bin: findWhisperBin(), model: findWhisperModel() }),
@@ -275,24 +293,42 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
-// Fast native macOS file picker returning paths only (so frontend can show 0-100% per-file import progress!)
-app.post('/api/pick-file-paths', async (_req, res) => {
+/** หน้าต่างเลือกไฟล์/โฟลเดอร์ของ macOS; args เข้าไปเป็น argv ของสคริปต์; null = กดยกเลิก */
+async function macDialog(script, ...args) {
   try {
-    const script = `
-      set chosenFiles to choose file with prompt "เลือกไฟล์วิดีโอ เสียง หรือรูปภาพเพื่อนำเข้า CutPro Studio" of type {"public.movie", "public.audio", "public.image", "mp4", "mov", "mp3", "wav", "m4a", "jpg", "jpeg", "png"} with multiple selections allowed
+    const { stdout } = await execFileAsync('osascript', ['-e', `on run argv\n${script}\nend run`, ...args]);
+    return stdout.trim();
+  } catch (err) {
+    if (String(err.stderr || err.message).includes('(-128)')) return null;
+    throw err;
+  }
+}
+
+/** เลือกไฟล์สื่อที่จะนำเข้า; null = กดยกเลิก */
+async function pickMediaFiles(projectPath = null) {
+  const chosen = await macDialog(
+    `
+      set chosenFiles to choose file with prompt "เลือกไฟล์วิดีโอ เสียง หรือรูปภาพเพื่อนำเข้า CutPro Studio" of type {"public.movie", "public.audio", "public.image", "mp4", "mov", "mp3", "wav", "m4a", "jpg", "jpeg", "png"} default location (POSIX file (item 1 of argv)) with multiple selections allowed
       set outPaths to ""
       repeat with f in chosenFiles
         set outPaths to outPaths & POSIX path of f & linefeed
       end repeat
       return outPaths
-    `;
-    const { stdout } = await execFileAsync('osascript', ['-e', script]);
-    const paths = stdout.split('\n').map((s) => s.trim()).filter((p) => p && fs.existsSync(p));
-    res.json({ paths });
+    `,
+    startFolder.import(projectPath)
+  );
+  if (chosen === null) return null;
+  const paths = chosen.split('\n').map((s) => s.trim()).filter((p) => p && fs.existsSync(p));
+  if (paths.length > 0) lastFolders.remember('import', path.dirname(paths[0]), projectPath);
+  return paths;
+}
+
+// Fast native macOS file picker returning paths only (so frontend can show 0-100% per-file import progress!)
+app.post('/api/pick-file-paths', async (req, res) => {
+  try {
+    const paths = await pickMediaFiles(req.body?.projectPath);
+    res.json(paths ? { paths } : { paths: [], cancelled: true });
   } catch (err) {
-    if (String(err.stderr || err.message).includes('-128')) {
-      return res.json({ paths: [], cancelled: true });
-    }
     res.status(500).json({ error: err.message });
   }
 });
@@ -323,12 +359,15 @@ app.post('/api/project/save', async (req, res) => {
 
     let targetPath = !saveAs && filePath ? filePath : null;
     if (!targetPath) {
-      const defDir = fs.existsSync(NAS_PROJECTS_DIR) ? NAS_PROJECTS_DIR : DEFAULT_PROJECTS_DIR;
       const safeName = defaultName.endsWith('.cutpro.json') ? defaultName : `${defaultName}.cutpro.json`;
-      const script = `POSIX path of (choose file name with prompt "บันทึกไฟล์โปรเจกต์ CutPro Studio" default name "${safeName.replace(/"/g, '')}" default location POSIX file "${defDir}")`;
-      const { stdout } = await execFileAsync('osascript', ['-e', script]);
-      targetPath = stdout.trim();
+      targetPath = await macDialog(
+        'POSIX path of (choose file name with prompt "บันทึกไฟล์โปรเจกต์ CutPro Studio" default name (item 1 of argv) default location (POSIX file (item 2 of argv)))',
+        safeName.replace(/"/g, ''),
+        startFolder.project(filePath)
+      );
+      if (targetPath === null) return res.json({ ok: false, cancelled: true });
       if (!targetPath.endsWith('.json')) targetPath += '.cutpro.json';
+      lastFolders.remember('project', path.dirname(targetPath));
     }
 
     fs.mkdirSync(path.dirname(targetPath), { recursive: true });
@@ -347,31 +386,27 @@ app.post('/api/project/save', async (req, res) => {
     autosave.markSaved(targetPath, data, autosaveId);
     res.json({ ok: true, filePath: targetPath, version: hashId(next) });
   } catch (err) {
-    if (String(err.stderr || err.message).includes('-128')) {
-      return res.json({ ok: false, cancelled: true });
-    }
     res.status(500).json({ error: err.message });
   }
 });
 
 // Open project via native macOS file picker (remembers exact filePath for in-place Save!)
-app.post('/api/project/open', async (_req, res) => {
+app.post('/api/project/open', async (req, res) => {
   try {
-    const defDir = fs.existsSync(NAS_PROJECTS_DIR) ? NAS_PROJECTS_DIR : DEFAULT_PROJECTS_DIR;
-    const script = `POSIX path of (choose file with prompt "เปิดไฟล์โปรเจกต์ CutPro Studio (.cutpro.json)" of type {"public.json", "json"} default location POSIX file "${defDir}")`;
-    const { stdout } = await execFileAsync('osascript', ['-e', script]);
-    const filePath = stdout.trim();
+    const filePath = await macDialog(
+      'POSIX path of (choose file with prompt "เปิดไฟล์โปรเจกต์ CutPro Studio (.cutpro.json)" of type {"public.json", "json"} default location (POSIX file (item 1 of argv)))',
+      startFolder.project(req.body?.projectPath)
+    );
+    if (filePath === null) return res.json({ ok: false, cancelled: true });
     if (!filePath || !fs.existsSync(filePath)) {
       return res.status(404).json({ error: 'File not found' });
     }
+    lastFolders.remember('project', path.dirname(filePath));
     const raw = fs.readFileSync(filePath, 'utf8');
     const data = parseProject(raw);
     autosave.markSaved(filePath, data);
     res.json({ ok: true, filePath, data, version: hashId(raw) });
   } catch (err) {
-    if (String(err.stderr || err.message).includes('-128')) {
-      return res.json({ ok: false, cancelled: true });
-    }
     res.status(500).json({ error: err.message });
   }
 });
@@ -565,44 +600,36 @@ app.post('/api/nas-assets/save', (req, res) => {
 });
 
 // Native macOS file picker (zero-copy local/NAS import!)
-app.post('/api/pick-files', async (_req, res) => {
+app.post('/api/pick-files', async (req, res) => {
   try {
-    const script = `
-      set chosenFiles to choose file with prompt "เลือกไฟล์วิดีโอ เสียง หรือรูปภาพเพื่อนำเข้า CutPro Studio" of type {"public.movie", "public.audio", "public.image", "mp4", "mov", "mp3", "wav", "m4a", "jpg", "jpeg", "png"} with multiple selections allowed
-      set outPaths to ""
-      repeat with f in chosenFiles
-        set outPaths to outPaths & POSIX path of f & linefeed
-      end repeat
-      return outPaths
-    `;
-    const { stdout } = await execFileAsync('osascript', ['-e', script]);
-    const paths = stdout.split('\n').map((s) => s.trim()).filter(Boolean);
+    const paths = await pickMediaFiles(req.body?.projectPath);
+    if (!paths) return res.json({ assets: [], cancelled: true });
     const assets = [];
-    for (const p of paths) {
-      if (fs.existsSync(p)) {
-        assets.push(await importMedia(p));
-      }
-    }
+    for (const p of paths) assets.push(await importMedia(p));
     res.json({ assets });
   } catch (err) {
-    // User cancelled dialog (-128)
-    if (String(err.stderr || err.message).includes('-128')) {
-      return res.json({ assets: [], cancelled: true });
-    }
     res.status(500).json({ error: err.message });
   }
 });
 
-// Native macOS folder picker for export destination
-app.post('/api/pick-folder', async (_req, res) => {
+// โฟลเดอร์ที่หน้า Export เสนอให้งานนี้
+app.get('/api/export-folder', (req, res) => {
+  res.json({ path: startFolder.export(req.query.project) });
+});
+
+// Native macOS folder picker for export destination (เริ่มที่โฟลเดอร์ที่เห็นอยู่ในหน้า Export)
+app.post('/api/pick-folder', async (req, res) => {
+  const { from = null, projectPath = null } = req.body || {};
   try {
-    const script = `POSIX path of (choose folder with prompt "เลือกโฟลเดอร์สำหรับบันทึกวิดีโอที่ Export")`;
-    const { stdout } = await execFileAsync('osascript', ['-e', script]);
-    res.json({ path: stdout.trim() });
+    const chosen = await macDialog(
+      'POSIX path of (choose folder with prompt "เลือกโฟลเดอร์สำหรับบันทึกวิดีโอที่ Export" default location (POSIX file (item 1 of argv)))',
+      firstExisting(from) ?? startFolder.export(projectPath)
+    );
+    if (chosen === null) return res.json({ path: null, cancelled: true });
+    const dir = path.resolve(chosen);
+    lastFolders.remember('export', dir, projectPath);
+    res.json({ path: dir });
   } catch (err) {
-    if (String(err.stderr || err.message).includes('-128')) {
-      return res.json({ path: null, cancelled: true });
-    }
     res.status(500).json({ error: err.message });
   }
 });
@@ -1766,12 +1793,15 @@ app.post('/api/export', (req, res) => {
       clips = [],
       assets = {},
       settings = {},
+      projectPath,
     } = req.body || {};
 
     const outDir = settings.outputDir || DEFAULT_EXPORT_DIR;
     const rawName = (settings.filename || `CutPro_Export_${Date.now()}`).replace(/\.mp4$/i, '');
     const outputPath = path.join(outDir, `${rawName}.mp4`);
     fs.mkdirSync(outDir, { recursive: true });
+    // หน้า Export ส่ง projectPath มาเสมอ (null = งานยังไม่เซฟ) ส่วน "ปิดงาน" กับสคริปต์เลือกโฟลเดอร์เอง ไม่นับเป็นโฟลเดอร์ล่าสุดของผู้ใช้
+    if (projectPath !== undefined) lastFolders.remember('export', outDir, projectPath);
 
     const rangeStart = Number(settings.rangeStart) || 0;
     let rangeEnd = Number(settings.rangeEnd) || 0;

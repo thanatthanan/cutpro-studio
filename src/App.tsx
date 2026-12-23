@@ -78,7 +78,6 @@ export default function App() {
     aspect: number;
   } | null>(null);
   const [subtitleClipId, setSubtitleClipId] = useState<string | null>(null);
-  const [defaultExportDir, setDefaultExportDir] = useState('');
   const [timelineHeight, setTimelineHeight] = useState<number>(() => {
     try {
       const saved = Number(localStorage.getItem('cutpro_timeline_height_v1'));
@@ -364,6 +363,7 @@ export default function App() {
             seqWidth: store.sequence.width,
             seqHeight: store.sequence.height,
           },
+          projectPath: currentProjectPath,
         }),
       });
       const data = await res.json();
@@ -424,16 +424,6 @@ export default function App() {
     } catch {}
     setExportJob(INITIAL_EXPORT_JOB);
   };
-
-  // Fetch default export dir from local engine
-  useEffect(() => {
-    fetch('/api/health')
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.defaultExportDir) setDefaultExportDir(d.defaultExportDir);
-      })
-      .catch(() => {});
-  }, []);
 
   // Auto-detect already generated 720p proxies on disk for current project assets
   useEffect(() => {
@@ -651,7 +641,11 @@ export default function App() {
     setImporting(true);
     setImportProgress({ percent: 5, label: 'กำลังเปิดหน้าต่างเลือกไฟล์...' });
     try {
-      const pickRes = await fetch('/api/pick-file-paths', { method: 'POST' });
+      const pickRes = await fetch('/api/pick-file-paths', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ projectPath: currentProjectPath }),
+      });
       const pickData = await pickRes.json();
       const paths: string[] = pickData.paths || [];
       if (paths.length === 0) {
@@ -1016,7 +1010,11 @@ export default function App() {
   // Open project via native macOS picker (remembers exact filePath for in-place Save!)
   const handleOpenProjectDisk = async () => {
     try {
-      const res = await fetch('/api/project/open', { method: 'POST' });
+      const res = await fetch('/api/project/open', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ projectPath: currentProjectPath }),
+      });
       const out = await res.json();
       if (out.cancelled) return;
       if (!res.ok) throw new Error(out.error || 'Open failed');
@@ -1856,7 +1854,7 @@ export default function App() {
           inPoint={store.inPoint}
           outPoint={store.outPoint}
           timelineDuration={store.timelineDuration}
-          defaultExportDir={defaultExportDir}
+          projectPath={currentProjectPath}
           exportJob={exportJob}
           onStartExport={handleStartExport}
           onCancelExport={handleCancelExport}
