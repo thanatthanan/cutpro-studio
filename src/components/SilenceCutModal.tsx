@@ -9,7 +9,7 @@ interface SilenceCutModalProps {
   clips: TimelineClip[];
   assets: Record<string, MediaAsset>;
   onSeek: (time: number) => void;
-  onApply: (ranges: Range[], trackIds: string[], zoomOpts: JumpZoomOptions | null) => void;
+  onApply: (ranges: Range[], trackIds: string[], opts: { zoom: JumpZoomOptions | null }) => void;
   onClose: () => void;
 }
 
@@ -191,7 +191,7 @@ export const SilenceCutModal: React.FC<SilenceCutModalProps> = ({ tracks, clips,
       zoomOpts = { ...loadJumpZoomOptions(), zoomPercent };
       saveJumpZoomOptions(zoomOpts);
     }
-    onApply(ranges, [...cutIds], zoomOpts);
+    onApply(ranges, [...cutIds], { zoom: zoomOpts });
     onClose();
   };
 

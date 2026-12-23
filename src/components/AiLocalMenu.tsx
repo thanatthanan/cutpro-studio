@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Bot, ChevronDown, Wand2, Subtitles, CheckCircle2, Crop, Wrench, Circle, Sparkles, Palette, AudioLines, Layers, Music2, ZoomIn } from 'lucide-react';
+import { Bot, ChevronDown, Wand2, Subtitles, CheckCircle2, Crop, Wrench, Circle, Sparkles, Palette, AudioLines, Layers, Music2, ScrollText, ZoomIn } from 'lucide-react';
 
 interface AiLocalMenuProps {
   selectedVideoCount: number;
@@ -12,6 +12,7 @@ interface AiLocalMenuProps {
   onCropAll: () => void;
   onColorMatch: () => void;
   onSilenceCut: () => void;
+  onSpeech: () => void;
   onBlurBgSelected: () => void;
   onBlurBgAll: () => void;
   onAutoDuck: () => void;
@@ -53,6 +54,7 @@ export const AiLocalMenu: React.FC<AiLocalMenuProps> = ({
   onCropAll,
   onColorMatch,
   onSilenceCut,
+  onSpeech,
   onBlurBgSelected,
   onBlurBgAll,
   onAutoDuck,
@@ -157,6 +159,8 @@ export const AiLocalMenu: React.FC<AiLocalMenuProps> = ({
             top: pos.top,
             left: pos.left,
             width: 330,
+            maxHeight: `calc(100vh - ${pos.top + 8}px)`,
+            overflowY: 'auto',
             background: '#1c1f26',
             border: '1px solid #333b4d',
             borderRadius: 7,
@@ -196,6 +200,12 @@ export const AiLocalMenu: React.FC<AiLocalMenuProps> = ({
             onClick={run(onPolish)}
           />
           <Item
+            icon={<ScrollText size={15} />}
+            title="ตัดจากบทพูด + ซับทั้งไทม์ไลน์"
+            desc="ลบประโยคในบทพูดแล้วคลิปตัดตาม ชี้คำว่าเอ่อและประโยคที่พูดซ้ำให้"
+            onClick={run(onSpeech)}
+          />
+          <Item
             icon={<AudioLines size={15} />}
             title="ตัดช่วงเงียบอัตโนมัติ"
             desc="หาช่วงที่ไม่มีเสียงพูดแล้วตัดออกแบบ Ripple (ภาพกับเสียงยังตรงกัน)"
@@ -215,8 +225,8 @@ export const AiLocalMenu: React.FC<AiLocalMenuProps> = ({
           />
           <Item
             icon={<Subtitles size={15} />}
-            title="ซับไตเติลอัตโนมัติ (ภาษาไทย)"
-            desc="Whisper ถอดเสียงเป็นซับลงแทร็ก V3 / นำเข้า-ส่งออก .srt"
+            title="ซับทีละคลิป / ไฟล์ .srt"
+            desc="Whisper ถอดเสียงทีละไฟล์ นำเข้า-ส่งออก .srt (ทั้งไทม์ไลน์ใช้แท็บบทพูด)"
             onClick={run(onSubtitles)}
           />
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Folder, Sliders, HardDrive, RefreshCw, PanelRight, LayoutTemplate, Film } from 'lucide-react';
+import { Folder, Sliders, HardDrive, RefreshCw, PanelRight, LayoutTemplate, Film, ScrollText } from 'lucide-react';
 
 type LayoutPreset = 'classic' | 'vertical-right';
 import { useEditorStore } from './store/useEditorStore';
@@ -19,6 +19,8 @@ import { AiLocalMenu } from './components/AiLocalMenu';
 import { PolishModal } from './components/PolishModal';
 import { ColorMatchModal } from './components/ColorMatchModal';
 import { SilenceCutModal } from './components/SilenceCutModal';
+import { TranscriptPanel } from './components/TranscriptPanel';
+import { existingSubtitles } from './utils/subtitles';
 import { AutoDuckModal } from './components/AutoDuckModal';
 import { JumpZoomModal } from './components/JumpZoomModal';
 import { PriceTagModal } from './components/PriceTagModal';
@@ -36,7 +38,7 @@ const ACTIVE_EXPORT_KEY = 'cutpro_active_export_v1';
 
 export default function App() {
   const store = useEditorStore();
-  const [leftTab, setLeftTab] = useState<'project' | 'effects' | 'nas' | 'source'>('project');
+  const [leftTab, setLeftTab] = useState<'project' | 'effects' | 'nas' | 'source' | 'speech'>('project');
   const [sourceAssetId, setSourceAssetId] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [importProgress, setImportProgress] = useState<{ percent: number; label: string } | null>(null);
@@ -1385,6 +1387,7 @@ export default function App() {
             onCropAll={() => handleAutoCrop(false)}
             onColorMatch={() => openColorMatch('menu')}
             onSilenceCut={() => setShowSilenceCut(true)}
+            onSpeech={() => setLeftTab('speech')}
             onBlurBgSelected={() => store.addBlurBackground(store.selectedClipIds)}
             onBlurBgAll={() => store.addBlurBackground(null)}
             onAutoDuck={() => setShowAutoDuck(true)}
@@ -1431,6 +1434,14 @@ export default function App() {
               >
                 <Sliders size={13} />
                 Effect Controls
+              </button>
+              <button
+                className={`panel-tab ${leftTab === 'speech' ? 'active' : ''}`}
+                onClick={() => setLeftTab('speech')}
+                title="บทพูด — ลบคำหรือประโยค แล้วคลิปบนไทม์ไลน์ตัดตาม"
+              >
+                <ScrollText size={13} />
+                บทพูด
               </button>
             </div>
           </div>
@@ -1485,6 +1496,27 @@ export default function App() {
             />
           ) : leftTab === 'nas' ? (
             <NasAssetsLibrary onImportNasAsset={handleImportNasAsset} />
+          ) : leftTab === 'speech' ? (
+            <TranscriptPanel
+              clips={store.clips}
+              tracks={store.tracks}
+              assets={store.assets}
+              sequence={store.sequence}
+              playhead={store.playhead}
+              onSeek={(t) => {
+                store.setIsPlaying(false);
+                store.setPlayhead(t);
+              }}
+              onCut={({ ranges, keepWhole, leftBehind }) =>
+                store.removeRanges(ranges, store.tracks.map((t) => t.id), {
+                  keepWhole,
+                  label: 'ตัดคำพูดแล้ว',
+                  note: leftBehind.length ? ` · แทร็ก ${leftBehind.map((t) => t.name).join(', ')} ล็อกอยู่ ไม่ได้ขยับตาม` : '',
+                })
+              }
+              onSubtitles={store.placeSubtitles}
+              onMessage={store.showToast}
+            />
           ) : (
             <EffectControls
               clip={selectedClip}
@@ -1508,6 +1540,12 @@ export default function App() {
               onPasteAttributes={store.pasteClipAttributes}
               onPasteColor={store.pasteClipColor}
               onFreezeFrame={handleFreezeFrame}
+              otherSubtitles={
+                selectedClip?.type === 'text'
+                  ? existingSubtitles(store.clips, store.sequence).filter((c) => c.trackId === selectedClip.trackId && c.id !== selectedClip.id)
+                  : []
+              }
+              onMatchSubtitles={store.matchSubtitleLook}
             />
           )}
         </section>

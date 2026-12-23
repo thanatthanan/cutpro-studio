@@ -25,6 +25,7 @@ import { fillFactor } from '../utils/autoCrop';
 import { JumpZoomOptions, applyJumpZoom } from '../utils/jumpZoom';
 import type { OverlayItem } from '../utils/priceTag';
 import { SrtCue } from '../utils/srt';
+import { SubtitleLook, lookOf, subtitleTrack } from '../utils/subtitles';
 import { planProjectInsert } from '../utils/insertProject';
 import { withNewPaths } from '../utils/relink';
 import { changedSinceOpened, getAutosaveId, getTabProjectPath, getTabProjectVersion, restoreTabProject, saveTabProject } from '../utils/tabStorage';
@@ -33,6 +34,19 @@ const COLOR_EFFECT_KEYS: (keyof ClipEffects)[] = [
   'brightness', 'contrast', 'saturation', 'hue',
   'temperature', 'tint', 'gainR', 'gainG', 'gainB', 'liftR', 'liftG', 'liftB',
 ];
+
+/** แทร็กวิดีโอใหม่บนสุดของไทม์ไลน์ (ยังไม่ได้ใส่ลงไป) เรียงจากล่างขึ้นบน */
+function newVideoTracks(tracks: Track[], count: number): Track[] {
+  const existing = tracks.filter((t) => t.type === 'video' && t.order >= 0);
+  const maxOrder = Math.max(-1, ...existing.map((t) => t.order));
+  const created: Track[] = [];
+  for (let i = 1; i <= count; i++) {
+    let num = existing.length + i;
+    while ([...tracks, ...created].some((t) => t.name === `V${num}`)) num += 1;
+    created.push({ id: `v${num}_${uid('tr').slice(-4)}`, name: `V${num}`, type: 'video', order: maxOrder + i, muted: false, solo: false, locked: false });
+  }
+  return created;
+}
 
 interface Snapshot {
   tracks: Track[];
@@ -805,22 +819,7 @@ export function useEditorStore() {
       const free = videoTracks
         .filter((t) => !t.locked && t.order > maxBusyOrder && !busy(t.id))
         .sort((a, b) => a.order - b.order);
-      const newTracks: Track[] = [];
-      let maxOrder = videoTracks.reduce((m, t) => Math.max(m, t.order), -1);
-      while (free.length + newTracks.length < items.length) {
-        let num = videoTracks.length + newTracks.length + 1;
-        while ([...tracks, ...newTracks].some((t) => t.name === `V${num}`)) num += 1;
-        maxOrder += 1;
-        newTracks.push({
-          id: `v${num}_${uid('tr').slice(-4)}`,
-          name: `V${num}`,
-          type: 'video',
-          order: maxOrder,
-          muted: false,
-          solo: false,
-          locked: false,
-        });
-      }
+      const newTracks = newVideoTracks(tracks, items.length - free.length);
       const targets = [...free, ...newTracks];
       pushHistory(captureSnapshot());
       if (newTracks.length) {
@@ -1379,15 +1378,20 @@ export function useEditorStore() {
     [clips, tracks, sequence.height, captureSnapshot, pushHistory, showToast]
   );
 
+  // ตัดหลายช่วงเวลาออกพร้อมกัน แล้วเลื่อนที่เหลือมาชิด · keepWhole = คลิปที่ให้สั้นลงทั้งชิ้นแทนการหั่น
   const removeRanges = useCallback(
-    (ranges: Range[], trackIds: string[], zoomOpts: JumpZoomOptions | null = null) => {
+    (
+      ranges: Range[],
+      trackIds: string[],
+      { zoom = null, keepWhole, label = 'ตัดช่วงเงียบแล้ว', note = '' }: { zoom?: JumpZoomOptions | null; keepWhole?: Set<string>; label?: string; note?: string } = {}
+    ) => {
       const lockedTrackIds = new Set(tracks.filter((t) => t.locked).map((t) => t.id));
       const cutIds = new Set(trackIds.filter((id) => !lockedTrackIds.has(id)));
       if (ranges.length === 0 || cutIds.size === 0) return 0;
       pushHistory(captureSnapshot());
-      const r = removeTimeRanges(clips, markers, inPoint, outPoint, ranges, cutIds);
-      const z = zoomOpts
-        ? applyJumpZoom(r.clips, tracks, sequence.height, new Set(r.clips.filter((c) => cutIds.has(c.trackId)).map((c) => c.id)), zoomOpts)
+      const r = removeTimeRanges(clips, markers, inPoint, outPoint, ranges, cutIds, keepWhole);
+      const z = zoom
+        ? applyJumpZoom(r.clips, tracks, sequence.height, new Set(r.clips.filter((c) => cutIds.has(c.trackId)).map((c) => c.id)), zoom)
         : null;
       setClips(z ? z.clips : r.clips);
       setMarkers(r.markers);
@@ -1395,10 +1399,11 @@ export function useEditorStore() {
       setOutPoint(r.outPoint);
       setSelectedClipIds([]);
       setSelectedGapState(null);
-      setPlayhead((p) => Math.min(p, Math.max(0, ...r.clips.map((c) => c.startTime + c.duration))));
+      setPlayhead((p) => Math.min(r.mapTime(p), Math.max(0, ...r.clips.map((c) => c.startTime + c.duration))));
       showToast(
-        `ตัดช่วงเงียบแล้ว ${ranges.length} ช่วง (สั้นลง ${r.removedSeconds.toFixed(1)} วิ)` +
+        `${label} ${ranges.length} ช่วง (สั้นลง ${r.removedSeconds.toFixed(1)} วิ)` +
           (z && z.zoomed ? ` · ซูมสลับ ${z.zoomed} ชิ้น` : '') +
+          note +
           ' — ⌘Z เพื่อย้อนกลับ'
       );
       return r.removedSeconds;
@@ -1737,6 +1742,59 @@ export function useEditorStore() {
     [captureSnapshot, pushHistory, setSelectedClipIds, showToast]
   );
 
+  // ซับทั้งไทม์ไลน์จากบทพูด · replaceIds = ซับชุดเดิมที่ให้เอาออก
+  const placeSubtitles = useCallback(
+    (cues: SrtCue[], look: SubtitleLook, replaceIds: string[]) => {
+      if (cues.length === 0) return;
+      const replaced = new Set(replaceIds);
+      const kept = clips.filter((c) => !replaced.has(c.id));
+      const previous = clips.find((c) => replaced.has(c.id))?.trackId;
+      const free = subtitleTrack({ clips: kept, tracks, assets }, cues, previous);
+      const track = free ?? newVideoTracks(tracks, 1)[0];
+      pushHistory(captureSnapshot());
+      if (!free) setTracks((prev) => [track, ...prev]);
+      const created = cues.map(({ start, end, text }): TimelineClip => ({
+        id: uid('sub'),
+        assetId: '',
+        type: 'text',
+        name: text.slice(0, 24),
+        trackId: track.id,
+        startTime: start,
+        duration: end - start,
+        sourceStart: 0,
+        sourceDuration: 60,
+        enabled: true,
+        effects: { ...DEFAULT_EFFECTS, ...look.effects },
+        textStyle: { ...look.textStyle, content: text },
+        transitionIn: look.transitionIn,
+        transitionOut: look.transitionOut,
+      }));
+      setClips([...kept, ...created]);
+      setSelectedClipIds([]);
+      setSelectedGapState(null);
+      showToast(`${replaced.size ? 'ทำซับใหม่' : 'ใส่ซับ'} ${created.length} บรรทัดบนแทร็ก ${track.name} แล้ว — ⌘Z เพื่อย้อนกลับ`);
+    },
+    [clips, tracks, assets, captureSnapshot, pushHistory, setSelectedClipIds, showToast]
+  );
+
+  // ให้ซับทุกบรรทัดหน้าตาและตำแหน่งเหมือนคลิปข้อความนี้ (ข้อความและเวลาคงเดิม)
+  const matchSubtitleLook = useCallback(
+    (modelId: string, subtitleIds: string[]) => {
+      const model = clips.find((c) => c.id === modelId);
+      if (!model?.textStyle) return;
+      const { textStyle, effects, transitionIn, transitionOut } = lookOf(model);
+      const ids = new Set(subtitleIds);
+      pushHistory(captureSnapshot());
+      setClips((prev) =>
+        prev.map((c) =>
+          ids.has(c.id) ? { ...c, effects: { ...c.effects, ...effects }, textStyle: { ...textStyle, content: c.textStyle?.content ?? '' }, transitionIn, transitionOut } : c
+        )
+      );
+      showToast(`ปรับซับอีก ${ids.size} บรรทัดให้เหมือนบรรทัดนี้แล้ว — ⌘Z เพื่อย้อนกลับ`);
+    },
+    [clips, captureSnapshot, pushHistory, showToast]
+  );
+
   const setAssetProxyUrl = useCallback((assetId: string, proxyUrl: string | null) => {
     setAssets((prev) => {
       const existing = prev[assetId];
@@ -2028,6 +2086,8 @@ export function useEditorStore() {
     removeTrack,
     swapTracks,
     addSubtitleClips,
+    placeSubtitles,
+    matchSubtitleLook,
     proxyEnabled,
     setProxyEnabled,
     rippleDeleteMode,

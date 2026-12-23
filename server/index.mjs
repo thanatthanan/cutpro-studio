@@ -19,6 +19,7 @@ import { loadInsertProject, projectSummary, readProjectFile } from './insertProj
 import { parseProject, writeFileAtomic } from './projectFile.mjs';
 import { createAutosaveStore } from './autosave.mjs';
 import { relinkAssets, uploadName } from './relink.mjs';
+import { createTranscripts } from './transcripts.mjs';
 
 const execFileAsync = promisify(execFile);
 const APP_VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -59,6 +60,10 @@ for (const d of [
 }
 
 const autosave = createAutosaveStore(path.join(CACHE_DIR, 'autosave'));
+const transcripts = createTranscripts({
+  cacheDir: CACHE_DIR,
+  whisper: () => ({ bin: findWhisperBin(), model: findWhisperModel() }),
+});
 
 // Keep local API engine alive on transient NAS / aborted stream errors
 process.on('uncaughtException', (err) => {
@@ -243,6 +248,15 @@ async function probeMedia(filePath) {
     thumbUrl,
     streamUrl: `/api/media?path=${encodeURIComponent(filePath)}`,
   };
+}
+
+/** นำเข้าไฟล์: อ่านข้อมูล แล้วถอดเสียงพูดรอไว้เบื้องหลัง (เพลง/SFX ในคลัง NAS ไม่มีคำพูด ไม่ต้องถอด) */
+async function importMedia(filePath) {
+  const asset = await probeMedia(filePath);
+  if (asset.hasAudio && !filePath.startsWith(`${NAS_ASSETS_DIR}/`)) {
+    transcripts.status([{ id: asset.id, path: filePath }]).catch((err) => console.warn('transcribe skipped:', err.message));
+  }
+  return asset;
 }
 
 // Health check
@@ -565,7 +579,7 @@ app.post('/api/pick-files', async (_req, res) => {
     const assets = [];
     for (const p of paths) {
       if (fs.existsSync(p)) {
-        assets.push(await probeMedia(p));
+        assets.push(await importMedia(p));
       }
     }
     res.json({ assets });
@@ -613,7 +627,7 @@ app.post('/api/import-paths', async (req, res) => {
     const assets = [];
     for (const p of paths) {
       if (typeof p === 'string' && fs.existsSync(p) && fs.statSync(p).isFile()) {
-        assets.push(await probeMedia(p));
+        assets.push(await importMedia(p));
       }
     }
     res.json({ assets });
@@ -628,7 +642,7 @@ app.post('/api/upload', upload.array('files', 30), async (req, res) => {
     const files = req.files || [];
     const assets = [];
     for (const f of files) {
-      assets.push(await probeMedia(f.path));
+      assets.push(await importMedia(f.path));
     }
     res.json({ assets });
   } catch (err) {
@@ -1160,6 +1174,43 @@ app.post('/api/subtitles/auto', async (req, res) => {
   }
 });
 
+// ============================================================
+// บทพูด: คำพร้อมเวลาของแต่ละไฟล์ (ดู transcripts.mjs)
+// ============================================================
+app.post('/api/transcripts/status', async (req, res) => {
+  const { files = [], retry = false } = req.body || {};
+  res.json({ items: await transcripts.status(files, { retry }) });
+});
+
+const transcriptKey = (req) => req.params.key.replace(/[^0-9a-f]/g, '');
+
+app.get('/api/transcripts/:key', (req, res) => {
+  const found = transcripts.load(transcriptKey(req));
+  if (!found) return res.status(404).json({ error: 'ไม่พบบทพูดของไฟล์นี้' });
+  res.json(found);
+});
+
+app.post('/api/transcripts/:key/fix', (req, res) => {
+  try {
+    const fixed = transcripts.fix(transcriptKey(req), req.body || {});
+    if (!fixed) return res.status(404).json({ error: 'ไม่พบบทพูดของไฟล์นี้' });
+    res.json(fixed);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/word-fixes', (_req, res) => res.json({ rules: transcripts.rules() }));
+
+app.delete('/api/word-fixes', (req, res) => {
+  try {
+    transcripts.forget(String(req.body?.from || ''));
+    res.json({ rules: transcripts.rules() });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // Helper: build FFmpeg piecewise linear keyframe expression (for volume or opacity)
 function buildKeyframeExpr(keyframes, trimOffset, maxRatio = 2, timeVar = 't') {
   const sorted = [...keyframes]
@@ -1349,8 +1400,9 @@ function buildRangeExportArgs({
         const pngFilePath = path.join(TEMP_TEXT_DIR, `${jobId}_${overlayIdx}.png`);
         tempFiles.push(styleFilePath, pngFilePath);
 
-        // ค่าที่เป็นขนาด px คูณ scale ของคลิป (ตัวอย่างบนจอใช้ CSS scale ทั้งกล่อง)
-        const sz = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d) * scalePct;
+        // ค่าที่เป็นขนาด px คูณ scale ของคลิป (ตัวอย่างบนจอใช้ CSS scale ทั้งกล่อง) และขยายตามเมื่อ export คนละขนาดกับโปรเจกต์
+        const outScale = Math.min(width / seqWidth, height / seqHeight);
+        const sz = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d) * scalePct * outScale;
         const style = {
           ...txt,
           text: txt.content || 'Title',
@@ -1367,8 +1419,8 @@ function buildRangeExportArgs({
           bgRadius: sz(txt.bgRadius, 8),
           bgPadding: sz(txt.bgPadding, 24),
           boxBorderWidth: sz(txt.boxBorderWidth, 4),
-          posX: Math.round(posX),
-          posY: Math.round(posY),
+          posX: Math.round(posX * (width / seqWidth)),
+          posY: Math.round(posY * (height / seqHeight)),
           opacity,
         };
         delete style.content;
@@ -1510,6 +1562,15 @@ function buildRangeExportArgs({
     }
 
     // 2. Audio clips
+    // ขอบที่ตัดกลางเสียง (เช่นตัดคำออกจากบทพูด) เฟดสั้นมากจนไม่ได้ยิน กันเสียง "แป๊ก" ตรงรอยตัด
+    // ต้น/ท้ายไฟล์ และรอยที่แค่หั่นไว้แต่เสียงยังต่อเนื่องกัน ไม่ต้องเฟด
+    const DECLICK = 0.006;
+    const sourceEnd = (c) => (c.sourceStart || 0) + c.duration * (c.effects?.speed || 1);
+    const continues = (x, y) =>
+      x.trackId === y.trackId &&
+      x.assetId === y.assetId &&
+      Math.abs(x.startTime + x.duration - y.startTime) < 0.002 &&
+      Math.abs(sourceEnd(x) - (y.sourceStart || 0)) < 0.002;
     const audioLabels = [];
     for (let i = 0; i < activeAudioClips.length; i++) {
       const c = activeAudioClips[i];
@@ -1562,6 +1623,13 @@ function buildRangeExportArgs({
             const st = Math.max(0, stNum);
             aChain.push(`afade=t=out:st=${st.toFixed(3)}:d=${(untilEnd - st).toFixed(3)}`);
           }
+        }
+        if (fadeIn <= 0.01 && trimOffset === 0 && c.sourceStart > 0.01 && !clips.some((x) => continues(x, c))) {
+          aChain.push(`afade=t=in:st=0:d=${DECLICK}`);
+        }
+        const endsHere = untilEnd <= clipVisibleDur + 0.001 && sourceEnd(c) < (asset.duration || Infinity) - 0.01;
+        if (fadeOut <= 0.01 && endsHere && !clips.some((x) => continues(c, x))) {
+          aChain.push(`afade=t=out:st=${Math.max(0, untilEnd - DECLICK).toFixed(4)}:d=${DECLICK}`);
         }
       }
       const delayMs = Math.round(clipRelStart * 1000);

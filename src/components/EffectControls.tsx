@@ -68,6 +68,9 @@ interface EffectControlsProps {
   onFreezeFrame?: () => void;
   /** คลิปเสียงที่ลิงก์กับคลิปวิดีโอที่เลือก — ใช้ตั้ง Denoise จากหน้าวิดีโอได้เลย */
   linkedAudioClip?: TimelineClip;
+  /** ซับบรรทัดอื่นบนแทร็กเดียวกับข้อความที่เลือก */
+  otherSubtitles: TimelineClip[];
+  onMatchSubtitles: (modelId: string, subtitleIds: string[]) => void;
 }
 
 export const EffectControls: React.FC<EffectControlsProps> = ({
@@ -86,6 +89,8 @@ export const EffectControls: React.FC<EffectControlsProps> = ({
   onPasteColor,
   onFreezeFrame,
   linkedAudioClip,
+  otherSubtitles,
+  onMatchSubtitles,
 }) => {
   const [open, setOpen] = useState({
     motion: true,
@@ -407,6 +412,11 @@ export const EffectControls: React.FC<EffectControlsProps> = ({
           </div>
           {open.text && (
             <div className="fx-section-body">
+              {otherSubtitles.length > 0 && (
+                <button className="btn" onClick={() => onMatchSubtitles(clip.id, otherSubtitles.map((c) => c.id))} title="ขนาด สี กรอบ และตำแหน่งเหมือนบรรทัดนี้ทุกบรรทัด ข้อความและเวลาคงเดิม">
+                  ใช้หน้าตาและตำแหน่งนี้กับซับทุกบรรทัด ({otherSubtitles.length + 1})
+                </button>
+              )}
               <TextStyleEditor
                 clipId={clip.id}
                 txt={txt}

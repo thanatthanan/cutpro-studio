@@ -1,5 +1,6 @@
 // ตัดช่วงเงียบอัตโนมัติ — คำนวณช่วงเวลาบนไทม์ไลน์ที่เงียบ แล้วตัดออกแบบ Ripple ทุกแทร็กที่เลือก
-import { Keyframe, Marker, TimelineClip } from '../types/editor';
+import { ClipKeyframes, Keyframe, Marker, TimelineClip } from '../types/editor';
+import { evaluateKeyframeTrack } from './clipEvaluation';
 import { uid } from './timecode';
 
 export type Range = [number, number];
@@ -102,12 +103,34 @@ export interface RemoveRangesResult {
   inPoint: number | null;
   outPoint: number | null;
   removedSeconds: number;
+  /** เวลาเดิม → เวลาใหม่ */
+  mapTime: (t: number) => number;
+}
+
+/** keyframe ของคลิปที่สั้นลงทั้งชิ้น: ยังตรงกับเนื้อหาเดิม ส่วนที่อยู่ในช่วงที่ตัดยุบเหลือค่าก่อนและหลังรอยตัด */
+function remapKeyframes(keyframes: ClipKeyframes, clip: TimelineClip, cuts: Range[], mapTime: (t: number) => number): ClipKeyframes {
+  const origin = mapTime(clip.startTime);
+  const at = (local: number) => r3(mapTime(clip.startTime + local) - origin);
+  const inside = cuts
+    .map(([s, e]): Range => [s - clip.startTime, e - clip.startTime])
+    .filter(([s, e]) => e > 0 && s < clip.duration);
+  const remap = (kfs: Keyframe[]) => {
+    const points = kfs.filter((k) => !inside.some(([s, e]) => k.time > s && k.time < e)).map((k) => ({ ...k, time: at(k.time) }));
+    for (const [s, e] of inside) {
+      const [before, after] = [s, e].map((t) => evaluateKeyframeTrack(kfs, t, 0));
+      if (s > 0) points.push({ time: at(s), value: before });
+      if (e < clip.duration && (s <= 0 || before !== after)) points.push({ time: s > 0 ? r3(at(s) + 0.04) : 0, value: after });
+    }
+    points.sort((x, y) => x.time - y.time);
+    return points.filter((p, i) => points[i + 1]?.time !== p.time);
+  };
+  return Object.fromEntries(Object.entries(keyframes).map(([prop, kfs]) => [prop, kfs?.length ? remap(kfs) : kfs]));
 }
 
 /**
  * ตัดช่วงเวลาออกจากไทม์ไลน์แบบ Ripple บนแทร็กที่อยู่ใน cutTrackIds
  * - วิดีโอ/เสียง: แยกเป็นชิ้นตามช่วงที่เหลือ (ชิ้นแรกใช้ id เดิม) คลิปที่ลิงก์กันได้ linkId ใหม่ร่วมกันต่อชิ้น
- * - ข้อความ/ภาพนิ่ง: เป็นคลิปเดียวที่สั้นลง (ไม่หั่นเป็นท่อน ๆ)
+ * - ข้อความ/ภาพนิ่ง และคลิปใน keepWhole: เป็นคลิปเดียวที่สั้นลง (ไม่หั่นเป็นท่อน ๆ) เล่นต่อเนื่องข้ามรอยตัด
  * แทร็กที่ไม่ได้เลือกไม่ถูกแตะเลย
  */
 export function removeTimeRanges(
@@ -116,7 +139,8 @@ export function removeTimeRanges(
   inPoint: number | null,
   outPoint: number | null,
   ranges: Range[],
-  cutTrackIds: Set<string>
+  cutTrackIds: Set<string>,
+  keepWhole: Set<string> = new Set()
 ): RemoveRangesResult {
   const cuts = mergeRanges(ranges);
   const map = makeTimeMapper(cuts);
@@ -134,10 +158,14 @@ export function removeTimeRanges(
     const parts = subtractRanges([a, b], cuts).filter(([s, e]) => e - s >= 0.04);
     if (parts.length === 0) continue;
 
-    if (c.type === 'text' || c.type === 'image') {
-      const ns = map(a);
-      const ne = map(b);
-      if (ne - ns >= 0.04) out.push({ ...c, startTime: ns, duration: r3(ne - ns) });
+    if (c.type === 'text' || c.type === 'image' || keepWhole.has(c.id)) {
+      const startTime = map(a);
+      const duration = r3(map(b) - startTime);
+      // ข้อความที่เหลือแค่แวบเดียวอ่านไม่ทัน เอาออกไปเลย
+      const sliver = c.type === 'text' && duration < 0.3 && duration < c.duration / 2;
+      if (duration < 0.04 || sliver) continue;
+      const shorter = duration < r3(c.duration) - EPS;
+      out.push({ ...c, startTime, duration, keyframes: shorter && c.keyframes ? remapKeyframes(c.keyframes, c, cuts, map) : c.keyframes });
       continue;
     }
 
@@ -192,6 +220,7 @@ export function removeTimeRanges(
     inPoint: inPoint === null ? null : map(inPoint),
     outPoint: outPoint === null ? null : map(outPoint),
     removedSeconds,
+    mapTime: map,
   };
 }
 
