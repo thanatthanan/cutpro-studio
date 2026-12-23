@@ -13,6 +13,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.15.0',
+    date: '2026-12-23',
+    items: [
+      'Export: ถ้ามีไฟล์ชื่อนี้อยู่แล้วจะถามก่อน ว่าจะทับไฟล์เดิมหรือเก็บทั้งสองไฟล์',
+      'Export: ไฟล์เดิมยังอยู่ครบจนกว่าวิดีโอใหม่จะเสร็จ ยกเลิกกลางทางแล้วไฟล์เดิมไม่หาย',
+    ],
+  },
+  {
     version: '1.14.0',
     date: '2026-12-23',
     items: [

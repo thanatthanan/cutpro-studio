@@ -187,7 +187,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           <div className="form-grid">
             <label className="fx-label">ชื่อไฟล์ (.mp4)</label>
             <input
-              value={filename}
+              value={status === 'running' ? exportJob.filename : filename}
               onChange={(e) => setFilename(e.target.value)}
               disabled={status === 'running'}
               style={{ height: 28, padding: '0 8px' }}

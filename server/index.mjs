@@ -1761,29 +1761,53 @@ function runFfmpegJob(ffmpegArgs, totalDuration, onProgress) {
   });
 }
 
-// หลังเรนเดอร์เสร็จ: ถ้าเปิด "ปรับความดังมาตรฐาน" ให้วัดและปรับเสียงทั้งไฟล์ก่อนบอกว่าเสร็จ
-async function finishExportWithLoudness(job, settings) {
-  if (!settings.loudnorm) {
-    job.status = 'done';
-    job.progress = 100;
-    return;
+/** ชื่อว่างถัดไปในโฟลเดอร์เดียวกัน: คลิป.mp4 → คลิป_(2).mp4 → คลิป_(3).mp4 */
+function freePath(file) {
+  const { dir, name, ext } = path.parse(file);
+  const base = name.replace(/_\(\d+\)$/, '');
+  for (let n = 2; ; n++) {
+    const next = path.join(dir, `${base}_(${n})${ext}`);
+    if (!fs.existsSync(next)) return next;
   }
-  job.phase = 'loudness';
-  job.progress = 99;
+}
+
+/** เปลี่ยนไฟล์ที่เรนเดอร์เสร็จเป็นชื่อจริง ถ้าไม่มีสิทธิ์ทับหรือทับไฟล์เดิมไม่ได้ (เช่นถูกล็อก) ใช้ชื่อว่างถัดไป */
+function placeExport(job, mayReplace) {
+  if (!mayReplace && fs.existsSync(job.outputPath)) job.outputPath = freePath(job.outputPath);
   try {
-    job.loudness = await normalizeLoudness(job.outputPath, settings.loudnormI, (p) => {
-      job.proc = p;
-    });
-    if (job.status === 'cancelled') return;
-    job.status = 'done';
-    job.progress = 100;
+    fs.renameSync(job.workPath, job.outputPath);
   } catch (err) {
-    if (job.status === 'cancelled') return;
-    job.status = 'error';
-    job.error = err.message;
-  } finally {
+    if (!fs.existsSync(job.outputPath)) throw err;
+    job.outputPath = freePath(job.outputPath);
+    fs.renameSync(job.workPath, job.outputPath);
+  }
+}
+
+// หลังเรนเดอร์เสร็จ: ถ้าเปิด "ปรับความดังมาตรฐาน" ให้วัดและปรับเสียงทั้งไฟล์ แล้วเปลี่ยนเป็นชื่อจริงก่อนบอกว่าเสร็จ
+async function finishExport(job, settings) {
+  let error = null;
+  if (settings.loudnorm) {
+    job.phase = 'loudness';
+    job.progress = 99;
+    try {
+      job.loudness = await normalizeLoudness(job.workPath, settings.loudnormI, (p) => {
+        job.proc = p;
+      });
+    } catch (err) {
+      error = err.message;
+    }
     job.phase = null;
   }
+  if (job.status === 'cancelled') return;
+  try {
+    placeExport(job, !error && job.overwrite !== false);
+    if (error) error += `\nวิดีโอที่ยังไม่ได้ปรับเสียงอยู่ในไฟล์ ${path.basename(job.outputPath)}`;
+  } catch (err) {
+    error ??= err.message;
+  }
+  job.error = error;
+  job.status = error ? 'error' : 'done';
+  if (!error) job.progress = 100;
 }
 
 app.post('/api/export', (req, res) => {
@@ -1794,11 +1818,24 @@ app.post('/api/export', (req, res) => {
       assets = {},
       settings = {},
       projectPath,
+      overwrite,
     } = req.body || {};
 
     const outDir = settings.outputDir || DEFAULT_EXPORT_DIR;
     const rawName = (settings.filename || `CutPro_Export_${Date.now()}`).replace(/\.mp4$/i, '');
     const outputPath = path.join(outDir, `${rawName}.mp4`);
+    // หน้า Export ส่ง overwrite: false จนกว่าผู้ใช้จะตอบว่าให้ทับ มีไฟล์ชื่อนี้อยู่แล้วจึงยังไม่เริ่ม ส่วนสคริปต์ที่ไม่ส่งมาทับได้เลยแบบเดิม
+    const existing = overwrite === false && fs.statSync(outputPath, { throwIfNoEntry: false });
+    if (existing) {
+      return res.status(409).json({
+        existing: {
+          name: path.basename(outputPath),
+          size: existing.size,
+          modifiedAt: existing.mtimeMs,
+          freeName: path.relative(outDir, freePath(outputPath)).replace(/\.mp4$/, ''),
+        },
+      });
+    }
     fs.mkdirSync(outDir, { recursive: true });
     // หน้า Export ส่ง projectPath มาเสมอ (null = งานยังไม่เซฟ) ส่วน "ปิดงาน" กับสคริปต์เลือกโฟลเดอร์เอง ไม่นับเป็นโฟลเดอร์ล่าสุดของผู้ใช้
     if (projectPath !== undefined) lastFolders.remember('export', outDir, projectPath);
@@ -1810,6 +1847,8 @@ app.post('/api/export', (req, res) => {
     }
     const totalDuration = Math.max(0.1, rangeEnd - rangeStart);
     const jobId = hashId(`${Date.now()}:${Math.random()}`);
+    // เรนเดอร์ลงชื่อชั่วคราวก่อน ยกเลิกหรือพังกลางทาง ไฟล์เดิมชื่อเดียวกันจึงยังอยู่ครบ
+    const workPath = path.join(path.dirname(outputPath), `${path.parse(outputPath).name.slice(0, 40)}.rendering-${jobId}.mp4`);
 
     // Count active clips in range to decide single-pass vs chunked export (avoids macOS FD/decoder limits)
     const activeInRange = clips.filter(
@@ -1821,6 +1860,8 @@ app.post('/api/export', (req, res) => {
       status: 'running',
       progress: 0,
       outputPath,
+      workPath,
+      overwrite,
       totalDuration,
       startedAt: Date.now(),
       error: null,
@@ -1837,7 +1878,7 @@ app.post('/api/export', (req, res) => {
         settings,
         rangeStart,
         rangeEnd,
-        outputPath,
+        outputPath: workPath,
         jobId,
       });
 
@@ -1867,12 +1908,14 @@ app.post('/api/export', (req, res) => {
         for (const tf of tempFiles) {
           try { fs.unlinkSync(tf); } catch {}
         }
-        if (job.status === 'cancelled') return;
-        if (code === 0) {
-          await finishExportWithLoudness(job, settings);
-        } else {
+        if (code === 0 && job.status !== 'cancelled') {
+          await finishExport(job, settings);
+        } else if (job.status !== 'cancelled') {
           job.status = 'error';
           job.error = stderrLog.slice(-600) || `FFmpeg exited with code ${code}`;
+        }
+        if (code !== 0 || job.status === 'cancelled') {
+          try { fs.unlinkSync(workPath); } catch {}
         }
       });
 
@@ -1974,7 +2017,7 @@ app.post('/api/export', (req, res) => {
             '-i', concatListPath,
             '-c', 'copy',
             '-movflags', '+faststart',
-            outputPath,
+            workPath,
           ]);
           job.proc = proc;
           let stderrLog = '';
@@ -1985,14 +2028,16 @@ app.post('/api/export', (req, res) => {
           proc.on('close', (code) => resolve({ code, stderrLog }));
         });
 
+        if (concatRes.code !== 0) allTempFiles.push(workPath);
         if (job.status === 'cancelled') return;
         if (concatRes.code === 0) {
-          await finishExportWithLoudness(job, settings);
+          await finishExport(job, settings);
         } else {
           job.status = 'error';
           job.error = concatRes.stderrLog.slice(-600) || `Concat exited with code ${concatRes.code}`;
         }
       } finally {
+        if (job.status === 'cancelled') allTempFiles.push(workPath);
         for (const f of [...chunkFiles, ...allTempFiles]) {
           try { fs.unlinkSync(f); } catch {}
         }

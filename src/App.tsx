@@ -11,6 +11,7 @@ import { ProgramMonitor } from './components/ProgramMonitor';
 import { SourceMonitor } from './components/SourceMonitor';
 import { Timeline } from './components/Timeline';
 import { ExportModal, ExportJobState, ExportRequestSettings, INITIAL_EXPORT_JOB } from './components/ExportModal';
+import { ExportConflict, ExportConflictModal } from './components/ExportConflictModal';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import { SubtitlesModal } from './components/SubtitlesModal';
 import { AutoDraftModal } from './components/AutoDraftModal';
@@ -118,6 +119,7 @@ export default function App() {
   const [currentProjectPath, setCurrentProjectPath] = useState<string | null>(getTabProjectPath);
 
   const [saveConflict, setSaveConflict] = useState<SaveConflict | null>(null);
+  const [exportConflict, setExportConflict] = useState<ExportConflict | null>(null);
 
   // version = เวอร์ชันไฟล์ที่เพิ่งเปิด/เซฟ (null เมื่อยังไม่มีไฟล์)
   const rememberProjectPath = (p: string | null, version: string | null) => {
@@ -187,7 +189,11 @@ export default function App() {
             phase: null,
             loudness: data.loudness || null,
           }));
-          store.showToast('Export เสร็จสมบูรณ์!');
+          store.showToast(
+            !data.outputPath || data.outputPath === exportJob.outputPath
+              ? 'Export เสร็จสมบูรณ์!'
+              : `Export เสร็จแล้ว ไฟล์เดิมยังอยู่ จึงใช้ชื่อ ${data.outputPath.split('/').pop()}`
+          );
           window.clearInterval(timer);
         } else if (data.status === 'error') {
           try {
@@ -338,7 +344,9 @@ export default function App() {
     );
   };
 
-  const handleStartExport = async (settings: ExportRequestSettings) => {
+  const handleStartExport = async (settings: ExportRequestSettings, overwrite = false) => {
+    setExportConflict(null);
+    const before = exportJob;
     setExportJob({
       jobId: null,
       status: 'running',
@@ -364,9 +372,15 @@ export default function App() {
             seqHeight: store.sequence.height,
           },
           projectPath: currentProjectPath,
+          overwrite,
         }),
       });
       const data = await res.json();
+      if (data.existing) {
+        setExportJob(before);
+        setExportConflict({ ...data.existing, settings });
+        return;
+      }
       if (!res.ok) throw new Error(data.error || 'Export failed');
       const nextJob: ExportJobState = {
         jobId: data.jobId,
@@ -1860,6 +1874,15 @@ export default function App() {
           onCancelExport={handleCancelExport}
           onRevealExport={handleRevealExport}
           onClose={() => setShowExport(false)}
+        />
+      )}
+
+      {exportConflict && (
+        <ExportConflictModal
+          conflict={exportConflict}
+          onReplace={() => handleStartExport(exportConflict.settings, true)}
+          onKeepBoth={() => handleStartExport({ ...exportConflict.settings, filename: exportConflict.freeName })}
+          onClose={() => setExportConflict(null)}
         />
       )}
 
