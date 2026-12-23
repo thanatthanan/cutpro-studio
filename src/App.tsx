@@ -821,6 +821,8 @@ export default function App() {
   // แทรกโปรเจกต์ insert (.json) ลง timeline ที่หัวอ่าน โดยไม่แทนที่โปรเจกต์ที่เปิดอยู่
   const latestStoreRef = useRef(store);
   latestStoreRef.current = store;
+  /** แทนที่ไทม์ไลน์ของงานที่เปิดอยู่ (ยังผูกกับไฟล์เดิม) กด Undo กลับได้ */
+  const replaceTimeline = (data: ProjectData) => latestStoreRef.current.loadProjectJson(data, true);
   const insertProjectAt = async (
     source: { filePath: string } | { project: unknown },
     fileName: string,
@@ -1373,7 +1375,7 @@ export default function App() {
         unsavedCount={unsavedWork.length}
         onOpenRecover={() => setShowRecover(true)}
         onNewProject={handleNewProject}
-        onLoadProject={store.loadProjectJson}
+        onLoadProject={replaceTimeline}
         importing={importing}
         importPercent={importProgress ? importProgress.percent : null}
         aiMenu={
@@ -1812,7 +1814,7 @@ export default function App() {
       {showPolish && (
         <PolishModal
           getProject={store.exportProjectJson}
-          onLoadProject={store.loadProjectJson}
+          onLoadProject={replaceTimeline}
           onClose={() => setShowPolish(false)}
         />
       )}
@@ -1825,7 +1827,7 @@ export default function App() {
         <AutoDraftModal
           assets={store.assets}
           hasClips={store.clips.length > 0}
-          onLoadProject={store.loadProjectJson}
+          onLoadProject={replaceTimeline}
           onClose={() => setShowAutoDraft(false)}
         />
       )}

@@ -54,6 +54,8 @@ interface Snapshot {
   markers: Marker[];
   inPoint: number | null;
   outPoint: number | null;
+  /** มีเฉพาะขั้นที่ทั้งไทม์ไลน์ถูกแทนที่ (เช่น Auto Draft) ย้อนแล้วขนาดภาพและไฟล์ต้องกลับมาด้วย */
+  project?: Pick<ProjectData, 'sequence' | 'assets'>;
 }
 
 const MAX_HISTORY = 50;
@@ -372,47 +374,45 @@ export function useEditorStore() {
     []
   );
 
-  const captureSnapshot = useCallback((): Snapshot => {
-    return {
-      tracks: JSON.parse(JSON.stringify(tracks)),
-      clips: JSON.parse(JSON.stringify(clips)),
-      markers: JSON.parse(JSON.stringify(markers)),
-      inPoint,
-      outPoint,
-    };
-  }, [tracks, clips, markers, inPoint, outPoint]);
+  const captureSnapshot = useCallback(
+    (wholeProject = false): Snapshot => {
+      return {
+        tracks: JSON.parse(JSON.stringify(tracks)),
+        clips: JSON.parse(JSON.stringify(clips)),
+        markers: JSON.parse(JSON.stringify(markers)),
+        inPoint,
+        outPoint,
+        ...(wholeProject ? { project: { sequence, assets: assetsRef.current } } : {}),
+      };
+    },
+    [sequence, tracks, clips, markers, inPoint, outPoint]
+  );
 
-  const undo = useCallback(() => {
-    const prev = historyRef.current.pop();
-    if (!prev) {
-      showToast('ไม่มีรายการให้ Undo');
+  /** ถอยหรือเดินหน้าหนึ่งขั้น: ใช้ขั้นล่าสุดของ from แล้วเก็บสภาพก่อนกดไว้ใน to */
+  const stepHistory = (from: { current: Snapshot[] }, to: { current: Snapshot[] }, name: 'Undo' | 'Redo') => {
+    const snap = from.current.pop();
+    if (!snap) {
+      showToast(`ไม่มีรายการให้ ${name}`);
       return;
     }
-    futureRef.current.push(captureSnapshot());
-    setTracks(prev.tracks);
-    setClips(prev.clips);
-    setMarkers(prev.markers);
-    setInPoint(prev.inPoint);
-    setOutPoint(prev.outPoint);
-    setSelectedGapState(null);
-    showToast('Undo');
-  }, [captureSnapshot, showToast]);
-
-  const redo = useCallback(() => {
-    const next = futureRef.current.pop();
-    if (!next) {
-      showToast('ไม่มีรายการให้ Redo');
-      return;
+    to.current.push(captureSnapshot(Boolean(snap.project)));
+    setTracks(snap.tracks);
+    setClips(snap.clips);
+    setMarkers(snap.markers);
+    setInPoint(snap.inPoint);
+    setOutPoint(snap.outPoint);
+    if (snap.project) {
+      setSequence(snap.project.sequence);
+      // เติมไฟล์ที่หายไปกลับมา โดยไม่ทิ้งไฟล์ที่นำเข้าหลังจากนั้น
+      const next = { ...snap.project.assets, ...assetsRef.current };
+      assetsRef.current = next;
+      setAssets(next);
     }
-    historyRef.current.push(captureSnapshot());
-    setTracks(next.tracks);
-    setClips(next.clips);
-    setMarkers(next.markers);
-    setInPoint(next.inPoint);
-    setOutPoint(next.outPoint);
     setSelectedGapState(null);
-    showToast('Redo');
-  }, [captureSnapshot, showToast]);
+    showToast(name);
+  };
+  const undo = useCallback(() => stepHistory(historyRef, futureRef, 'Undo'), [captureSnapshot, showToast]);
+  const redo = useCallback(() => stepHistory(futureRef, historyRef, 'Redo'), [captureSnapshot, showToast]);
 
   const addAssets = useCallback(
     (newAssets: MediaAsset[]): { resolved: MediaAsset[]; overwrittenCount: number } => {
@@ -1905,10 +1905,19 @@ export function useEditorStore() {
 
   /** เพิ่มทุกครั้งที่โหลดโปรเจกต์ — App ใช้ตรวจว่าไฟล์สื่อของโปรเจกต์ใหม่อยู่ครบไหม */
   const [loadCount, setLoadCount] = useState(0);
+  /**
+   * โหลดโปรเจกต์ขึ้นไทม์ไลน์
+   * เปิดงานอื่น: เริ่มประวัติใหม่ Undo ต้องไม่พาไทม์ไลน์ของงานก่อนหน้ากลับมาในชื่อไฟล์ของงานนี้
+   * undoable: แทนที่ไทม์ไลน์ของงานเดิม (Auto Draft, ตกแต่งไทม์ไลน์) กด Undo กลับได้
+   */
   const loadProjectJson = useCallback(
-    (data: ProjectData) => {
+    (data: ProjectData, undoable = false) => {
       setLoadCount((n) => n + 1);
-      pushHistory(captureSnapshot());
+      if (undoable) pushHistory(captureSnapshot(true));
+      else {
+        historyRef.current = [];
+        futureRef.current = [];
+      }
       if (data.sequence) setSequence(data.sequence);
       if (data.tracks) setTracks(data.tracks);
       if (data.clips) {

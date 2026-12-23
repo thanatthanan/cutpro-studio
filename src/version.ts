@@ -13,6 +13,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.13.1',
+    date: '2026-12-23',
+    items: [
+      'แก้: เปิดโปรเจกต์แล้วกด Undo ไทม์ไลน์ของงานก่อนหน้าไม่กลับมาแทนแล้ว — Undo ถอยได้ถึงตอนที่เปิดงานนั้นเท่านั้น',
+      'แก้: กด Undo หลัง Auto Draft ไทม์ไลน์เดิมกลับมาครบ ทั้งไฟล์ที่ใช้และขนาดภาพ',
+    ],
+  },
+  {
     version: '1.13.0',
     date: '2026-12-23',
     items: [
