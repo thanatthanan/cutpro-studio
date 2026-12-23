@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import { ExternalLink, FastForward, Loader2, Pause, Play, Smartphone, Sparkles, TriangleAlert, X } from 'lucide-react';
 import type { Marker, MediaAsset, ProjectData } from '../types/editor';
+import { folderLabel } from '../utils/assetGroups';
 import { isLowResCrop } from '../utils/autoCrop';
 import { endOf, joinWords, type SpokenItem, type SpokenLine } from '../utils/transcript';
 import {
@@ -389,7 +390,7 @@ export const ShortsModal: React.FC<ShortsModalProps> = ({ source, lines: allLine
                   <select value={songPath ?? ''} onChange={(e) => change({ song: e.target.value || null })}>
                     <option value="">ไม่ใส่เพลง</option>
                     {folders.map((folder) => (
-                      <optgroup key={folder} label={`${folder.replace(/^\d+_/, '').replace(/_/g, ' ')}${hasVocals(folder) ? ' (มีเสียงร้อง)' : ''}`}>
+                      <optgroup key={folder} label={`${folderLabel(folder)}${hasVocals(folder) ? ' (มีเสียงร้อง)' : ''}`}>
                         {library.songs.filter((s) => s.folder === folder).map((s) => (
                           <option key={s.path} value={s.path}>
                             {songTitle(s.name)}{usedSong(s.path) ? ` · ใช้แล้วใน ${usedSong(s.path)}` : ''}

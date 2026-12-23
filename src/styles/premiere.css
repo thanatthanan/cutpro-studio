@@ -1872,6 +1872,92 @@ button:disabled {
   border-color: var(--accent);
 }
 
+/* NAS Assets */
+.nas-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+.nas-chip {
+  padding: 3px 9px;
+  border-radius: 12px;
+  font-size: 11.5px;
+  white-space: nowrap;
+  background: #282828;
+  color: #ccc;
+}
+.nas-chip:hover {
+  background: var(--bg-hover);
+}
+.nas-chip.none {
+  opacity: 0.45;
+}
+.nas-chip.active {
+  background: var(--accent);
+  color: #fff;
+  opacity: 1;
+}
+.nas-chip small,
+.nas-kind small,
+.nas-head small {
+  font-size: 10.5px;
+  font-weight: 400;
+  opacity: 0.7;
+}
+.nas-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+}
+.nas-kind {
+  margin: 8px 2px 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #fff;
+}
+.nas-kind:first-child {
+  margin-top: 0;
+}
+.nas-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.nas-head {
+  position: sticky;
+  top: -6px; /* ชิดขอบบนของรายการ (หักระยะ padding) */
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: #2a2a2a;
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+}
+.nas-head:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.nas-head:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.nas-head small {
+  margin-left: auto;
+}
+.nas-topic {
+  margin: 4px 2px 0;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
 /* บทพูด */
 .speech {
   display: flex;
