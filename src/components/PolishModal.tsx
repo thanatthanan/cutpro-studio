@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { X, Sparkles } from 'lucide-react';
 import { ProjectData } from '../types/editor';
 import { BANNED_WORDS_KEY, CURRENT_PRODUCT_KEY, readCurrentProduct, safeFolderName } from './FinishJobModal';
+import { tracksUp } from '../utils/tracks';
 
 interface PolishModalProps {
   getProject: () => ProjectData;
@@ -22,7 +23,8 @@ const checkRow: React.CSSProperties = { display: 'flex', gap: 6, alignItems: 'ce
 export const PolishModal: React.FC<PolishModalProps> = ({ getProject, onLoadProject, onClose }) => {
   const saved = readCurrentProduct();
   const project = getProject();
-  const v1Count = project.clips.filter((c) => c.trackId === 'v1').length;
+  const v1 = tracksUp(project.tracks, 'video')[0]?.id;
+  const v1Count = project.clips.filter((c) => c.trackId === v1).length;
 
   const [productNo, setProductNo] = useState(saved.no || '');
   const [productName, setProductName] = useState(saved.name || '');

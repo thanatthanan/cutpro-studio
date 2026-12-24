@@ -25,7 +25,8 @@ import { fillFactor } from '../utils/autoCrop';
 import { JumpZoomOptions, applyJumpZoom } from '../utils/jumpZoom';
 import type { OverlayItem } from '../utils/priceTag';
 import { SrtCue } from '../utils/srt';
-import { SubtitleLook, lookOf, subtitleTrack, textClip } from '../utils/subtitles';
+import { SubtitleLook, lookOf, subtitleTrack, textClip, titleTrack } from '../utils/subtitles';
+import { tracksUp } from '../utils/tracks';
 import { planProjectInsert } from '../utils/insertProject';
 import { withNewPaths } from '../utils/relink';
 import { addedByAi } from '../utils/transcript';
@@ -150,7 +151,7 @@ function resolveDropTracks(
     mainTrackId = target.id;
   } else {
     const v = videoTracks.find((t) => t.order === order && !t.locked);
-    mainTrackId = v?.id || videoTracks.find((t) => t.order === 0)?.id || 'v1';
+    mainTrackId = v?.id || tracksUp(tracks, 'video')[0]?.id || 'v1';
   }
   return { mainTrackId, pairedAudioId: audioId, newTrack };
 }
@@ -591,7 +592,7 @@ export function useEditorStore() {
               trackId = targetTrackId;
             }
           } else {
-            trackId = isAudio ? defaultAudioTrack : 'v1';
+            trackId = isAudio ? defaultAudioTrack : videoDropTrack;
           }
 
           const startTime = Math.max(0, getNextStart(trackId));
@@ -776,18 +777,23 @@ export function useEditorStore() {
     [clips, tracks, captureSnapshot, pushHistory, setSelectedClipIds, showToast]
   );
 
+  // ลง V3 ถ้าว่างและไม่มีอะไรบัง ไม่อย่างนั้นใช้แทร็กว่างที่สูงกว่า หรือสร้างแทร็กใหม่บนสุด
   const addTextClip = useCallback(
     (atTime?: number) => {
+      const startTime = Math.max(0, atTime ?? playhead);
+      const duration = 5;
+      const free = titleTrack({ clips, tracks, assets }, startTime, startTime + duration);
+      const track = free ?? newVideoTracks(tracks, 1)[0];
       pushHistory(captureSnapshot());
-      const startTime = atTime !== undefined ? atTime : playhead;
+      if (!free) setTracks((prev) => [track, ...prev]);
       const newClip: TimelineClip = {
         id: uid('txt'),
         assetId: '',
         type: 'text',
         name: 'Title Text',
-        trackId: 'v3',
-        startTime: Math.max(0, startTime),
-        duration: 5,
+        trackId: track.id,
+        startTime,
+        duration,
         sourceStart: 0,
         sourceDuration: 60,
         enabled: true,
@@ -796,9 +802,9 @@ export function useEditorStore() {
       };
       setClips((prev) => [...prev, newClip]);
       setSelectedClipIds([newClip.id]);
-      showToast('เพิ่มข้อความบนแทร็ก V3 แล้ว');
+      showToast(`เพิ่มข้อความบนแทร็ก ${track.name} แล้ว${free ? '' : ' (สร้างแทร็กใหม่)'}`);
     },
-    [captureSnapshot, pushHistory, playhead, showToast]
+    [clips, tracks, assets, captureSnapshot, pushHistory, playhead, setSelectedClipIds, showToast]
   );
 
   // วางชุดข้อความ (เช่นป้ายราคา) เป็นกลุ่มเดียวกัน: แต่ละชิ้นอยู่คนละแทร็ก เหนือทุกภาพในช่วงเวลานั้น

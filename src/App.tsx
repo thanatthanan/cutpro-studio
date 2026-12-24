@@ -35,6 +35,7 @@ import { getAutosaveId, getTabProjectPath, getTabProjectVersion, openAutosaveIds
 import { RelinkResult, relinkMessage, withNewPaths } from './utils/relink';
 import { projectName, versionLabel } from './utils/projectName';
 import { shortcutKey } from './utils/shortcutKey';
+import { tracksUp } from './utils/tracks';
 import { placeShots, replaceShot, restoreClips, type Placement } from './utils/shots';
 import { uid } from './utils/timecode';
 import { request } from './utils/useTranscripts';
@@ -803,23 +804,19 @@ export default function App() {
           setMediaReloadKey((k) => k + 1);
         }
         if (addToTimeline) {
-          let targetTrack = 'v2';
-          if (finalAsset.mediaType === 'audio') {
-            // เพลง/SFX จาก NAS ลง A2 (A1 เก็บเสียงต้นฉบับ) — ถ้า A2 มีคลิปทับช่วงนั้นอยู่ ใช้แทร็กเสียงถัดไปที่ว่าง
-            const start = store.playhead;
-            const end = start + Math.max(0.1, finalAsset.duration || 5);
-            const audioTracks = store.tracks
-              .filter((t) => t.type === 'audio' && t.id !== 'a1' && !t.locked)
-              .sort((a, b) => a.order - b.order);
-            const free = audioTracks.find(
-              (t) =>
-                !store.clips.some(
-                  (c) => c.trackId === t.id && c.startTime < end - 0.01 && c.startTime + c.duration > start + 0.01
-                )
-            );
-            targetTrack = free?.id || audioTracks[0]?.id || 'a2';
-          }
-          store.addAssetToTimeline(finalAsset, targetTrack, store.playhead);
+          // ภาพลง V2 เสียงลง A2 (V1 และ A1 เก็บฟุตเทจหลัก) — ถ้ามีคลิปทับช่วงนั้นอยู่ ใช้แทร็กถัดไปที่ว่าง
+          const start = store.playhead;
+          const end = start + Math.max(0.1, finalAsset.duration || 5);
+          const extra = tracksUp(store.tracks, finalAsset.mediaType === 'audio' ? 'audio' : 'video')
+            .slice(1)
+            .filter((t) => !t.locked);
+          const free = extra.find(
+            (t) =>
+              !store.clips.some(
+                (c) => c.trackId === t.id && c.startTime < end - 0.01 && c.startTime + c.duration > start + 0.01
+              )
+          );
+          store.addAssetToTimeline(finalAsset, (free ?? extra[0])?.id, store.playhead);
         }
         setImportProgress({ percent: 100, label: `เพิ่ม ${item.name} แล้ว` });
         store.showToast(

@@ -192,19 +192,32 @@ export function commonLook(subtitles: TimelineClip[]): SubtitleLook | null {
   return best ? JSON.parse(best[0]) : null;
 }
 
-/** แทร็กที่ว่างตลอดช่วงซับและอยู่เหนือภาพ: แทร็กเดิมของซับ → V3 → แทร็กว่างที่ต่ำที่สุด · ไม่มีคืน null */
-export function subtitleTrack(
-  timeline: { clips: TimelineClip[]; tracks: Track[]; assets: Record<string, MediaAsset> },
-  cues: SrtCue[],
-  previous?: string
-): Track | null {
-  const tracks = timeline.tracks.filter((t) => t.type === 'video');
-  const during = timeline.clips.filter((c) => cues.some((cue) => c.startTime < cue.end - 0.001 && endOf(c) > cue.start + 0.001));
-  // โลโก้และเอฟเฟกต์จากคลังซ้อนทับซับได้ แต่ภาพอื่นต้องอยู่ใต้ซับ
-  const covers = (c: TimelineClip) => (c.type === 'video' || c.type === 'image') && c.enabled && !isLibraryFile(timeline.assets[c.assetId]);
-  const highest = Math.max(-1, ...tracks.filter((t) => during.some((c) => c.trackId === t.id && covers(c))).map((t) => t.order));
-  const free = tracks
+interface Timeline {
+  clips: TimelineClip[];
+  tracks: Track[];
+  assets: Record<string, MediaAsset>;
+}
+
+/** แทร็กที่ว่างตลอดช่วงเหล่านี้และอยู่เหนือภาพ (overText = เหนือข้อความอื่นด้วย) เรียงจากล่างขึ้นบน */
+function freeTracks({ clips, tracks, assets }: Timeline, spans: Pick<SrtCue, 'start' | 'end'>[], overText = false): Track[] {
+  const video = tracks.filter((t) => t.type === 'video');
+  const during = clips.filter((c) => spans.some((s) => c.startTime < s.end - 0.001 && endOf(c) > s.start + 0.001));
+  // โลโก้และเอฟเฟกต์จากคลังซ้อนทับข้อความได้ แต่ภาพอื่นต้องอยู่ใต้ข้อความ
+  const under = (c: TimelineClip) => c.enabled && (c.type === 'text' ? overText : !isLibraryFile(assets[c.assetId]));
+  const highest = Math.max(-1, ...video.filter((t) => during.some((c) => c.trackId === t.id && under(c))).map((t) => t.order));
+  return video
     .filter((t) => !t.locked && !t.muted && t.order > highest && !during.some((c) => c.trackId === t.id))
     .sort((x, y) => x.order - y.order);
+}
+
+/** แทร็กสำหรับซับ: แทร็กเดิมของซับ → V3 → แทร็กว่างที่ต่ำที่สุด · ไม่มีคืน null */
+export function subtitleTrack(timeline: Timeline, cues: SrtCue[], previous?: string): Track | null {
+  const free = freeTracks(timeline, cues);
   return free.find((t) => t.id === previous) ?? free.find((t) => t.name === 'V3') ?? free[0] ?? null;
+}
+
+/** แทร็กสำหรับข้อความใหม่ ต้องอยู่เหนือข้อความอื่นจึงจะเห็นแน่: V3 → แทร็กว่างที่ต่ำที่สุด · ไม่มีคืน null */
+export function titleTrack(timeline: Timeline, start: number, end: number): Track | null {
+  const free = freeTracks(timeline, [{ start, end }], true);
+  return free.find((t) => t.name === 'V3') ?? free[0] ?? null;
 }

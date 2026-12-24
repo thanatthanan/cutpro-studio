@@ -19,6 +19,7 @@ import {
   pickBgm,
   closingText,
 } from './autoDraft.mjs';
+import { tracksUp } from './projectFile.mjs';
 
 const r3 = (n) => Math.round(n * 1000) / 1000;
 const MAX_SPEECH_SECONDS = 480;
@@ -29,7 +30,6 @@ const uid = (p) => `${p}_${Date.now().toString(36)}_${(uidN += 1)}_${Math.random
 
 // คลิปที่ AI เคยใส่ไว้ (รันซ้ำแล้วแทนที่ ไม่ซ้อน)
 function isAiGenerated(c, assets, nasAssetsDir) {
-  if (c.trackId === 'v1') return false;
   const a = assets[c.assetId];
   if (a?.path && nasAssetsDir && a.path.startsWith(nasAssetsDir)) {
     const n = path.basename(a.path);
@@ -46,10 +46,11 @@ function isAiGenerated(c, assets, nasAssetsDir) {
 
 const overlaps = (c, s, e) => c.startTime < e - 0.001 && c.startTime + c.duration > s + 0.001;
 
-function pickTrack(tracks, clips, type, preferredId, ranges) {
-  const candidates = tracks
-    .filter((t) => t.type === type && t.id !== 'v1' && !t.locked)
-    .sort((a, b) => (a.id === preferredId ? -1 : b.id === preferredId ? 1 : a.order - b.order));
+function pickTrack(tracks, clips, type, preferred, ranges) {
+  const candidates = tracksUp(tracks, type)
+    .slice(type === 'video' ? 1 : 0) // V1 เก็บไว้ให้งานตัดของผู้ใช้
+    .filter((t) => !t.locked)
+    .sort((a, b) => (b.name === preferred) - (a.name === preferred));
   for (const t of candidates) {
     const busy = clips.some((c) => c.trackId === t.id && ranges.some(([s, e]) => overlaps(c, s, e)));
     if (!busy) return t.id;
@@ -90,14 +91,16 @@ export async function runPolish(opts, ctx, report = () => {}) {
   const workDir = path.join(cacheDir, 'autodraft');
   fs.mkdirSync(workDir, { recursive: true });
 
+  const v1Track = tracksUp(tracks, 'video')[0]?.id;
+  const onV1 = (c) => c.trackId === v1Track;
   const v1 = clips
-    .filter((c) => c.trackId === 'v1' && (c.type === 'video' || c.type === 'image'))
+    .filter((c) => onV1(c) && (c.type === 'video' || c.type === 'image'))
     .sort((a, b) => a.startTime - b.startTime);
   if (v1.length === 0) throw new Error('ยังไม่มีคลิปบนแทร็ก V1 — วางและตัดคลิปก่อน แล้วค่อยกดตกแต่ง');
 
   // 1) ลบสิ่งที่ AI เคยใส่ (เพลง/SFX/แฟลช/พาดหัว/CTA) เพื่อแทนที่
   const before = clips.length;
-  clips = clips.filter((c) => !isAiGenerated(c, assets, nasAssetsDir));
+  clips = clips.filter((c) => onV1(c) || !isAiGenerated(c, assets, nasAssetsDir));
   const removed = before - clips.length;
   if (removed) notesOut.push(`แทนที่ของเดิมที่ AI เคยใส่ ${removed} ชิ้น`);
   let markers = (project.markers || []).filter((m) => !AI_MARKER_LABELS.has(m.label));
@@ -132,7 +135,7 @@ export async function runPolish(opts, ctx, report = () => {}) {
     if (moved) notesOut.push(`ปิดช่องว่างบน V1 (เลื่อน ${moved} คลิป)`);
   }
 
-  const v1Now = clips.filter((c) => c.trackId === 'v1').sort((a, b) => a.startTime - b.startTime);
+  const v1Now = clips.filter(onV1).sort((a, b) => a.startTime - b.startTime);
   const total = r3(Math.max(...v1Now.map((c) => c.startTime + c.duration)));
   const cuts = v1Now.slice(1).map((c) => c.startTime).filter((t) => t > 0.3 && t < total - 0.3);
 
@@ -140,7 +143,7 @@ export async function runPolish(opts, ctx, report = () => {}) {
   const v1Links = new Set(v1Now.map((c) => c.linkId).filter(Boolean));
   if (!keepVoice) {
     clips = clips.map((c) =>
-      (c.trackId === 'v1' && c.type === 'video') || (c.type === 'audio' && c.linkId && v1Links.has(c.linkId))
+      (onV1(c) && c.type === 'video') || (c.type === 'audio' && c.linkId && v1Links.has(c.linkId))
         ? { ...c, effects: { ...c.effects, muted: true } }
         : c
     );
@@ -186,7 +189,7 @@ export async function runPolish(opts, ctx, report = () => {}) {
   if (wantBgm && index.size) {
     const bgm = await loadAsset(pickBgm(category, index, nasAssetsDir, path.join(workDir, 'bgm-history.json')));
     if (bgm) {
-      const tr = pickTrack(tracks, clips, 'audio', 'a2', [[0, total]]);
+      const tr = pickTrack(tracks, clips, 'audio', 'A2', [[0, total]]);
       const vol = keepVoice ? 18 : 40;
       add(bgm, tr, 0, Math.min(total, bgm.duration), { volume: vol, fadeIn: 0.8, fadeOut: 2.0 });
       notesOut.push(`BGM: ${path.basename(bgm.path)} (ระดับเสียง ${vol}%${keepVoice ? ' — ลดลงให้ฟังเสียงพูดชัด' : ''})`);
@@ -213,7 +216,7 @@ export async function runPolish(opts, ctx, report = () => {}) {
     if (s.ding && wantTexts) events.push({ a: s.ding, t: ctaStart });
     events.sort((x, y) => x.t - y.t);
     const ranges = events.map((ev) => [ev.t, ev.t + 1.6]);
-    const tr = pickTrack(tracks, clips, 'audio', 'a1', ranges);
+    const tr = pickTrack(tracks, clips, 'audio', 'A1', ranges);
     const vol = keepVoice ? 60 : 88;
     events.forEach((ev, i) => {
       const next = events[i + 1];
@@ -225,7 +228,7 @@ export async function runPolish(opts, ctx, report = () => {}) {
     const flash = await loadAsset(findAsset(index, nasAssetsDir, FX_FLASH));
     if (flash) {
       const ranges = cuts.map((t) => [t - 0.2, t + 0.25]);
-      const tr = pickTrack(tracks, clips, 'video', 'v2', ranges);
+      const tr = pickTrack(tracks, clips, 'video', 'V2', ranges);
       for (const t of cuts) add(flash, tr, t - 0.2, Math.min(0.45, flash.duration), { opacity: 55, muted: true });
       notesOut.push(`แฟลชตอนตัด ${cuts.length} จุด`);
     }
@@ -294,7 +297,7 @@ export async function runPolish(opts, ctx, report = () => {}) {
 
     const isVertical = (project.sequence?.height || 1920) > (project.sequence?.width || 1080);
     const hookEnd = Math.min(3, total);
-    const tr = pickTrack(tracks, clips, 'video', 'v3', [
+    const tr = pickTrack(tracks, clips, 'video', 'V3', [
       [0, hookEnd],
       [ctaStart, total],
     ]);

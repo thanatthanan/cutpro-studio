@@ -66,6 +66,12 @@ export function createProjectFile(filePath, text) {
  */
 export const readProjectText = (filePath) => fs.readFileSync(filePath).toString('utf8');
 
+/**
+ * แทร็กชนิดเดียวกันจากล่างขึ้นบน ตัวแรกคือ V1 หรือ A1 (ไม่นับพื้นหลังเบลอที่อยู่ใต้ V1)
+ * ไฟล์ที่ทำนอกแอปตั้ง id แทร็กเอง เช่น V1 แทน v1 จึงต้องหาจากชนิดและลำดับ อย่าเทียบกับ id ตรง ๆ
+ */
+export const tracksUp = (tracks, type) => tracks.filter((t) => t.type === type && t.order >= 0).sort((a, b) => a.order - b.order);
+
 /** ไฟล์บน NAS เคยมีไบต์ว่าง (\0) ค้างท้ายไฟล์ ทั้งที่เนื้อ JSON ครบ — ตัดทิ้งก่อนอ่าน */
 export function parseProject(raw) {
   return JSON.parse(raw.replace(/\0+$/, ''));

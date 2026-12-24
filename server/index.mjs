@@ -17,7 +17,7 @@ import { matchColors } from './colorMatch.mjs';
 import { detectSilences } from './silence.mjs';
 import { normalizeLoudness } from './loudness.mjs';
 import { loadInsertProject, projectSummary, readProjectFile } from './insertProject.mjs';
-import { parseProject, readProjectText, writeFileAtomic } from './projectFile.mjs';
+import { parseProject, readProjectText, tracksUp, writeFileAtomic } from './projectFile.mjs';
 import { createAutosaveStore } from './autosave.mjs';
 import { createLastFolders, firstExisting, matchingExportDir } from './lastFolders.mjs';
 import { PHONE_BACKUP_DIR, relinkAssets, uploadName } from './relink.mjs';
@@ -2109,8 +2109,9 @@ app.post('/api/export', (req, res) => {
 
     // Chunked export for large timelines (> 50 clips)
     // Split along V1 clip boundaries in groups of ~20 clips
+    const v1 = tracksUp(tracks, 'video')[0]?.id;
     const v1Clips = activeInRange
-      .filter((c) => c.trackId === 'v1')
+      .filter((c) => c.trackId === v1)
       .sort((a, b) => a.startTime - b.startTime);
 
     const chunkBounds = [];
