@@ -1,5 +1,8 @@
 import React, { useState } from 'react';
-import { History, X } from 'lucide-react';
+import { AlertTriangle, History, X } from 'lucide-react';
+import { projectName, whenText } from '../utils/projectName';
+import { CopiesList, ProjectCopy } from './CopiesList';
+import { WorkRow } from './WorkRow';
 
 /** งานที่บันทึกอัตโนมัติไว้แต่ยังไม่ได้เซฟลงไฟล์ */
 export interface UnsavedWork {
@@ -12,14 +15,25 @@ export interface UnsavedWork {
   vertical: boolean;
 }
 
+export interface RecoverView {
+  tab: 'unsaved' | 'copies';
+  /** ไฟล์ที่เปิดไม่ได้ กับเหตุผล — ให้เลือกสำเนาแทน */
+  failed?: { filePath: string; why: string };
+}
+
 interface RecoverModalProps {
+  view: RecoverView;
   items: UnsavedWork[];
+  projectPath: string | null;
+  openVersion: string | null;
+  onChangeView: (view: RecoverView) => void;
   onRecover: (item: UnsavedWork) => Promise<void>;
   onDelete: (item: UnsavedWork) => Promise<void>;
+  onOpenCopy: (copy: ProjectCopy) => Promise<void>;
   onClose: () => void;
 }
 
-export const RecoverModal: React.FC<RecoverModalProps> = ({ items, onRecover, onDelete, onClose }) => {
+export const RecoverModal: React.FC<RecoverModalProps> = ({ view, items, projectPath, openVersion, onChangeView, onRecover, onDelete, onOpenCopy, onClose }) => {
   const [busyId, setBusyId] = useState<string | null>(null);
   const run = async (item: UnsavedWork, action: (item: UnsavedWork) => Promise<void>) => {
     setBusyId(item.id);
@@ -29,53 +43,65 @@ export const RecoverModal: React.FC<RecoverModalProps> = ({ items, onRecover, on
       setBusyId(null);
     }
   };
+  const { tab, failed } = view;
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card" style={{ width: 560 }} role="dialog" onClick={(e) => e.stopPropagation()}>
+      <div className="modal-card" style={{ width: 600 }} role="dialog" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
             <History size={15} />
-            กู้คืนงานที่ยังไม่ได้เซฟ
+            กู้คืนงาน
           </span>
           <button className="btn-icon" onClick={onClose} title="ปิด">
             <X size={16} />
           </button>
         </div>
-        <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 440, overflowY: 'auto' }}>
-          {items.length === 0 && (
-            <div style={{ fontSize: 12.5, color: '#aaa', padding: '14px 0', textAlign: 'center' }}>
-              ไม่มีงานค้าง — ทุกงานเซฟลงไฟล์แล้ว หรือยังเปิดอยู่ในแท็บอื่น
-            </div>
+        <div className="recover-tabs">
+          <button className={tab === 'unsaved' ? 'on' : ''} onClick={() => onChangeView({ ...view, tab: 'unsaved' })}>
+            ยังไม่ได้เซฟ ({items.length})
+          </button>
+          <button className={tab === 'copies' ? 'on' : ''} onClick={() => onChangeView({ ...view, tab: 'copies' })}>
+            สำเนาของงานที่เซฟแล้ว
+          </button>
+        </div>
+        <div className="modal-body" style={{ gap: 8, height: 440 }}>
+          {tab === 'copies' ? (
+            <>
+              {failed && (
+                <div className="recover-failed">
+                  <AlertTriangle size={14} color="#ffb74d" />
+                  <span>
+                    เปิด <b title={failed.filePath}>{projectName(failed.filePath)}</b> ไม่ได้: {failed.why} · เลือกเปิดสำเนาในเครื่องแทนได้จากรายการนี้
+                  </span>
+                </div>
+              )}
+              <CopiesList filePath={failed?.filePath ?? projectPath} openVersion={openVersion} onOpen={onOpenCopy} />
+            </>
+          ) : items.length === 0 ? (
+            <div className="recover-empty">ไม่มีงานค้าง ทุกงานเซฟลงไฟล์แล้ว หรือยังเปิดอยู่ในแท็บอื่น</div>
+          ) : (
+            items.map((item) => (
+              <WorkRow
+                key={item.id}
+                name={item.projectPath ? projectName(item.projectPath) : `${item.name} (ยังไม่เคยเซฟ)`}
+                title={item.projectPath || item.name}
+                detail={`แก้ล่าสุด ${whenText(item.savedAt)}`}
+                work={item}
+              >
+                <button className="btn" style={{ color: '#ff8a80' }} disabled={busyId !== null} onClick={() => run(item, onDelete)}>
+                  ลบ
+                </button>
+                <button className="btn btn-primary" disabled={busyId !== null} onClick={() => run(item, onRecover)}>
+                  เปิดงานนี้
+                </button>
+              </WorkRow>
+            ))
           )}
-          {items.map((item) => (
-            <div
-              key={item.id}
-              style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', background: '#1b1b1b', border: '1px solid #2c2c2c', borderRadius: 6 }}
-            >
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div
-                  title={item.projectPath || item.name}
-                  style={{ fontSize: 12.5, fontWeight: 600, color: '#ddd', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-                >
-                  {item.projectPath ? item.projectPath.split('/').pop() : `${item.name} (ยังไม่เคยเซฟ)`}
-                </div>
-                <div style={{ fontSize: 11, color: '#999', marginTop: 2 }}>
-                  แก้ล่าสุด {new Date(item.savedAt).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' })}
-                  {` · ${item.vertical ? '9:16' : '16:9'} · ${item.clipCount} คลิป · ${Math.round(item.duration)} วินาที`}
-                </div>
-              </div>
-              <button className="btn" style={{ color: '#ff8a80' }} disabled={busyId !== null} onClick={() => run(item, onDelete)}>
-                ลบ
-              </button>
-              <button className="btn btn-primary" disabled={busyId !== null} onClick={() => run(item, onRecover)}>
-                เปิดงานนี้
-              </button>
-            </div>
-          ))}
-          <div style={{ fontSize: 11, color: '#888', lineHeight: 1.6 }}>
-            เปิดงานนี้แล้วไฟล์โปรเจกต์บนดิสก์ยังไม่เปลี่ยน จนกว่าจะกด ⌘S · งานที่เปิดอยู่ตอนนี้จะถูกเก็บไว้ในรายการนี้แทนถ้ายังไม่ได้เซฟ
-          </div>
+        </div>
+        <div className="recover-hint">
+          {tab === 'copies' && 'แอปเก็บสำเนาไว้ใน Mac ทุกครั้งที่เปิดหรือเซฟ: 20 ครั้งล่าสุดของแต่ละคลิป และครั้งสุดท้ายของทุกเวอร์ชัน · '}
+          เปิดแล้วไฟล์ในโฟลเดอร์ยังไม่เปลี่ยน จนกว่าจะเซฟ · งานที่เปิดอยู่ตอนนี้ ถ้ายังไม่ได้เซฟ จะไปอยู่ใน "ยังไม่ได้เซฟ"
         </div>
       </div>
     </div>

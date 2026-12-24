@@ -9,6 +9,7 @@ import {
   Redo2,
   Download,
   Save,
+  SaveAll,
   FilePlus2,
   FilePlus,
   Upload,
@@ -51,6 +52,7 @@ interface TopMenuBarProps {
   onOpenExport: () => void;
   onOpenShortcuts: () => void;
   onSaveProject: () => void;
+  onSaveVersion: () => void;
   onSaveProjectAs: () => void;
   onOpenProjectDisk: () => void;
   /** จำนวนงานที่ยังไม่ได้เซฟและไม่ได้เปิดอยู่ */
@@ -85,6 +87,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
   onOpenExport,
   onOpenShortcuts,
   onSaveProject,
+  onSaveVersion,
   onSaveProjectAs,
   onOpenProjectDisk,
   unsavedCount,
@@ -195,9 +198,8 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
           title="นำเข้าไฟล์จาก Mac หรือ NAS โดยตรง (ไม่ต้องก๊อปปี้)"
         >
           <FolderOpen size={14} />
-          {importing
-            ? `Import ${importPercent ?? 0}%`
-            : 'Import (Mac/NAS)'}
+          Import
+          {importing ? ` ${importPercent ?? 0}%` : <span className="wide-only">(Mac/NAS)</span>}
         </button>
 
         <button className="btn" onClick={onAddText} title="เพิ่มข้อความ / Title (T)">
@@ -325,6 +327,19 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
 
         <button
           className="btn-ghost btn"
+          onClick={onSaveVersion}
+          title={
+            savedFileName
+              ? 'บันทึกเป็นเวอร์ชันถัดไป แล้วเก็บรุ่นเดิมเข้า _Old_Versions (⌥⌘S)'
+              : 'งานนี้ยังไม่มีไฟล์ กดแล้วเลือกที่เก็บก่อน (⌥⌘S)'
+          }
+        >
+          <SaveAll size={14} />
+          เวอร์ชันใหม่
+        </button>
+
+        <button
+          className="btn-ghost btn"
           onClick={onSaveProjectAs}
           title="Save As — บันทึกเป็นไฟล์โปรเจกต์ใหม่ (⌘⇧S)"
         >
@@ -341,17 +356,15 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
           Open
         </button>
 
-        {unsavedCount > 0 && (
-          <button
-            className="btn-ghost btn"
-            onClick={onOpenRecover}
-            title="งานที่ปิดไปทั้งที่ยังไม่ได้เซฟ — กดเพื่อเลือกกลับมาทำต่อ"
-            style={{ color: '#ffb74d' }}
-          >
-            <History size={14} />
-            กู้คืนงาน ({unsavedCount})
-          </button>
-        )}
+        <button
+          className="btn-ghost btn"
+          onClick={onOpenRecover}
+          title={`${unsavedCount > 0 ? 'งานที่ปิดไปทั้งที่ยังไม่ได้เซฟ และ' : ''}สำเนาของงานที่เซฟแล้ว ใช้ย้อนกลับไปก่อนเซฟทับ หรือเมื่อเปิดไฟล์บน NAS ไม่ได้`}
+          style={unsavedCount > 0 ? { color: '#ffb74d' } : undefined}
+        >
+          <History size={14} />
+          กู้คืนงาน{unsavedCount > 0 && ` (${unsavedCount})`}
+        </button>
         {/* Hidden input fallback for automated/browser file loading */}
         <input
           ref={fileRef}
@@ -379,7 +392,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
           ) : (
             <>
               <Download size={14} />
-              Export (⌘M)
+              Export <span className="wide-only">(⌘M)</span>
             </>
           )}
         </button>

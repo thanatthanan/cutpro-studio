@@ -5,6 +5,8 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { aiGenerateJson } from './autoDraft.mjs';
 import { readProjectFile } from './insertProject.mjs';
+import { createProjectFile } from './projectFile.mjs';
+import { splitVersion } from './versions.mjs';
 
 const execFileAsync = promisify(execFile);
 const EXT = '.cutpro.json';
@@ -46,12 +48,6 @@ async function filesIn(root) {
 }
 
 const shortNumber = (name) => Number(/^Short[_ -]*(\d+)/i.exec(name)?.[1] ?? 0);
-
-/** "Short_05_ชาร์จบ้าน_v2" → ['Short_05_ชาร์จบ้าน', 2] (ไม่มี _v = 0) */
-function splitVersion(name) {
-  const [, base, version = 0] = /^(.*?)(?:_v(\d+))?$/s.exec(name);
-  return [base, Number(version)];
-}
 
 /** projectsRoot = โฟลเดอร์โปรเจกต์บน NAS (<กลุ่ม>/<ปี>/<ทริป>) · projectsDir = ที่เก็บงานที่ยังไม่เคยเซฟ */
 export function createShorts({ assetsDir, projectsRoot, projectsDir, probeMedia }) {
@@ -183,13 +179,7 @@ ${script}
         const finalName = `${base}_v${version}`;
         const filePath = path.join(dir, finalName + EXT);
         const text = JSON.stringify({ ...data, sequence: { ...data.sequence, name: finalName } }, null, 2);
-        try {
-          fs.writeFileSync(filePath, text, { flag: 'wx' });
-        } catch (err) {
-          if (err.code === 'EEXIST') continue;
-          throw err;
-        }
-        return { filePath, name: finalName };
+        if (createProjectFile(filePath, text)) return { filePath, name: finalName };
       }
     },
   };

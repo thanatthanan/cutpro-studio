@@ -36,6 +36,30 @@ export function writeFileAtomic(filePath, text) {
   }
 }
 
+/** สร้างไฟล์ใหม่ ไม่ทับไฟล์ที่มีอยู่ (false = มีชื่อนี้แล้ว) · อ่านกลับมาไม่ครบ = ลบไฟล์ที่เพิ่งสร้าง แล้วแจ้งข้อผิดพลาด */
+export function createProjectFile(filePath, text) {
+  let fd;
+  try {
+    fd = fs.openSync(filePath, 'wx');
+  } catch (err) {
+    if (err.code === 'EEXIST') return false;
+    throw err;
+  }
+  try {
+    try {
+      fs.writeFileSync(fd, text, 'utf8');
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    if (readProjectText(filePath) !== text) throw new Error('เขียนไฟล์ได้ไม่ครบ');
+    return true;
+  } catch (err) {
+    discard(filePath);
+    throw err;
+  }
+}
+
 /**
  * เนื้อไฟล์โปรเจกต์ · ไฟล์บน NAS ที่เปิดได้แต่อ่านไม่ได้ ทำให้ readFileSync(…, 'utf8') ปิดเซิร์ฟเวอร์ทั้งตัว
  * จึงอ่านเป็น Buffer ก่อน ซึ่งแจ้งเป็นข้อผิดพลาดตามปกติ

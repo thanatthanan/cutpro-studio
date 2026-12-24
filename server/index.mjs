@@ -28,6 +28,8 @@ import { checkProject } from './projectCheck.mjs';
 import { checkVideo } from './exportCheck.mjs';
 import { measureTitles, titleStyle } from './titleStyle.mjs';
 import { createMusic } from './music.mjs';
+import { clipOf, isOldVersion, NO_FOLDER, OLD_VERSIONS, planNextVersion, saveNextVersion } from './versions.mjs';
+import { createCopies } from './copies.mjs';
 
 const execFileAsync = promisify(execFile);
 const APP_VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -69,6 +71,7 @@ for (const d of [
 }
 
 const autosave = createAutosaveStore(path.join(CACHE_DIR, 'autosave'));
+const copies = createCopies(path.join(CACHE_DIR, 'copies'));
 const lastFolders = createLastFolders(path.join(CACHE_DIR, 'last-folders.json'));
 const music = createMusic({ projectsDir: NAS_PROJECTS_DIR, file: path.join(CACHE_DIR, 'known-songs.json') });
 /** โฟลเดอร์ที่หน้าต่างเลือกไฟล์แต่ละแบบเปิดขึ้นมา: ตัวแรกในรายการที่ยังมีอยู่จริง */
@@ -378,15 +381,23 @@ app.post('/api/project/read', (req, res) => {
   if (typeof filePath !== 'string' || path.extname(filePath).toLowerCase() !== '.json') {
     return res.status(400).json({ error: 'ต้องเป็นไฟล์ .json' });
   }
+  sendProject(res, filePath);
+});
+
+/** เปิดไฟล์โปรเจกต์ส่งให้หน้าเว็บ พร้อมเก็บสำเนาไว้ในเครื่อง */
+function sendProject(res, filePath) {
   try {
     const raw = readProjectText(filePath);
     const data = parseProject(raw);
     autosave.markSaved(filePath, data);
-    res.json({ data, version: hashId(raw) });
+    copies.keep(filePath, raw);
+    res.json({ ok: true, filePath, data, version: hashId(raw) });
   } catch (err) {
-    res.status(err.code === 'ENOENT' ? 404 : 500).json({ error: err.message });
+    const missing = err.code === 'ENOENT';
+    const error = missing ? 'ไม่พบไฟล์นี้แล้ว อาจถูกย้ายหรือเปลี่ยนชื่อ' : err instanceof SyntaxError ? 'เนื้อไฟล์ไม่ครบ' : `อ่านไฟล์ไม่ได้ (${err.code || err.message})`;
+    res.status(missing ? 404 : 500).json({ error, filePath });
   }
-});
+}
 
 // ตรวจงานก่อน Export (หน้า Export ส่งไทม์ไลน์ปัจจุบันพร้อม forExport) และไฟล์ที่แชตเขียน (คำสั่ง ./cutpro check) · อ่านอย่างเดียว ไม่นับว่าเป็นการเปิดหรือเซฟงาน
 app.post('/api/project/check', async (req, res) => {
@@ -428,10 +439,83 @@ app.post('/api/songs/known', (req, res) => {
   }
 });
 
+/**
+ * เซฟลงไฟล์เดิมได้เลยไหม: null = ได้ · นอกนั้นให้ผู้ใช้เลือกก่อน
+ * kind: changed = ไม่ใช่ฉบับที่แท็บนี้เปิดไว้ · missing = ไม่อยู่ที่เดิมแล้ว · unreadable = อ่านไม่ได้ · old = เป็นรุ่นเก่าใน _Old_Versions
+ * confirmed = ผู้ใช้เห็นคำเตือนแล้วเลือกเซฟทับ โดย version คือ diskVersion ที่เตือนไป ถ้าไฟล์เปลี่ยนอีกหลังจากนั้นต้องเตือนใหม่
+ */
+function saveConflict(filePath, version, confirmed, next) {
+  if (!fs.existsSync(path.dirname(filePath))) throw new Error(NO_FOLDER);
+  const ask = (kind, more) => ({ filePath, kind, diskVersion: null, ...more, ...nextVersionOf(filePath) });
+  if (!fs.existsSync(filePath)) {
+    if (confirmed || !version) return null;
+    return ask('missing', { movedToOld: fs.existsSync(path.join(path.dirname(filePath), OLD_VERSIONS, path.basename(filePath))) });
+  }
+  let current;
+  try {
+    current = readProjectText(filePath);
+  } catch {
+    return confirmed ? null : ask('unreadable');
+  }
+  if (current === next) return null;
+  const diskVersion = hashId(current);
+  if (diskVersion !== version) return ask('changed', { diskVersion, modifiedAt: fs.statSync(filePath).mtimeMs });
+  return !confirmed && isOldVersion(filePath) ? ask('old', { diskVersion }) : null;
+}
+
+/** ชื่อที่จะได้ถ้าบันทึกเป็นเวอร์ชันใหม่ กับรุ่นที่ใหม่กว่างานที่เปิดอยู่ (null = ไม่มี) */
+function nextVersionOf(filePath) {
+  const { base, number, newer } = planNextVersion(filePath, videoFolderOf(filePath));
+  return { nextName: `${base}_v${number}`, newer: newer && { name: newer.name, modifiedAt: newer.modifiedAt } };
+}
+/** โฟลเดอร์ของวิดีโอที่ Export จากงานนี้ */
+const videoFolderOf = (filePath) => matchingExportDir(path.join(clipOf(filePath).dir, path.basename(filePath)), NAS_PROJECTS_DIR, NAS_EXPORTS_DIR);
+
+// บันทึกเป็นเวอร์ชันถัดไป แล้วเก็บรุ่นเก่าเข้า _Old_Versions (ดู versions.mjs) · 409 = มีรุ่นที่ใหม่กว่างานที่เปิดอยู่ ให้ผู้ใช้ยืนยันก่อน
+app.post('/api/project/save-version', (req, res) => {
+  const { data, filePath, version = null, autosaveId = null, confirmed = false } = req.body || {};
+  if (!data || typeof filePath !== 'string' || !filePath) return res.status(400).json({ error: 'Missing project data' });
+  try {
+    const { nextName, newer } = nextVersionOf(filePath);
+    if (newer && !confirmed) return res.status(409).json({ conflict: { filePath, kind: 'newer', diskVersion: null, nextName, newer } });
+    const out = saveNextVersion({
+      data,
+      filePath,
+      isMine: (text) => hashId(text) === version,
+      exportDir: videoFolderOf(filePath),
+      mayMove: !filePath.startsWith(`${NAS_ASSETS_DIR}/`),
+    });
+    autosave.markSaved(out.filePath, out.data, autosaveId);
+    copies.keep(out.filePath, out.text);
+    res.json({ ok: true, filePath: out.filePath, name: out.name, sequenceName: out.data.sequence?.name, version: hashId(out.text), moved: out.moved, left: out.left });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// สำเนาในเครื่อง (ดู copies.mjs) · ไม่ใส่ path = รายชื่อคลิปทั้งหมดที่มีสำเนา
+app.get('/api/project/copies', (req, res) => {
+  try {
+    if (!req.query.path) return res.json({ clips: copies.clips() });
+    const { id, items } = copies.list(String(req.query.path));
+    res.json({ id, items: items.map(({ text, ...item }) => ({ ...item, version: hashId(text) })) });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+app.post('/api/project/copies/open', (req, res) => {
+  try {
+    const { filePath, data, text } = copies.read(req.body?.id);
+    res.json({ filePath, data, version: hashId(text) });
+  } catch (err) {
+    res.status(404).json({ error: err.message });
+  }
+});
+
 // Save / Save As project directly to disk (in-place overwrite for Save, native macOS dialog for Save As!)
 app.post('/api/project/save', async (req, res) => {
   try {
-    const { data, filePath, saveAs = false, defaultName = 'Sequence_01.cutpro.json', checkVersion = false, version = null, autosaveId = null } =
+    const { data, filePath, saveAs = false, defaultName = 'Sequence_01.cutpro.json', checkVersion = false, version = null, confirmed = false, autosaveId = null } =
       req.body || {};
     if (!data) return res.status(400).json({ error: 'Missing project data' });
 
@@ -448,20 +532,17 @@ app.post('/api/project/save', async (req, res) => {
       lastFolders.remember('project', path.dirname(targetPath));
     }
 
-    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
     const next = JSON.stringify(data, null, 2);
     // Save As ไม่ต้องตรวจ: หน้าต่างของ macOS ถามก่อนแทนที่ไฟล์อยู่แล้ว
-    if (checkVersion && !saveAs && targetPath === filePath && fs.existsSync(targetPath)) {
-      const current = readProjectText(targetPath);
-      const diskVersion = hashId(current);
-      if (diskVersion !== version && current !== next) {
-        return res.status(409).json({
-          conflict: { filePath: targetPath, diskVersion, modifiedAt: fs.statSync(targetPath).mtimeMs },
-        });
-      }
+    if (checkVersion && !saveAs && targetPath === filePath) {
+      const conflict = saveConflict(targetPath, version, confirmed, next);
+      if (conflict) return res.status(409).json({ conflict });
     }
+    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+    if (fs.existsSync(targetPath)) copies.keep(targetPath); // ฉบับที่กำลังจะถูกแทนที่ อาจมาจากที่อื่นและยังไม่มีสำเนา
     writeFileAtomic(targetPath, next);
     autosave.markSaved(targetPath, data, autosaveId);
+    copies.keep(targetPath, next);
     res.json({ ok: true, filePath: targetPath, version: hashId(next) });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -476,14 +557,8 @@ app.post('/api/project/open', async (req, res) => {
       startFolder.project(req.body?.projectPath)
     );
     if (filePath === null) return res.json({ ok: false, cancelled: true });
-    if (!filePath || !fs.existsSync(filePath)) {
-      return res.status(404).json({ error: 'File not found' });
-    }
     lastFolders.remember('project', path.dirname(filePath));
-    const raw = readProjectText(filePath);
-    const data = parseProject(raw);
-    autosave.markSaved(filePath, data);
-    res.json({ ok: true, filePath, data, version: hashId(raw) });
+    sendProject(res, filePath);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -2270,7 +2345,10 @@ app.post('/api/finish-job', (req, res) => {
       getProduct,
       markEdited,
       sheetConfigured: () => sheetStatus().configured,
-      onProjectSaved: (filePath) => autosave.markSaved(filePath, body.project, autosaveId),
+      onProjectSaved: (filePath, text) => {
+        autosave.markSaved(filePath, body.project, autosaveId);
+        copies.keep(filePath, text);
+      },
     },
     (progress, message) => Object.assign(job, { progress, message })
   )

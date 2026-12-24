@@ -118,6 +118,11 @@ button:disabled {
   gap: 6px;
   flex-shrink: 0;
 }
+/* หน้าต่างแคบ: ตัดคำที่มีบอกใน tooltip อยู่แล้ว และชิดปุ่มเข้าหากัน ปุ่ม Export จะได้ไม่ตกขอบ */
+@media (max-width: 2090px) {
+  .top-bar-left, .top-bar-center, .top-bar-right { gap: 4px; }
+  .top-bar .wide-only { display: none; }
+}
 
 .brand-badge {
   display: flex;
@@ -1205,6 +1210,85 @@ button:disabled {
   border: 1px solid #4a4a4a;
   border-radius: 3px;
   color: #fff;
+}
+
+.recover-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 10px 16px 0;
+}
+.recover-tabs button {
+  flex: 1;
+  padding: 6px 10px;
+  border-radius: 5px;
+  font-size: 12px;
+  background: #1b1b1b;
+  border: 1px solid #2c2c2c;
+  color: #aaa;
+}
+.recover-tabs button.on {
+  background: rgba(79, 140, 255, 0.16);
+  border-color: rgba(79, 140, 255, 0.45);
+  color: #cfe2ff;
+}
+.recover-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  background: #1b1b1b;
+  border: 1px solid #2c2c2c;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+.recover-name {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #ddd;
+  white-space: nowrap;
+}
+.recover-name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.recover-name em {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 400;
+  color: #81c784;
+}
+.recover-empty {
+  padding: 14px 0;
+  font-size: 12.5px;
+  text-align: center;
+  color: #aaa;
+}
+.recover-failed {
+  display: flex;
+  gap: 8px;
+  padding: 8px 10px;
+  background: rgba(255, 183, 77, 0.1);
+  border: 1px solid rgba(255, 183, 77, 0.35);
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #eee;
+  overflow-wrap: anywhere;
+  flex-shrink: 0;
+}
+.recover-failed svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+.recover-hint {
+  padding: 10px 16px 12px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: #888;
 }
 
 .toast-bar {

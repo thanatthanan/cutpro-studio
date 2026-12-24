@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { aiStatus, aiGenerateJson, sanitizeText } from './autoDraft.mjs';
 import { writeFileAtomic } from './projectFile.mjs';
+import { OLD_VERSIONS } from './versions.mjs';
 
 const TARGET_LUFS = -14; // มาตรฐานคลิปรีวิว: TikTok / Shopee / YouTube / IG
 
@@ -31,13 +32,14 @@ function findOrCreateDir(root, nnn, fallbackBase) {
   return dir;
 }
 
+/** เลขมากสุดที่เคยมี + 1 นับรุ่นที่ย้ายเข้า _Old_Versions ด้วย */
 function nextVersion(dirs) {
   let max = 0;
-  for (const d of dirs) {
+  for (const d of dirs.flatMap((dir) => [dir, path.join(dir, OLD_VERSIONS)])) {
     let files = [];
     try { files = fs.readdirSync(d); } catch {}
     for (const f of files) {
-      const m = f.match(/_v(\d+)(\.cutpro\.json|\.mp4|\.md)$/i);
+      const m = f.match(/_v(\d+)\.(cutpro\.json|mp4|md)$/); // _V23 ตัวใหญ่คือชื่อรุ่นสินค้า
       if (m) max = Math.max(max, Number(m[1]));
     }
   }
@@ -152,8 +154,9 @@ export async function runFinishJob(opts, deps, report) {
   // 3) บันทึกโปรเจกต์
   if (steps.project) {
     const p = path.join(projDir, `${fileBase}.cutpro.json`);
-    writeFileAtomic(p, JSON.stringify(project, null, 2));
-    onProjectSaved(p);
+    const text = JSON.stringify(project, null, 2);
+    writeFileAtomic(p, text);
+    onProjectSaved(p, text);
     files.push(p);
   }
 

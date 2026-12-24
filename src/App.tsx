@@ -29,9 +29,11 @@ import { PriceTagModal } from './components/PriceTagModal';
 import { APP_VERSION } from './version';
 import { countProblems } from './utils/exportCheck';
 import { SaveConflict, SaveConflictModal } from './components/SaveConflictModal';
-import { RecoverModal, UnsavedWork } from './components/RecoverModal';
+import { RecoverModal, RecoverView, UnsavedWork } from './components/RecoverModal';
+import type { ProjectCopy } from './components/CopiesList';
 import { getAutosaveId, getTabProjectPath, getTabProjectVersion, openAutosaveIds, setTabProjectPath, startNewAutosave } from './utils/tabStorage';
 import { RelinkResult, relinkMessage, withNewPaths } from './utils/relink';
+import { projectName, versionLabel } from './utils/projectName';
 import { shortcutKey } from './utils/shortcutKey';
 import { placeShots, replaceShot, restoreClips, type Placement } from './utils/shots';
 import { uid } from './utils/timecode';
@@ -134,7 +136,7 @@ export default function App() {
 
   // งานที่บันทึกอัตโนมัติไว้แต่ยังไม่ได้เซฟ (ไม่รวมงานที่เปิดอยู่ในแท็บไหนก็ตาม)
   const [unsavedWork, setUnsavedWork] = useState<UnsavedWork[]>([]);
-  const [showRecover, setShowRecover] = useState(false);
+  const [recoverView, setRecoverView] = useState<RecoverView | null>(null);
   const refreshUnsavedWork = async () => {
     try {
       const res = await fetch(`/api/autosave?own=${getAutosaveId()}`);
@@ -148,10 +150,11 @@ export default function App() {
     void refreshUnsavedWork();
     window.addEventListener('focus', refreshUnsavedWork); // แท็บอื่นอาจเพิ่งปิดไปทั้งที่ยังไม่ได้เซฟ
     return () => window.removeEventListener('focus', refreshUnsavedWork);
-  }, [showRecover]);
+  }, [recoverView === null]);
 
   // เปลี่ยนไปทำอีกงาน: งานเดิมที่ยังไม่ได้เซฟอยู่ในไฟล์บันทึกอัตโนมัติของมันเอง กู้คืนได้
   const switchProject = (p: string | null, version: string | null, autosaveId?: string) => {
+    if (window.location.search) window.history.replaceState({}, '', window.location.pathname); // โหลดหน้าใหม่ต้องได้งานนี้ ไม่ใช่งานใน ?project=
     startNewAutosave(autosaveId);
     rememberProjectPath(p, version);
     void refreshUnsavedWork();
@@ -602,23 +605,12 @@ export default function App() {
     const params = new URLSearchParams(window.location.search);
     const projectParam = params.get('project');
     if (!projectParam) return;
-    fetch('/api/project/read', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ filePath: projectParam }),
-    })
-      .then((r) => {
-        if (!r.ok) throw new Error('Load failed');
-        return r.json();
-      })
+    request('/api/project/read', { filePath: projectParam })
       .then((out) => {
         switchProject(projectParam, out.version);
         store.loadProjectJson(out.data);
-        window.history.replaceState({}, '', window.location.pathname);
       })
-      .catch(() => {
-        store.showToast('เปิดไฟล์โปรเจกต์จาก URL ไม่สำเร็จ');
-      });
+      .catch((err) => openFailed(projectParam, (err as Error).message));
   }, []);
 
   // เลือกวิดีโอพร้อมเสียงที่ลิงก์กัน (คลิกครั้งเดียว) ให้นับเป็น 1 คลิป → แสดง Effect Controls ของวิดีโอ
@@ -1017,46 +1009,75 @@ export default function App() {
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const renderedPathRef = useRef(currentProjectPath);
   renderedPathRef.current = currentProjectPath;
-  const handleSaveProject = (saveAs = false, overwriteVersion?: string) => {
-    saveQueueRef.current = saveQueueRef.current.then(() => saveProject(saveAs, overwriteVersion));
+  const queueSave = (save: () => Promise<void>) => {
+    const settle = () => new Promise<void>((r) => window.setTimeout(r, 30)); // ให้ render ใหม่ก่อนเซฟครั้งถัดไปในคิว
+    saveQueueRef.current = saveQueueRef.current.then(save).then(settle, settle);
     return saveQueueRef.current;
   };
 
-  const saveProject = async (saveAs: boolean, overwriteVersion?: string) => {
+  /** ส่งงานในแท็บไปเซฟ แล้วผูกแท็บกับไฟล์ที่ได้ · null = ยังไม่ได้เซฟ (ผู้ใช้ยกเลิก ต้องเลือกในหน้าต่างเตือนก่อน หรือมีข้อผิดพลาด) */
+  const postSave = async (url: string, options: object) => {
     const store = latestStoreRef.current;
     const filePath = renderedPathRef.current;
     try {
       const data = store.exportProjectJson();
-      const res = await fetch('/api/project/save', {
+      const res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          data,
-          filePath,
-          saveAs,
-          defaultName: `${store.sequence.name.replace(/\s+/g, '_')}.cutpro.json`,
-          checkVersion: true,
-          version: overwriteVersion ?? getTabProjectVersion(),
-          autosaveId: getAutosaveId(),
-        }),
+        body: JSON.stringify({ data, filePath, version: getTabProjectVersion(), autosaveId: getAutosaveId(), ...options }),
       });
-      const out = await res.json();
-      if (out.cancelled) return;
-      if (res.status === 409 && out.conflict) {
+      const out = await res.json().catch(() => ({ error: 'แอปไม่ตอบ' }));
+      if (out.cancelled) return null;
+      if (out.conflict) {
         setSaveConflict(out.conflict);
-        return;
+        return null;
       }
-      if (!res.ok) throw new Error(out.error || 'Save failed');
+      if (!res.ok) throw new Error(out.error);
       setSaveConflict(null);
       // เปิดโปรเจกต์อื่นไประหว่างรอเซฟ: อย่าผูกงานใหม่กับไฟล์ที่เพิ่งเซฟ
-      if (renderedPathRef.current === filePath) rememberProjectPath(out.filePath, out.version);
+      const stillOpen = renderedPathRef.current === filePath;
+      if (stillOpen) rememberProjectPath(out.filePath, out.version);
+      return { ...out, data, stillOpen };
+    } catch (err) {
+      store.showToast(`บันทึกไม่สำเร็จ: ${(err as Error).message}`, 6000);
+      return null;
+    }
+  };
+
+  // overwrite = คำเตือนที่ผู้ใช้เห็นแล้วเลือกเซฟทับ
+  const handleSaveProject = (saveAs = false, overwrite?: SaveConflict) =>
+    queueSave(async () => {
+      const out = await postSave('/api/project/save', {
+        saveAs,
+        defaultName: `${latestStoreRef.current.sequence.name.replace(/\s+/g, '_')}.cutpro.json`,
+        checkVersion: true,
+        ...(overwrite && { version: overwrite.diskVersion, confirmed: true }),
+      });
+      if (!out) return;
       const fname = String(out.filePath).split('/').pop();
       store.showToast(saveAs ? `Save As: ${fname}` : `บันทึกทับไฟล์เดิมแล้ว: ${fname}`);
-    } catch {
-      store.showToast('บันทึกโปรเจกต์ไม่สำเร็จ');
-    } finally {
-      await new Promise((r) => window.setTimeout(r, 30)); // ให้ render ใหม่ก่อนเซฟครั้งถัดไปในคิว
-    }
+    });
+
+  // บันทึกเป็นเลขถัดไป แล้วเก็บรุ่นเก่าเข้า _Old_Versions (เซิร์ฟเวอร์ตั้งเลขและย้ายให้)
+  const lastVersionRef = useRef({ content: '', message: '' }); // กดซ้ำโดยยังไม่ได้แก้อะไร ต้องไม่ได้อีกเวอร์ชัน
+  const handleSaveVersion = (confirmed = false) => {
+    if (!renderedPathRef.current) return handleSaveProject(); // ยังไม่มีไฟล์ ให้เลือกที่เก็บก่อน
+    return queueSave(async () => {
+      const store = latestStoreRef.current;
+      const { content, message } = lastVersionRef.current;
+      if (content === renderedPathRef.current + JSON.stringify(store.exportProjectJson())) {
+        return store.showToast(`${message} · ยังไม่มีอะไรเปลี่ยนหลังจากนั้น`, 5000);
+      }
+      const out = await postSave('/api/project/save-version', { confirmed });
+      if (!out) return;
+      if (out.stillOpen) store.setSequence((now) => ({ ...now, name: out.sequenceName }));
+      const moved = out.moved.length ? ` · เก็บ${out.moved.map(versionLabel).join(', ')} เข้า _Old_Versions` : '';
+      const left = out.left.map((l: { name: string; why: string }) => ` · ${versionLabel(l.name)} ยังอยู่ที่เดิม เพราะ${l.why}`).join('');
+      const done = `บันทึกเป็น ${out.name} แล้ว${moved}${left}`;
+      store.showToast(done, left ? 9000 : 5000);
+      const sequence = { ...out.data.sequence, name: out.sequenceName };
+      lastVersionRef.current = { content: out.filePath + JSON.stringify({ ...out.data, sequence }), message: done };
+    });
   };
 
   // Start a fresh empty project (clears timeline + autosave after confirmation)
@@ -1072,6 +1093,13 @@ export default function App() {
     setLeftTab('project');
   };
 
+  /** เปิดไฟล์ไม่ได้: ถ้ามีสำเนาในเครื่อง ให้เลือกเปิดสำเนาแทน */
+  const openFailed = async (filePath: string, why: string) => {
+    const { items } = await request(`/api/project/copies?path=${encodeURIComponent(filePath)}`).catch(() => ({ items: [] }));
+    if (items.length) setRecoverView({ tab: 'copies', failed: { filePath, why } });
+    else store.showToast(`เปิด ${projectName(filePath)} ไม่ได้: ${why}`, 6000);
+  };
+
   // Open project via native macOS picker (remembers exact filePath for in-place Save!)
   const handleOpenProjectDisk = async () => {
     try {
@@ -1082,6 +1110,7 @@ export default function App() {
       });
       const out = await res.json();
       if (out.cancelled) return;
+      if (!res.ok && out.filePath) return void openFailed(out.filePath, out.error);
       if (!res.ok) throw new Error(out.error || 'Open failed');
       switchProject(out.filePath, out.version);
       store.loadProjectJson(out.data);
@@ -1102,9 +1131,21 @@ export default function App() {
       const out = await res.json();
       switchProject(out.projectPath, out.projectVersion, newId);
       latestStoreRef.current.loadProjectJson(out.data);
-      setShowRecover(false);
+      setRecoverView(null);
     } catch {
       store.showToast('กู้คืนงานนี้ไม่สำเร็จ');
+    }
+  };
+
+  const handleOpenCopy = async (copy: ProjectCopy) => {
+    try {
+      const out = await request('/api/project/copies/open', { id: copy.id });
+      switchProject(out.filePath, out.version);
+      latestStoreRef.current.loadProjectJson(out.data);
+      setRecoverView(null);
+      store.showToast(`เปิดสำเนาของ ${copy.name} แล้ว ไฟล์ในโฟลเดอร์ยังไม่เปลี่ยน จนกว่าจะเซฟ`, 6000);
+    } catch (err) {
+      store.showToast(`เปิดสำเนานี้ไม่ได้: ${(err as Error).message}`, 6000);
     }
   };
 
@@ -1191,7 +1232,9 @@ export default function App() {
       }
       if (cmd && (key === 's' || code === 'KeyS')) {
         e.preventDefault();
-        handleSaveProject(e.shiftKey);
+        if (e.repeat) return;
+        if (e.altKey) handleSaveVersion();
+        else handleSaveProject(e.shiftKey);
         return;
       }
       if (cmd && key === 'o') {
@@ -1433,10 +1476,11 @@ export default function App() {
         onOpenExport={() => setShowExport(true)}
         onOpenShortcuts={() => setShowShortcuts(true)}
         onSaveProject={() => handleSaveProject(false)}
+        onSaveVersion={() => handleSaveVersion()}
         onSaveProjectAs={() => handleSaveProject(true)}
         onOpenProjectDisk={handleOpenProjectDisk}
         unsavedCount={unsavedWork.length}
-        onOpenRecover={() => setShowRecover(true)}
+        onOpenRecover={() => setRecoverView({ tab: unsavedWork.length ? 'unsaved' : 'copies' })}
         onNewProject={handleNewProject}
         onLoadProject={replaceTimeline}
         importing={importing}
@@ -1891,18 +1935,23 @@ export default function App() {
       {saveConflict && (
         <SaveConflictModal
           conflict={saveConflict}
-          onOverwrite={() => handleSaveProject(false, saveConflict.diskVersion)}
-          onSaveAs={() => handleSaveProject(true)}
+          onOverwrite={() => handleSaveProject(false, saveConflict)}
+          onNewVersion={() => handleSaveVersion(true)}
           onClose={() => setSaveConflict(null)}
         />
       )}
 
-      {showRecover && (
+      {recoverView && (
         <RecoverModal
+          view={recoverView}
           items={unsavedWork}
+          projectPath={currentProjectPath}
+          openVersion={getTabProjectVersion()}
+          onChangeView={setRecoverView}
           onRecover={handleRecover}
           onDelete={handleDeleteUnsaved}
-          onClose={() => setShowRecover(false)}
+          onOpenCopy={handleOpenCopy}
+          onClose={() => setRecoverView(null)}
         />
       )}
 
