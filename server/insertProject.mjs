@@ -1,7 +1,7 @@
 // โปรเจกต์ insert: ไฟล์ .json เล็ก ๆ ใน 03_Assets ที่นำไปแทรกในโปรเจกต์อื่นได้
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseProject } from './projectFile.mjs';
+import { parseProject, readProjectText } from './projectFile.mjs';
 import { relinkAssets, resolveAssetPath } from './relink.mjs';
 
 const MAX_PROJECT_BYTES = 20 * 1024 * 1024;
@@ -9,7 +9,7 @@ const MAX_PROJECT_BYTES = 20 * 1024 * 1024;
 export function readProjectFile(filePath) {
   try {
     if (fs.statSync(filePath).size > MAX_PROJECT_BYTES) return null;
-    const data = parseProject(fs.readFileSync(filePath, 'utf8'));
+    const data = parseProject(readProjectText(filePath));
     return isProject(data) ? data : null;
   } catch {
     return null;

@@ -12,6 +12,7 @@ import {
   headlineOf,
   lineText,
   nextName,
+  pickCategory,
   pickSong,
   planShort,
   styleOf,
@@ -39,8 +40,10 @@ interface ShortsModalProps {
 }
 
 interface Library {
-  dir: string;
-  shorts: MadeShort[];
+  dir: string; // '' = อ่านโฟลเดอร์ไม่ได้ ยังไม่รู้เลขล่าสุด จึงยังสร้างไม่ได้
+  shorts: MadeShort[]; // ของทริปนี้ก่อน ตามด้วยทริปอื่นที่เลขใกล้กัน
+  lastNumber: number; // เลข Short มากสุดของช่อง
+  categories: string[]; // หมวดที่เก็บได้ ([] = โฟลเดอร์แบบเดิม ไม่แยกหมวด)
   songs: { folder: string; name: string; path: string }[];
   subscribe: { video: MediaAsset; audio: MediaAsset } | null;
 }
@@ -54,6 +57,7 @@ interface Draft {
   opening: string | null; // บรรทัดที่ยกมาเปิดคลิป
   headline: string;
   name?: string; // ไม่มี = ตั้งให้เอง
+  category?: string; // ไม่มี = เลือกให้เอง · '' = ไม่แยกหมวด
   song?: string | null; // ไม่มี = เลือกให้เอง · null = ไม่ใส่เพลง
   from?: string; // คำที่เลือกมาจากบทพูด
 }
@@ -92,8 +96,8 @@ export const ShortsModal: React.FC<ShortsModalProps> = ({ source, lines: allLine
       request('/api/shorts/context', { projectPath })
         .then(setLibrary)
         .catch((err: Error) => {
-          setError(`อ่านโฟลเดอร์ Shorts ไม่ได้: ${err.message}`);
-          setLibrary({ dir: '', shorts: [], songs: [], subscribe: null });
+          setError(`อ่านโฟลเดอร์ Shorts ไม่ได้ ปิดหน้าต่างนี้แล้วเปิดใหม่เพื่อลองอีกครั้ง (${err.message})`);
+          setLibrary({ dir: '', shorts: [], lastNumber: 0, categories: [], songs: [], subscribe: null });
         }),
     [projectPath]
   );
@@ -154,8 +158,10 @@ export const ShortsModal: React.FC<ShortsModalProps> = ({ source, lines: allLine
     const rest = new Set([...draft.words].filter((id) => !first.has(id)));
     return planShort(source, [first, rest], options.tight);
   }, [source, lines, draft.words, draft.opening, options.tight]);
-  const autoName = nextName(made, draft.title || draft.headline.split('\n')[0], topic && doneIn(topic, used));
-  const name = draft.name ?? autoName;
+  const title = draft.title || draft.headline.split('\n')[0];
+  const name = draft.name ?? nextName(made, library?.lastNumber ?? 0, title, topic && doneIn(topic, used));
+  const category = draft.category ?? (library ? pickCategory(library, name, title) : '');
+  const folder = [library?.dir, category].filter(Boolean).join('/');
   const build = (song: Song | null) =>
     buildShort(source, markers, plan, {
       name,
@@ -274,10 +280,10 @@ export const ShortsModal: React.FC<ShortsModalProps> = ({ source, lines: allLine
     setResult(null);
     try {
       const data = build(songPath ? songs[songPath] ?? (await loadSong(songPath)) : null);
-      const out: { filePath: string; name: string } = await request('/api/shorts/create', { projectPath, name, data });
+      const out: { filePath: string; name: string } = await request('/api/shorts/create', { projectPath, name, category, data });
       const url = `/?project=${encodeURIComponent(out.filePath)}`;
       setResult({ name: out.name, url });
-      change({ name: out.name.replace(/_v\d+$/, ''), song: songPath }); // กดสร้างหัวข้อนี้อีกครั้ง = เวอร์ชันถัดไป เพลงเดิม
+      change({ name: out.name.replace(/_v\d+$/, ''), category, song: songPath }); // กดสร้างหัวข้อนี้อีกครั้ง = เวอร์ชันถัดไป หมวดและเพลงเดิม
       window.open(url, '_blank', 'noopener');
       await loadLibrary();
     } catch (err) {
@@ -409,11 +415,22 @@ export const ShortsModal: React.FC<ShortsModalProps> = ({ source, lines: allLine
                   <Switch on={options.broll} set={(broll) => setOption({ broll })} label="ภาพแทรกจากคลิปยาว (ครอปกลางภาพ)" />
                 </div>
 
+                {library.categories.length > 0 && (
+                  <label>
+                    หมวด
+                    <select value={category} onChange={(e) => change({ category: e.target.value })}>
+                      {library.categories.map((c) => (
+                        <option key={c} value={c}>{folderLabel(c)}</option>
+                      ))}
+                      <option value="">ไม่แยกหมวด</option>
+                    </select>
+                  </label>
+                )}
                 <label>
                   ชื่อไฟล์
                   <input value={name} onChange={(e) => change({ name: e.target.value })} onBlur={() => !name.trim() && change({ name: undefined })} />
                 </label>
-                {library.dir && <small title={library.dir}>สร้างเป็นไฟล์ใหม่ใน {library.dir.split('/').slice(-2).join('/')}</small>}
+                {folder && <small title={folder}>สร้างเป็นไฟล์ใหม่ใน {folder.split('/').slice(-2).join('/')}</small>}
                 {soft && <small className="warn">ภาพต้นฉบับเล็กกว่า 4K ครอปเป็น 9:16 แล้วจะไม่คมนัก</small>}
               </div>
 
@@ -424,7 +441,7 @@ export const ShortsModal: React.FC<ShortsModalProps> = ({ source, lines: allLine
                   <a className="btn" href={result.url} target="_blank" rel="noopener"><ExternalLink size={12} /> เปิด</a>
                 </div>
               )}
-              <button className="btn btn-primary shorts-create" disabled={!project || creating || !name.trim()} onClick={create}>
+              <button className="btn btn-primary shorts-create" disabled={!project || !library.dir || creating || !name.trim()} onClick={create}>
                 {creating ? <Loader2 size={15} className="spin-icon" /> : <Smartphone size={15} />} สร้าง Short
               </button>
             </aside>

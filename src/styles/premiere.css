@@ -2016,6 +2016,7 @@ button:disabled {
 .speech-notice > span {
   flex: 1;
   min-width: 140px;
+  overflow-wrap: anywhere;
 }
 .speech-dot {
   width: 9px;

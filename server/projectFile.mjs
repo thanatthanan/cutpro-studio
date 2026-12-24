@@ -36,6 +36,12 @@ export function writeFileAtomic(filePath, text) {
   }
 }
 
+/**
+ * เนื้อไฟล์โปรเจกต์ · ไฟล์บน NAS ที่เปิดได้แต่อ่านไม่ได้ ทำให้ readFileSync(…, 'utf8') ปิดเซิร์ฟเวอร์ทั้งตัว
+ * จึงอ่านเป็น Buffer ก่อน ซึ่งแจ้งเป็นข้อผิดพลาดตามปกติ
+ */
+export const readProjectText = (filePath) => fs.readFileSync(filePath).toString('utf8');
+
 /** ไฟล์บน NAS เคยมีไบต์ว่าง (\0) ค้างท้ายไฟล์ ทั้งที่เนื้อ JSON ครบ — ตัดทิ้งก่อนอ่าน */
 export function parseProject(raw) {
   return JSON.parse(raw.replace(/\0+$/, ''));

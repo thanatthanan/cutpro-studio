@@ -133,21 +133,52 @@ export function suggestTopics(lines: SpokenLine[], markers: Marker[]): Topic[] {
 
 export interface MadeShort {
   name: string; // ชื่อไฟล์ เช่น Short_05_Home_vs_Public_Charging_v1
+  category: string; // โฟลเดอร์หมวด เช่น 01_Cost_Charging ('' = ไม่แยกหมวด)
+  here: boolean; // ของทริปนี้ (false = ทริปอื่นของช่อง)
   project: ProjectData;
 }
 
 const shortNumber = (name: string) => Number(/^Short[_ -]*(\d+)/i.exec(name)?.[1] ?? 0);
 export const shortLabel = (name: string) => (shortNumber(name) ? `Short ${String(shortNumber(name)).padStart(2, '0')}` : name.slice(0, 24));
 
-/** ชื่อไฟล์ของ Short ถัดไป เช่น Short_10_โหมดถนนลื่น · หัวข้อที่เคยทำด้วยชื่อนี้แล้ว (done = "Short 10") ใช้ชื่อเดิม ได้เป็นเวอร์ชันถัดไป */
-export function nextName(made: MadeShort[], title: string, done?: string): string {
-  const number = Math.max(0, ...made.map((s) => shortNumber(s.name))) + 1;
+const withoutVersion = (name: string) => name.replace(/_v\d+$/, '');
+
+/**
+ * ชื่อไฟล์ของ Short ถัดไป เช่น Short_10_โหมดถนนลื่น (lastNumber = เลขมากสุดของช่อง)
+ * หัวข้อที่เคยทำด้วยชื่อนี้แล้ว (done = "Short 10") ใช้ชื่อเดิม ได้เป็นเวอร์ชันถัดไป
+ */
+export function nextName(made: MadeShort[], lastNumber: number, title: string, done?: string): string {
   const words = title.replace(/\(\d+\/\d+\)\s*$/, '').match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
   let slug = '';
   for (const word of words) if (`${slug}_${word}`.length <= 40) slug += `_${word}`;
   slug ||= `_${shorten(words[0] ?? 'คลิปสั้น', 28)}`;
-  const before = made.map((s) => s.name.replace(/_v\d+$/, '')).find((name) => shortLabel(name) === done && name.replace(/^Short[_ -]*\d+/i, '') === slug);
-  return before ?? `Short_${String(number).padStart(2, '0')}${slug}`;
+  const before = made
+    .filter((s) => s.here)
+    .map((s) => withoutVersion(s.name))
+    .find((name) => shortLabel(name) === done && name.replace(/^Short[_ -]*\d+/i, '') === slug);
+  return before ?? `Short_${String(lastNumber + 1).padStart(2, '0')}${slug}`;
+}
+
+/** คำในหัวข้อที่บอกหมวด เทียบกับชื่อโฟลเดอร์หมวดของช่อง · ทริปมาก่อน เพราะ "ทริปไกล ชาร์จกี่รอบ" เป็นเรื่องทริป */
+const CATEGORY_WORDS: [folder: RegExp, title: RegExp][] = [
+  [/trip/i, /ทริป|เที่ยว/],
+  [/camp/i, /แคมป์|นอน|เต็นท์|ท้ายรถ|V2L/i],
+  [/cost|charg/i, /ชาร์จ|แบต|ระยะทาง|บาท|ค่า(ไฟ|น้ำมัน|ใช้จ่าย|เช็ก|เช็ค)/],
+];
+
+/** หมวดที่จะเก็บ Short นี้: หมวดเดิมของเวอร์ชันก่อน · คำในหัวข้อ · ชื่อทริป (…_Review_… = 03_Car_Review) · หมวดที่เพิ่งใช้ */
+export function pickCategory({ dir, categories, shorts }: { dir: string; categories: string[]; shorts: MadeShort[] }, name: string, title: string): string {
+  const here = shorts.filter((s) => s.here);
+  const before = here.find((s) => withoutVersion(s.name) === withoutVersion(name));
+  if (before) return before.category;
+  if (here.length > 0 && here.every((s) => !s.category)) return ''; // ทริปนี้เก็บรวมกัน ไม่แยกหมวด
+
+  const topic = CATEGORY_WORDS.filter(([, words]) => words.test(title)).map(([folder]) => categories.find((c) => folder.test(c)));
+  const wordsOf = (s: string) => s.toLowerCase().match(/[a-z]+/g) ?? [];
+  const trip = new Set(wordsOf(dir.split('/').at(-2) ?? ''));
+  const inTrip = (c: string) => wordsOf(c).filter((w) => trip.has(w)).length;
+  const best = categories.reduce((x, y) => (inTrip(y) > inTrip(x) ? y : x), categories[0] ?? '');
+  return topic.find(Boolean) ?? (inTrip(best) ? best : here[0]?.category || best);
 }
 
 const fileName = (a: MediaAsset) => a.name.replace(/^\d{13}_/, ''); // ไฟล์ที่อัปโหลดมีเลขเวลานำหน้า

@@ -16,7 +16,7 @@ import { matchColors } from './colorMatch.mjs';
 import { detectSilences } from './silence.mjs';
 import { normalizeLoudness } from './loudness.mjs';
 import { loadInsertProject, projectSummary, readProjectFile } from './insertProject.mjs';
-import { parseProject, writeFileAtomic } from './projectFile.mjs';
+import { parseProject, readProjectText, writeFileAtomic } from './projectFile.mjs';
 import { createAutosaveStore } from './autosave.mjs';
 import { createLastFolders, firstExisting, matchingExportDir } from './lastFolders.mjs';
 import { PHONE_BACKUP_DIR, relinkAssets, uploadName } from './relink.mjs';
@@ -363,7 +363,7 @@ app.post('/api/project/read', (req, res) => {
     return res.status(400).json({ error: 'ต้องเป็นไฟล์ .json' });
   }
   try {
-    const raw = fs.readFileSync(filePath, 'utf8');
+    const raw = readProjectText(filePath);
     const data = parseProject(raw);
     autosave.markSaved(filePath, data);
     res.json({ data, version: hashId(raw) });
@@ -396,7 +396,7 @@ app.post('/api/project/save', async (req, res) => {
     const next = JSON.stringify(data, null, 2);
     // Save As ไม่ต้องตรวจ: หน้าต่างของ macOS ถามก่อนแทนที่ไฟล์อยู่แล้ว
     if (checkVersion && !saveAs && targetPath === filePath && fs.existsSync(targetPath)) {
-      const current = fs.readFileSync(targetPath, 'utf8');
+      const current = readProjectText(targetPath);
       const diskVersion = hashId(current);
       if (diskVersion !== version && current !== next) {
         return res.status(409).json({
@@ -424,7 +424,7 @@ app.post('/api/project/open', async (req, res) => {
       return res.status(404).json({ error: 'File not found' });
     }
     lastFolders.remember('project', path.dirname(filePath));
-    const raw = fs.readFileSync(filePath, 'utf8');
+    const raw = readProjectText(filePath);
     const data = parseProject(raw);
     autosave.markSaved(filePath, data);
     res.json({ ok: true, filePath, data, version: hashId(raw) });
@@ -1263,7 +1263,7 @@ app.delete('/api/word-fixes', (req, res) => {
 // ============================================================
 // Shorts จากคลิปยาว (ดู shorts.mjs)
 // ============================================================
-const shorts = createShorts({ assetsDir: NAS_ASSETS_DIR, projectsDir: DEFAULT_PROJECTS_DIR, probeMedia });
+const shorts = createShorts({ assetsDir: NAS_ASSETS_DIR, projectsRoot: NAS_PROJECTS_DIR, projectsDir: DEFAULT_PROJECTS_DIR, probeMedia });
 
 for (const action of ['context', 'song', 'headlines', 'create']) {
   app.post(`/api/shorts/${action}`, async (req, res) => {
