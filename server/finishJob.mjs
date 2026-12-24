@@ -176,6 +176,7 @@ export async function runFinishJob(opts, deps, report) {
   // 5) Export
   let exportPath = null;
   let loudness = null;
+  let check = null;
   if (steps.export) {
     report(18, 'เริ่ม Export...');
     const res = await fetch(`${selfUrl}/api/export`, {
@@ -214,7 +215,12 @@ export async function runFinishJob(opts, deps, report) {
         job.phase === 'loudness' ? `ปรับเสียงเป็น ${TARGET_LUFS} LUFS...` : `กำลัง Export... ${job.progress || 0}%`
       );
       if (job.status === 'done') {
+        if (job.check?.running) {
+          report(91, 'ตรวจวิดีโอที่ Export แล้ว...');
+          continue;
+        }
         loudness = job.loudness || null;
+        check = job.check || null;
         break;
       }
       if (job.status === 'error' || job.status === 'cancelled') {
@@ -237,5 +243,5 @@ export async function runFinishJob(opts, deps, report) {
     }
   }
 
-  return { projDir, exportDir, version, fileBase, files, exportPath, loudness, sheetUpdated, notes };
+  return { projDir, exportDir, version, fileBase, files, exportPath, loudness, check, sheetUpdated, notes };
 }

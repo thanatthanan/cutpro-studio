@@ -1,0 +1,131 @@
+// ============================================================
+// เพลงในงาน: ซ้ำกับงานล่าสุดไหม รู้ที่มาหรือยัง และต้องใส่เครดิตอะไรในแคปชัน · อ่าน NAS อย่างเดียว
+// ============================================================
+import fs from 'node:fs';
+import path from 'node:path';
+import { parseProject, readProjectText, writeFileAtomic } from './projectFile.mjs';
+
+const RECENT = 3; // งานล่าสุดที่ไม่ควรใช้เพลงซ้ำ
+const LIBRARY = '/Music & SFX/';
+
+/** ชื่อเพลง ไม่รวมเลขที่แอปเติมตอนอัปโหลด (1795534228672_ชื่อ.mp3) */
+export const songName = (file) => path.basename(file).replace(/^\d{13}_/, '');
+const keyOf = (file) => songName(file).replace(/\.[^.]+$/, '').normalize('NFC').toLowerCase();
+
+/** เพลง = ไฟล์เสียงล้วนในคลังเพลง หรือไฟล์เสียงยาวจากที่อื่น (ที่ไม่ใช่ SFX หรือเสียงพากย์) */
+export const isSong = (asset) =>
+  asset?.mediaType === 'audio' &&
+  (asset.path.includes(LIBRARY) || (asset.duration >= 20 && !asset.path.includes('/SFX/') && !/voice|narrat|พากย์|เสียงพูด|บรรยาย|(^|[_ -])vo([_ -]|\d|$)/i.test(songName(asset.path).replace(/\.[^.]+$/, ''))));
+
+/** แทร็กเสียงที่ได้ยินจริงใน Export */
+export const audibleTracks = (tracks) => {
+  const solo = tracks.some((t) => t.type === 'audio' && t.solo);
+  return new Set(tracks.filter((t) => !t.muted && (!solo || (t.type === 'audio' && t.solo))).map((t) => t.id));
+};
+export const isHeard = (clip, asset, audible) =>
+  clip.enabled !== false && !clip.effects?.muted && clip.effects?.volume !== 0 && Boolean(asset?.hasAudio) && audible.has(clip.trackId);
+
+/** งานเดียวกันคนละเวอร์ชันนับเป็นงานเดียว */
+const jobOf = (file) => path.join(path.dirname(file).replace(/\/_Old_Versions(\/.*)?$/, ''), path.basename(file).replace(/\.cutpro\.json$|\.json$/, '').replace(/_v\d+$/i, ''));
+
+/** บรรทัดเครดิตที่เตรียมไว้ในไฟล์ CREDITS….txt ข้างเพลง: ชื่อไฟล์ แล้วบรรทัดถัดไปเป็นเครดิต */
+function preparedCredit(file) {
+  try {
+    const dir = path.dirname(file);
+    const list = fs.readdirSync(dir).find((f) => /^credits.*\.txt$/i.test(f));
+    const lines = list ? fs.readFileSync(path.join(dir, list)).toString('utf8').split(/\r?\n/) : [];
+    const at = lines.findIndex((l) => l.startsWith(`${songName(file)} `) || l.trim() === songName(file));
+    return (at >= 0 && lines[at + 1]?.trim()) || null;
+  } catch {
+    return null;
+  }
+}
+
+/** projectsDir = 02_Projects บน NAS · file = ที่จำชื่อเพลงซึ่งผู้ใช้ยืนยันที่มาแล้ว */
+export function createMusic({ projectsDir, file }) {
+  let known = {};
+  try {
+    known = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    /* ยังไม่เคยยืนยันเพลงไหน */
+  }
+
+  // ---------- ที่มา ----------
+
+  /** tags = ข้อมูลในไฟล์เพลง → { known, credit, artist } */
+  function origin(song, tags = {}) {
+    const tag = (...names) => names.map((n) => Object.entries(tags).find(([k, v]) => k.toLowerCase() === n && String(v).trim())?.[1]).find(Boolean);
+    const artist = tag('artist', 'album_artist') ?? null;
+    const credit = preparedCredit(song);
+    if (credit) return { known: true, credit, artist };
+    if (/kevin\s*macleod/i.test(`${artist} ${song}`)) {
+      const title = tag('title') ?? songName(song).replace(/\.[^.]+$/, '').replace(/_/g, ' ');
+      return { known: true, credit: `🎵 Music: "${title}" by Kevin MacLeod (incompetech.com) · CC BY 4.0`, artist };
+    }
+    // Mixkit ใช้ได้ฟรีไม่ต้องใส่เครดิต · Gemini คือเพลงที่ผู้ใช้สร้างเอง · เพลงในคลังที่บอกชื่อศิลปินไว้ ผู้ใช้คัดมาแล้ว
+    const fine = /mixkit|gemini/i.test(songName(song)) || (artist && song.includes(LIBRARY)) || keyOf(song) in known;
+    return { known: Boolean(fine), credit: null, artist };
+  }
+
+  function setKnown(name, yes) {
+    if (yes) known[keyOf(name)] = new Date().toISOString().slice(0, 10);
+    else delete known[keyOf(name)];
+    writeFileAtomic(file, JSON.stringify(known, null, 2));
+  }
+
+  // ---------- งานล่าสุด ----------
+
+  const seen = new Map(); // ไฟล์โปรเจกต์ → { stamp, vertical, songs }
+  function songsIn(project, stamp) {
+    const saved = seen.get(project);
+    if (saved?.stamp === stamp) return saved;
+    let entry = { stamp, vertical: null, songs: new Set() };
+    try {
+      const { sequence, tracks = [], clips = [], assets = {} } = parseProject(readProjectText(project));
+      const audible = audibleTracks(tracks);
+      const songs = clips.filter((c) => c.type === 'audio' && isSong(assets[c.assetId]) && isHeard(c, assets[c.assetId], audible));
+      entry = { stamp, vertical: sequence.height > sequence.width, songs: new Set(songs.map((c) => keyOf(assets[c.assetId].path))) };
+    } catch {
+      /* ไฟล์ที่อ่านไม่ได้ไม่นับ */
+    }
+    seen.set(project, entry);
+    return entry;
+  }
+
+  async function projectFiles(dir, depth = 0) {
+    const list = await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => []);
+    const inside = await Promise.all(list.map((e) => {
+      const at = path.join(dir, e.name);
+      if (/^[_.#@]/.test(e.name)) return [];
+      if (e.isDirectory()) return depth < 6 ? projectFiles(at, depth + 1) : [];
+      return e.name.endsWith('.cutpro.json') ? [at] : [];
+    }));
+    return inside.flat();
+  }
+
+  /**
+   * งานอื่นที่ทำล่าสุดในหมวดเดียวกันและแนวจอเดียวกัน → [{ name, songs }]
+   * เรียงตามเวลาที่สร้างไฟล์ เพราะเวลาแก้ไขเปลี่ยนพร้อมกันทุกงานเมื่อมีการแก้ที่อยู่ไฟล์ทีเดียวหลายงาน
+   */
+  async function recentJobs(project, vertical) {
+    const inside = project ? path.relative(projectsDir, project) : '..';
+    const root = inside.startsWith('..') ? projectsDir : path.join(projectsDir, inside.split(path.sep)[0]);
+    const files = await Promise.all((await projectFiles(root)).map(async (f) => ({ f, stat: await fs.promises.stat(f).catch(() => null) })));
+    files.sort((a, b) => (b.stat?.birthtimeMs ?? 0) - (a.stat?.birthtimeMs ?? 0));
+    const jobs = new Map();
+    const own = project && jobOf(project);
+    for (const { f, stat } of files) {
+      if (jobs.size === RECENT) break;
+      const job = jobOf(f);
+      if (!stat || job === own || jobs.has(job)) continue;
+      const { vertical: v, songs } = songsIn(f, `${stat.birthtimeMs}:${stat.mtimeMs}:${stat.size}`);
+      if (v === vertical) jobs.set(job, { name: path.basename(job), songs });
+    }
+    return [...jobs.values()];
+  }
+
+  /** ชื่องานล่าสุดที่ใช้เพลงนี้ไปแล้ว */
+  const usedIn = (jobs, song) => jobs.filter((j) => j.songs.has(keyOf(song))).map((j) => j.name);
+
+  return { origin, setKnown, recentJobs, usedIn };
+}

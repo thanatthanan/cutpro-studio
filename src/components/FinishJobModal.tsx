@@ -3,10 +3,16 @@ import { X, CheckCircle2, Copy, Link2, FolderOpen } from 'lucide-react';
 import { ProjectData } from '../types/editor';
 import type { ExportLoudnessResult } from './ExportModal';
 import { loudnessSummary } from '../utils/loudness';
+import type { VideoCheck } from '../utils/exportCheck';
+import { AfterExport, BeforeExport } from './ExportCheck';
 import { getAutosaveId } from '../utils/tabStorage';
 
 interface FinishJobModalProps {
   getProject: () => ProjectData;
+  projectPath: string | null;
+  /** ปิดหน้าต่างแล้วเลื่อนหัวอ่านไปที่จุดนั้น */
+  onSeek: (time: number) => void;
+  onReloadFootage: () => Promise<void>;
   onClose: () => void;
 }
 
@@ -25,6 +31,7 @@ interface FinishResult {
   files: string[];
   exportPath: string | null;
   loudness: ExportLoudnessResult | null;
+  check: VideoCheck | null;
   sheetUpdated: boolean;
   notes: string[];
 }
@@ -62,7 +69,7 @@ const boxStyle: React.CSSProperties = {
   gap: 8,
 };
 
-export const FinishJobModal: React.FC<FinishJobModalProps> = ({ getProject, onClose }) => {
+export const FinishJobModal: React.FC<FinishJobModalProps> = ({ getProject, projectPath, onSeek, onReloadFootage, onClose }) => {
   const saved = readCurrentProduct();
   const [sheetConfigured, setSheetConfigured] = useState<boolean | null>(null);
   const [sheetUrl, setSheetUrl] = useState('');
@@ -80,6 +87,7 @@ export const FinishJobModal: React.FC<FinishJobModalProps> = ({ getProject, onCl
 
   const project = getProject();
   const aspectTag = project.sequence.height > project.sequence.width ? '9x16' : '16x9';
+  const end = project.clips.reduce((max, c) => Math.max(max, c.startTime + c.duration), 0);
 
   const loadSheetStatus = () =>
     fetch('/api/sheet/status')
@@ -278,6 +286,18 @@ export const FinishJobModal: React.FC<FinishJobModalProps> = ({ getProject, onCl
             ))}
           </div>
 
+          {steps.export && !running && !result && project.clips.length > 0 && (
+            <BeforeExport
+              project={project}
+              projectPath={projectPath}
+              range={[0, end]}
+              width={project.sequence.width}
+              height={project.sequence.height}
+              onSeek={onSeek}
+              onReloadFootage={onReloadFootage}
+            />
+          )}
+
           {(running || message) && (
             <div>
               <div style={{ height: 6, background: '#222', borderRadius: 3, overflow: 'hidden' }}>
@@ -290,7 +310,8 @@ export const FinishJobModal: React.FC<FinishJobModalProps> = ({ getProject, onCl
           {result && (
             <div style={{ fontSize: 11.5, color: '#ccc', background: '#1b1b1b', borderRadius: 4, padding: 8 }}>
               <div>เวอร์ชัน v{result.version} · Sheet: {result.sheetUpdated ? 'อัปเดตเป็น "ตัดต่อแล้ว" ✅' : 'ไม่ได้อัปเดต'}</div>
-              {result.loudness && <div>{loudnessSummary(result.loudness)}</div>}
+              {result.loudness && (result.loudness.skipped || !result.check?.facts) && <div>{loudnessSummary(result.loudness)}</div>}
+              <AfterExport check={result.check} onSeek={onSeek} />
               {result.files.map((f) => (
                 <div key={f} style={{ color: '#9cc8ff', wordBreak: 'break-all' }}>• {f}</div>
               ))}

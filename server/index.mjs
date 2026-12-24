@@ -25,6 +25,9 @@ import { createTranscripts } from './transcripts.mjs';
 import { createShorts } from './shorts.mjs';
 import { createShots } from './shots.mjs';
 import { checkProject } from './projectCheck.mjs';
+import { checkVideo } from './exportCheck.mjs';
+import { measureTitles, titleStyle } from './titleStyle.mjs';
+import { createMusic } from './music.mjs';
 
 const execFileAsync = promisify(execFile);
 const APP_VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -67,6 +70,7 @@ for (const d of [
 
 const autosave = createAutosaveStore(path.join(CACHE_DIR, 'autosave'));
 const lastFolders = createLastFolders(path.join(CACHE_DIR, 'last-folders.json'));
+const music = createMusic({ projectsDir: NAS_PROJECTS_DIR, file: path.join(CACHE_DIR, 'known-songs.json') });
 /** โฟลเดอร์ที่หน้าต่างเลือกไฟล์แต่ละแบบเปิดขึ้นมา: ตัวแรกในรายการที่ยังมีอยู่จริง */
 const startFolder = {
   import: (projectPath) =>
@@ -384,17 +388,43 @@ app.post('/api/project/read', (req, res) => {
   }
 });
 
-// ตรวจไฟล์โปรเจกต์ที่แชตหรือสคริปต์เขียน ก่อนส่งให้ผู้ใช้เปิด (คำสั่ง ./cutpro check) · อ่านอย่างเดียว ไม่นับว่าเป็นการเปิดหรือเซฟงาน
+// ตรวจงานก่อน Export (หน้า Export ส่งไทม์ไลน์ปัจจุบันพร้อม forExport) และไฟล์ที่แชตเขียน (คำสั่ง ./cutpro check) · อ่านอย่างเดียว ไม่นับว่าเป็นการเปิดหรือเซฟงาน
 app.post('/api/project/check', async (req, res) => {
   try {
-    const { path: file = null, project } = req.body || {};
+    const { path: file = null, project, forExport = null } = req.body || {};
     let fonts = null;
     try {
       fonts = new Set(installedFonts().map((f) => f.family));
     } catch {}
-    res.json(await checkProject(project ?? parseProject(readProjectText(file)), { file, uploadDir: UPLOAD_DIR, roots: MEDIA_ROOTS, fonts }));
+    const measure = (styles, width, height) => measureTitles(path.join(CACHE_DIR, 'render-title'), styles, width, height);
+    res.json(await checkProject(project ?? parseProject(readProjectText(file)), { file, uploadDir: UPLOAD_DIR, roots: MEDIA_ROOTS, fonts, measure, music, forExport }));
   } catch (err) {
     res.status(err.code === 'ENOENT' ? 404 : 400).json({ error: err instanceof SyntaxError ? `ไฟล์ไม่ใช่ JSON ที่ครบถ้วน: ${err.message}` : err.message });
+  }
+});
+
+// ตรวจวิดีโอที่ Export ไว้แล้ว (คำสั่ง ./cutpro check) · project = ที่อยู่โปรเจกต์ที่ใช้ Export ถ้ารู้ จะเทียบกับไทม์ไลน์ให้ด้วย
+app.post('/api/video/check', async (req, res) => {
+  try {
+    const { path: file, project: projectFile } = req.body || {};
+    const project = projectFile ? parseProject(readProjectText(projectFile)) : null;
+    const end = project?.clips.reduce((max, c) => Math.max(max, c.startTime + c.duration), 0);
+    const settings = project ? { sequence: project.sequence, ranges: [[0, end], [project.inPoint ?? 0, project.outPoint ?? end]] } : {};
+    res.json(await checkVideo(file, { project, settings }));
+  } catch (err) {
+    res.status(400).json({ error: `ตรวจไฟล์นี้ไม่ได้: ${err.message}` });
+  }
+});
+
+// ผู้ใช้ยืนยันว่ารู้ที่มาของเพลงแล้ว ตัวตรวจจึงไม่ต้องถามเพลงนี้อีก (known: false = กลับไปถามเหมือนเดิม)
+app.post('/api/songs/known', (req, res) => {
+  const { name, known = true } = req.body || {};
+  if (typeof name !== 'string' || !name) return res.status(400).json({ error: 'ไม่ได้บอกชื่อเพลง' });
+  try {
+    music.setKnown(name, known);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
 });
 
@@ -1525,36 +1555,10 @@ function buildRangeExportArgs({
       const opacity = Math.max(0, Math.min(100, ef.opacity ?? 100)) / 100;
 
       if (c.type === 'text') {
-        const txt = c.textStyle || {};
         const styleFilePath = path.join(TEMP_TEXT_DIR, `${jobId}_${overlayIdx}.json`);
         const pngFilePath = path.join(TEMP_TEXT_DIR, `${jobId}_${overlayIdx}.png`);
         tempFiles.push(styleFilePath, pngFilePath);
-
-        // ค่าที่เป็นขนาด px คูณ scale ของคลิป (ตัวอย่างบนจอใช้ CSS scale ทั้งกล่อง) และขยายตามเมื่อ export คนละขนาดกับโปรเจกต์
-        const outScale = Math.min(width / seqWidth, height / seqHeight);
-        const sz = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d) * scalePct * outScale;
-        const style = {
-          ...txt,
-          text: txt.content || 'Title',
-          fontSize: Math.round(sz(txt.fontSize, 64)),
-          color: txt.color || '#ffffff',
-          fontWeight: txt.fontWeight || 'bold',
-          bgEnabled: !!txt.bgEnabled,
-          bgColor: txt.bgColor || '#000000',
-          letterSpacing: sz(txt.letterSpacing, 0),
-          strokeWidth: sz(txt.strokeWidth, 6),
-          shadowBlur: sz(txt.shadowBlur, 6),
-          shadowOffsetX: sz(txt.shadowOffsetX, 0),
-          shadowOffsetY: sz(txt.shadowOffsetY, 2),
-          bgRadius: sz(txt.bgRadius, 8),
-          bgPadding: sz(txt.bgPadding, 24),
-          boxBorderWidth: sz(txt.boxBorderWidth, 4),
-          posX: Math.round(posX * (width / seqWidth)),
-          posY: Math.round(posY * (height / seqHeight)),
-          opacity,
-        };
-        delete style.content;
-        fs.writeFileSync(styleFilePath, JSON.stringify(style), 'utf8');
+        fs.writeFileSync(styleFilePath, JSON.stringify(titleStyle(c, { width, height, seqWidth, seqHeight })), 'utf8');
 
         const rendererBin = path.join(CACHE_DIR, 'render-title');
         execFileSync(rendererBin, [pngFilePath, String(width), String(height), styleFilePath]);
@@ -1893,8 +1897,25 @@ async function finishExport(job, settings) {
     error ??= err.message;
   }
   job.error = error;
+  if (!error) {
+    job.progress = 100;
+    job.check = { running: true }; // ไฟล์ใช้ได้แล้ว ระหว่างนี้เปิดตรวจทั้งไฟล์อยู่เบื้องหลัง
+    checkVideo(job.outputPath, {
+      project: job.project,
+      settings: {
+        width: Number(settings.width),
+        height: Number(settings.height),
+        fps: Number(settings.fps),
+        sequence: settings.seqWidth && settings.seqHeight ? { width: Number(settings.seqWidth), height: Number(settings.seqHeight) } : undefined,
+        ranges: [job.range],
+        lufs: job.loudness?.targetI,
+      },
+    }).then(
+      (result) => (job.check = result),
+      (err) => (job.check = { error: err.message })
+    ).finally(() => (job.project = null));
+  }
   job.status = error ? 'error' : 'done';
-  if (!error) job.progress = 100;
 }
 
 app.post('/api/export', (req, res) => {
@@ -1949,6 +1970,8 @@ app.post('/api/export', (req, res) => {
       outputPath,
       workPath,
       overwrite,
+      project: { tracks, clips, assets },
+      range: [rangeStart, rangeStart + totalDuration],
       totalDuration,
       startedAt: Date.now(),
       error: null,
@@ -2148,6 +2171,7 @@ app.get('/api/export/:jobId', (req, res) => {
     error: job.error,
     phase: job.phase || null,
     loudness: job.loudness || null,
+    check: job.check || null,
     elapsedSec: Math.round((Date.now() - job.startedAt) / 1000),
   });
 });

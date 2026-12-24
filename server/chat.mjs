@@ -23,6 +23,7 @@ const HELP = `วิธีใช้ (แอปต้องเปิดอยู�
   cutpro look "<วิดีโอ>" [เริ่ม] [จบ]   ดูภาพจริงในช่วงนั้น พร้อมเวลากำกับทุกภาพ    --count 12
   cutpro words "<วิดีโอ เสียง หรือโปรเจกต์>" [เริ่ม] [จบ]   อ่านบทพูดพร้อมเวลา    --each เวลาของทุกคำ
   cutpro check "<โปรเจกต์.cutpro.json>"   ตรวจไฟล์ก่อนส่งให้ผู้ใช้
+  cutpro check "<วิดีโอ.mp4>" ["<โปรเจกต์.cutpro.json>"]   ตรวจวิดีโอที่ Export แล้ว ใส่โปรเจกต์ด้วยจะเทียบกับไทม์ไลน์ให้
 ทุกคำสั่งใส่ --json ได้ (ข้อมูลดิบ) · --out <โฟลเดอร์> เลือกที่เก็บแผ่นภาพ`;
 
 process.stdout.on('error', (err) => process.exit(err.code === 'EPIPE' ? 0 : 1)); // ผู้อ่านปิดก่อนพิมพ์จบ เช่น | head
@@ -323,25 +324,32 @@ async function words() {
   else if (!all.length) console.log('ไม่มีคำพูดบนไทม์ไลน์ช่วงนี้');
 }
 
-// ---------- ตรวจไฟล์โปรเจกต์ ----------
+// ---------- ตรวจไฟล์โปรเจกต์ และวิดีโอที่ Export แล้ว ----------
 
 async function check() {
   mustExist(target);
-  const { ok, problems, summary: s } = await api('/api/project/check', { path: path.resolve(target) });
-  if (opt.json) console.log(JSON.stringify({ ok, problems, summary: s }));
+  const isProject = target.endsWith('.json');
+  if (!isProject && range[0]) mustExist(range[0]);
+  const answer = isProject
+    ? await api('/api/project/check', { path: path.resolve(target) })
+    : await api('/api/video/check', { path: path.resolve(target), project: range[0] && path.resolve(range[0]) });
+  const { ok, problems, summary: s, credits = [], facts: f } = answer;
+  if (opt.json) console.log(JSON.stringify(answer));
   else {
     if (s) console.log(`${s.name} · ${s.duration} วิ · ${s.width}×${s.height} ${s.fps} fps · ภาพ ${s.pictures} ข้อความ ${s.texts} เสียง ${s.sounds} ชิ้น`);
-    for (const [level, title] of [['fix', 'ต้องแก้ก่อนส่ง'], ['look', 'ดูอีกที อาจตั้งใจไว้แล้ว']]) {
+    if (f) console.log(`${path.basename(target)} · ${f.duration} วิ · ${size(f)} ${f.fps} fps · ${f.lufs === null ? 'ไม่มีเสียง' : `${f.lufs} LUFS สูงสุด ${f.peak} dBTP`}`);
+    for (const [level, title] of [['fix', isProject ? 'ต้องแก้ก่อนส่ง' : 'ต้องแก้แล้ว Export ใหม่'], ['look', 'ดูอีกที อาจตั้งใจไว้แล้ว']]) {
       const list = problems.filter((p) => p.level === level);
       if (list.length) console.log(`\n${title}`);
       for (const { text, where } of list) {
         console.log(`- ${text}`);
-        for (const w of where.slice(0, 6)) console.log(`    ${w}`);
+        for (const w of where.slice(0, 6)) console.log(`    ${w.text}`);
         if (where.length > 6) console.log(`    และอีก ${where.length - 6} จุด`);
       }
     }
     if (!problems.length) console.log('ไม่พบปัญหา');
-    if (ok) console.log(`\nเปิดดู: http://localhost:5173/?project=${encodeURIComponent(path.resolve(target))}`);
+    if (credits.length) console.log(`\nเพลงในคลิปนี้ต้องใส่เครดิตในแคปชัน\n${credits.join('\n')}`);
+    if (ok && isProject) console.log(`\nเปิดดู: http://localhost:5173/?project=${encodeURIComponent(path.resolve(target))}`);
   }
   process.exitCode = ok ? 0 : 1;
 }

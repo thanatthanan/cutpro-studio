@@ -27,6 +27,7 @@ import { AutoDuckModal } from './components/AutoDuckModal';
 import { JumpZoomModal } from './components/JumpZoomModal';
 import { PriceTagModal } from './components/PriceTagModal';
 import { APP_VERSION } from './version';
+import { countProblems } from './utils/exportCheck';
 import { SaveConflict, SaveConflictModal } from './components/SaveConflictModal';
 import { RecoverModal, UnsavedWork } from './components/RecoverModal';
 import { getAutosaveId, getTabProjectPath, getTabProjectVersion, openAutosaveIds, setTabProjectPath, startNewAutosave } from './utils/tabStorage';
@@ -164,12 +165,22 @@ export default function App() {
   }, [currentProjectPath]);
 
   // Persistent Export job polling (stays live even when ExportModal is closed or page reloads)
+  // ไฟล์เสร็จแล้วยังถามต่อจนกว่าจะตรวจวิดีโอเสร็จ
+  const checkingExport = exportJob.status === 'done' && Boolean(exportJob.check?.running);
   useEffect(() => {
-    if (!exportJob.jobId || exportJob.status !== 'running') return;
+    if (!exportJob.jobId || (exportJob.status !== 'running' && !checkingExport)) return;
     const activeJobId = exportJob.jobId;
     const timer = window.setInterval(async () => {
       try {
         const res = await fetch(`/api/export/${activeJobId}`);
+        if (checkingExport) {
+          const { check = null } = res.ok ? await res.json() : {}; // 404 = เซิร์ฟเวอร์เริ่มใหม่ ผลตรวจหายไป แต่วิดีโอเสร็จแล้ว
+          if (check?.running) return;
+          window.clearInterval(timer);
+          setExportJob((prev) => (prev.jobId === activeJobId ? { ...prev, check } : prev));
+          if (check?.problems?.length) store.showToast(`ตรวจวิดีโอที่ Export แล้ว: ${countProblems(check.problems)} กด "รายละเอียด" ด้านบนเพื่อดู`, 8000);
+          return;
+        }
         if (res.status === 404) {
           try {
             localStorage.removeItem(ACTIVE_EXPORT_KEY);
@@ -192,6 +203,7 @@ export default function App() {
             outputPath: data.outputPath || prev.outputPath,
             phase: null,
             loudness: data.loudness || null,
+            check: data.check || null,
           }));
           store.showToast(
             !data.outputPath || data.outputPath === exportJob.outputPath
@@ -228,7 +240,7 @@ export default function App() {
       } catch {}
     }, 500);
     return () => window.clearInterval(timer);
-  }, [exportJob.jobId, exportJob.status]);
+  }, [exportJob.jobId, exportJob.status, checkingExport]);
 
   // นับว่าแต่ละไฟล์ใน Bin ถูกวางบนไทม์ไลน์กี่คลิป (ไม่นับเสียงที่ลิงก์ติดมากับวิดีโอซ้ำ)
   const binUsedCounts = React.useMemo(() => {
@@ -1903,7 +1915,16 @@ export default function App() {
       )}
 
       {showFinishJob && (
-        <FinishJobModal getProject={store.exportProjectJson} onClose={() => setShowFinishJob(false)} />
+        <FinishJobModal
+          getProject={store.exportProjectJson}
+          projectPath={currentProjectPath}
+          onSeek={(t) => {
+            setShowFinishJob(false);
+            store.setPlayhead(t);
+          }}
+          onReloadFootage={handleReloadFootage}
+          onClose={() => setShowFinishJob(false)}
+        />
       )}
 
       {showAutoDraft && (
@@ -1938,12 +1959,16 @@ export default function App() {
           assets={store.assets}
           inPoint={store.inPoint}
           outPoint={store.outPoint}
-          timelineDuration={store.timelineDuration}
           projectPath={currentProjectPath}
           exportJob={exportJob}
           onStartExport={handleStartExport}
           onCancelExport={handleCancelExport}
           onRevealExport={handleRevealExport}
+          onSeek={(t) => {
+            setShowExport(false);
+            store.setPlayhead(t);
+          }}
+          onReloadFootage={handleReloadFootage}
           onClose={() => setShowExport(false)}
         />
       )}

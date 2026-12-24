@@ -3,6 +3,8 @@ import { X, FolderOpen, Download, CheckCircle2, AlertCircle, ExternalLink, Minim
 import { MediaAsset, SequenceSettings, TimelineClip, Track } from '../types/editor';
 import { formatTimecode } from '../utils/timecode';
 import { loudnessSummary } from '../utils/loudness';
+import { worstLevel, type VideoCheck } from '../utils/exportCheck';
+import { AfterExport, BeforeExport } from './ExportCheck';
 
 export interface ExportJobState {
   jobId: string | null;
@@ -15,6 +17,8 @@ export interface ExportJobState {
   errorMsg: string;
   phase?: string | null;
   loudness?: ExportLoudnessResult | null;
+  /** ผลตรวจวิดีโอที่ได้ (ตรวจต่อเบื้องหลังหลังไฟล์เสร็จ) */
+  check?: VideoCheck | null;
 }
 
 export interface ExportLoudnessResult {
@@ -57,12 +61,14 @@ interface ExportModalProps {
   assets: Record<string, MediaAsset>;
   inPoint: number | null;
   outPoint: number | null;
-  timelineDuration: number;
   projectPath: string | null;
   exportJob: ExportJobState;
   onStartExport: (settings: ExportRequestSettings) => Promise<void>;
   onCancelExport: () => Promise<void>;
   onRevealExport: () => Promise<void>;
+  /** ปิดหน้าต่างแล้วเลื่อนหัวอ่านไปที่จุดนั้น */
+  onSeek: (time: number) => void;
+  onReloadFootage: () => Promise<void>;
   onClose: () => void;
 }
 
@@ -91,15 +97,18 @@ const PRESETS = [
 
 export const ExportModal: React.FC<ExportModalProps> = ({
   sequence,
+  tracks,
   clips,
+  assets,
   inPoint,
   outPoint,
-  timelineDuration,
   projectPath,
   exportJob,
   onStartExport,
   onCancelExport,
   onRevealExport,
+  onSeek,
+  onReloadFootage,
   onClose,
 }) => {
   const initialPreset = sequence.height > sequence.width ? 'vertical_vt' : '1080p_vt';
@@ -131,6 +140,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const preset = PRESETS.find((p) => p.id === presetId) || PRESETS[0];
   const { status, progress, elapsedSec, outputPath, errorMsg } = exportJob;
   const displayError = localError || errorMsg;
+  const worst = worstLevel(exportJob.check?.problems);
+  // จบที่คลิปสุดท้ายจริง (ไทม์ไลน์บนจอยาวอย่างน้อย 10 วินาทีเสมอ คลิปที่สั้นกว่านั้นจึงเคยมีจอดำต่อท้าย)
+  const end = clips.reduce((max, c) => Math.max(max, c.startTime + c.duration), 0);
+  const range: [number, number] = useInOut ? [inPoint ?? 0, outPoint ?? end] : [0, end];
+  const [exported, setExported] = useState(false); // สั่ง Export จากหน้าต่างนี้ไปแล้ว ผลตรวจก่อน Export จึงไม่ต้องอยู่ต่อ
 
   const pickFolder = async () => {
     const res = await fetch('/api/pick-folder', {
@@ -148,8 +162,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       return;
     }
     setLocalError('');
-    const rangeStart = useInOut ? inPoint ?? 0 : 0;
-    const rangeEnd = useInOut ? outPoint ?? timelineDuration : timelineDuration;
+    setExported(true);
     await onStartExport({
       width: preset.width,
       height: preset.height,
@@ -158,8 +171,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       bitrate: preset.bitrate,
       filename,
       outputDir,
-      rangeStart,
-      rangeEnd,
+      rangeStart: range[0],
+      rangeEnd: range[1],
       loudnorm: loudOn,
       loudnormI: loudTarget,
     });
@@ -275,7 +288,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   onChange={() => setUseInOut(false)}
                   disabled={status === 'running'}
                 />
-                Entire Sequence ({formatTimecode(timelineDuration, fps)})
+                Entire Sequence ({formatTimecode(end, fps)})
               </label>
               <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12 }}>
                 <input
@@ -323,32 +336,32 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               style={{
                 padding: 12,
                 background: 'rgba(61, 184, 118, 0.12)',
-                border: '1px solid var(--success)',
+                border: `1px solid ${worst === 'fix' ? 'var(--danger)' : 'var(--success)'}`,
                 borderRadius: 6,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 10,
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <CheckCircle2 size={18} color="var(--success)" />
-                <div>
-                  <div style={{ fontWeight: 600 }}>Export เสร็จสมบูรณ์!</div>
-                  <div style={{ fontSize: 10.5, color: 'var(--text-muted)', wordBreak: 'break-all' }}>
-                    {outputPath}
-                  </div>
-                  {exportJob.loudness && (
-                    <div style={{ fontSize: 10.5, color: '#9fd8b4', marginTop: 2 }}>
-                      {loudnessSummary(exportJob.loudness)}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <CheckCircle2 size={18} color="var(--success)" style={{ flexShrink: 0 }} />
+                  <div>
+                    <div style={{ fontWeight: 600 }}>{worst === 'fix' ? 'Export เสร็จแล้ว แต่มีเรื่องควรแก้' : 'Export เสร็จสมบูรณ์!'}</div>
+                    <div style={{ fontSize: 10.5, color: 'var(--text-muted)', wordBreak: 'break-all' }}>
+                      {outputPath}
                     </div>
-                  )}
+                    {/* ตรวจเสร็จแล้ว ความดังที่วัดจากไฟล์จริงอยู่ในผลตรวจ */}
+                    {exportJob.loudness && (exportJob.loudness.skipped || !exportJob.check?.facts) && (
+                      <div style={{ fontSize: 10.5, color: '#9fd8b4', marginTop: 2 }}>
+                        {loudnessSummary(exportJob.loudness)}
+                      </div>
+                    )}
+                  </div>
                 </div>
+                <button className="btn btn-primary" onClick={onRevealExport} style={{ flexShrink: 0 }}>
+                  <ExternalLink size={13} />
+                  เปิดใน Finder
+                </button>
               </div>
-              <button className="btn btn-primary" onClick={onRevealExport}>
-                <ExternalLink size={13} />
-                เปิดใน Finder
-              </button>
+              <AfterExport check={exportJob.check} onSeek={onSeek} />
             </div>
           )}
 
@@ -368,6 +381,18 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               <AlertCircle size={16} color="var(--danger)" style={{ flexShrink: 0 }} />
               <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{displayError}</div>
             </div>
+          )}
+
+          {status !== 'running' && !(exported && status === 'done') && clips.length > 0 && (
+            <BeforeExport
+              project={{ sequence, tracks, clips, assets }}
+              projectPath={projectPath}
+              range={range}
+              width={preset.width}
+              height={preset.height}
+              onSeek={onSeek}
+              onReloadFootage={onReloadFootage}
+            />
           )}
         </div>
 

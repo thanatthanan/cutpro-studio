@@ -1117,6 +1117,77 @@ button:disabled {
   gap: 8px;
 }
 
+/* ผลตรวจก่อนและหลัง Export */
+.check-box {
+  padding: 10px 12px;
+  background: #1b1b1b;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.check-head,
+.check-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.check-head svg,
+.check-title svg {
+  flex-shrink: 0;
+}
+.check-head span,
+.check-title span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.check-head span {
+  color: #bbb;
+}
+.check-list {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.check-credits {
+  margin-top: 8px;
+}
+.check-title .btn,
+.check-spot .btn {
+  flex-shrink: 0;
+  padding: 1px 8px;
+  font-size: 11px;
+}
+.check-spot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 0 0 21px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: #bbb;
+  overflow-wrap: anywhere;
+}
+.check-spot > :first-child {
+  min-width: 0;
+}
+.check-spot button:not(.btn) {
+  padding: 0;
+  text-align: left;
+  color: #9cc8ff;
+}
+.check-spot button:not(.btn):hover {
+  text-decoration: underline;
+}
+.check-known {
+  flex-shrink: 0;
+  color: #9fd8b4;
+}
+
 .form-grid {
   display: grid;
   /* minmax(0, …): ตัวเลือกข้อความยาวต้องไม่ดันปุ่มเลือกโฟลเดอร์ให้ตกขอบหน้าต่าง */
@@ -1439,6 +1510,17 @@ button:disabled {
   color: #9cc8ff;
   white-space: nowrap;
   font-family: 'SF Mono', ui-monospace, monospace;
+}
+.export-top-bar-check {
+  font-size: 11.5px;
+  color: #9fd8b4;
+  white-space: nowrap;
+}
+.export-top-bar-check.look {
+  color: #e0b070;
+}
+.export-top-bar-check.fix {
+  color: #ffb4b4;
 }
 .export-top-progress-track {
   flex: 1;

@@ -6,7 +6,9 @@ import Foundation
 //   gradientEnabled, gradientColor, strokeEnabled, strokeColor, strokeWidth,
 //   shadowEnabled, shadowColor, shadowBlur, shadowOffsetX, shadowOffsetY, shadowOpacity,
 //   bgEnabled, bgColor, bgOpacity, bgRadius, bgPadding, boxBorderEnabled, boxBorderColor, boxBorderWidth,
-//   posX, posY, opacity }  — ค่าที่เป็นขนาด (px) ถูกคูณ scale ของคลิปมาแล้วจากฝั่ง server
+//   posX, posY, opacity }  — ค่าที่เป็นขนาด (px) ถูกคูณ scale ของคลิปมาแล้วจากฝั่ง server (ดู titleStyle.mjs)
+//
+// render-title --measure <width> <height>  อ่าน [style.json, …] จาก stdin แล้วบอกว่าแต่ละข้อความจะวาดตรงไหน โดยไม่วาด
 let args = CommandLine.arguments
 
 // render-title --list-fonts → JSON รายชื่อตระกูลฟอนต์ในเครื่อง [{family, thai, styles}]
@@ -30,16 +32,15 @@ if args.count >= 2 && args[1] == "--list-fonts" {
     exit(0)
 }
 
-guard args.count >= 5 else {
+let measuring = args.count >= 4 && args[1] == "--measure"
+guard measuring || args.count >= 5 else {
     fputs("Usage: render-title out.png w h style.json\n", stderr)
     exit(1)
 }
 
-let outPath = args[1]
 let width = Int(args[2]) ?? 1080
 let height = Int(args[3]) ?? 1920
-let styleData = (try? Data(contentsOf: URL(fileURLWithPath: args[4]))) ?? Data()
-let style = ((try? JSONSerialization.jsonObject(with: styleData)) as? [String: Any]) ?? [:]
+var style: [String: Any] = [:]
 
 func num(_ k: String, _ d: Double) -> CGFloat {
     if let v = style[k] as? NSNumber { return CGFloat(v.doubleValue) }
@@ -60,17 +61,142 @@ func colorFromHex(_ hex: String, alpha: CGFloat = 1.0) -> NSColor {
     return NSColor(calibratedRed: r, green: g, blue: b, alpha: alpha)
 }
 
-let text = str("text", "Title")
-let fontSize = max(4, num("fontSize", 64))
+/// ฟอนต์ ขนาด และตำแหน่งของข้อความใน style ปัจจุบัน ใช้ทั้งตอนวาดและตอนวัด ผลตรวจก่อน Export จึงตรงกับไฟล์จริง
+struct Layout {
+    let text: String
+    let fontSize: CGFloat
+    let font: NSFont
+    let base: [NSAttributedString.Key: Any]
+    let textW: CGFloat
+    let textH: CGFloat
+    let center: NSPoint
+    let boxRect: NSRect
+    let textRect: NSRect
+}
+
+func layoutTitle() -> Layout {
+    let text = str("text", "Title")
+    let fontSize = max(4, num("fontSize", 64))
+    let bold = str("fontWeight", "bold") == "bold"
+    let italic = bool("italic", false)
+    let family = str("fontFamily", "")
+    let alignName = str("align", "center")
+    let lineHeight = max(0.6, num("lineHeight", 1.25))
+
+    var font: NSFont = bold ? NSFont.systemFont(ofSize: fontSize, weight: .bold) : NSFont.systemFont(ofSize: fontSize, weight: .regular)
+    if !family.isEmpty {
+        var traits: NSFontTraitMask = []
+        if bold { traits.insert(.boldFontMask) }
+        if italic { traits.insert(.italicFontMask) }
+        if let f = NSFontManager.shared.font(withFamily: family, traits: traits, weight: bold ? 9 : 5, size: fontSize) {
+            font = f
+        } else if let f = NSFontManager.shared.font(withFamily: family, traits: [], weight: bold ? 9 : 5, size: fontSize) {
+            font = f
+        }
+    }
+    if italic && !NSFontManager.shared.traits(of: font).contains(.italicFontMask) {
+        font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask)
+    }
+    // ฟอนต์ที่ไม่มีตัวเอียงจริง → เอียงด้วย obliqueness ให้เหมือน CSS (synthetic italic)
+    let needsOblique = italic && !NSFontManager.shared.traits(of: font).contains(.italicFontMask)
+
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.alignment = alignName == "left" ? .left : (alignName == "right" ? .right : .center)
+    paragraph.lineHeightMultiple = lineHeight / 1.2
+    var base: [NSAttributedString.Key: Any] = [.font: font, .paragraphStyle: paragraph, .kern: num("letterSpacing", 0)]
+    if needsOblique { base[.obliqueness] = 0.2 }
+
+    let bounds = NSAttributedString(string: text, attributes: base).boundingRect(
+        with: NSSize(width: CGFloat(width) * 0.88, height: CGFloat(height) * 0.9),
+        options: [.usesLineFragmentOrigin, .usesFontLeading]
+    )
+    let textW = ceil(bounds.width)
+    let textH = ceil(bounds.height)
+
+    let padX: CGFloat = bool("bgEnabled", false) || bool("boxBorderEnabled", false) ? num("bgPadding", 24) : 0
+    let padY: CGFloat = padX * 0.45
+    let boxW = textW + padX * 2
+    let boxH = textH + padY * 2
+
+    // CoreGraphics Y=0 อยู่ล่าง; posY ของ CSS บวก = ลง จึงต้องลบ
+    let centerX = CGFloat(width) / 2.0 + num("posX", 0)
+    let centerY = CGFloat(height) / 2.0 - num("posY", 0)
+    // เผื่อความกว้าง/สูงเล็กน้อย กันข้อความตัดบรรทัดเอง
+    let slackW: CGFloat = 12
+    return Layout(
+        text: text, fontSize: fontSize, font: font, base: base, textW: textW, textH: textH, center: NSPoint(x: centerX, y: centerY),
+        boxRect: NSRect(x: centerX - boxW / 2.0, y: centerY - boxH / 2.0, width: boxW, height: boxH),
+        textRect: NSRect(
+            x: centerX - textW / 2.0 - slackW / 2.0,
+            y: centerY - textH / 2.0 - fontSize * 0.25,
+            width: textW + slackW,
+            height: textH + fontSize * 0.5
+        )
+    )
+}
+
+/// บรรทัดของข้อความในกรอบนี้: ข้อความ กรอบ (นับจากมุมบนซ้ายของ textRect) และจุดเริ่มของเส้นฐาน
+/// ใช้ TextKit 2 เพราะวางบรรทัดตรงกับ draw(in:) แม้ตัวไทยมาจากฟอนต์สำรอง ส่วน NSLayoutManager คลาดแนวตั้งราว 12% ของขนาดฟอนต์
+func rows(of t: Layout) -> [(text: NSAttributedString, frame: NSRect, baseline: NSPoint)] {
+    let container = NSTextContainer(size: NSSize(width: t.textRect.width, height: 0))
+    container.lineFragmentPadding = 0
+    let content = NSTextContentStorage()
+    let lm = NSTextLayoutManager()
+    lm.textContainer = container
+    content.addTextLayoutManager(lm)
+    content.attributedString = NSAttributedString(string: t.text, attributes: t.base)
+    var out: [(text: NSAttributedString, frame: NSRect, baseline: NSPoint)] = []
+    lm.enumerateTextLayoutFragments(from: nil, options: .ensuresLayout) { block in
+        for line in block.textLineFragments {
+            let frame = line.typographicBounds.offsetBy(dx: block.layoutFragmentFrame.minX, dy: block.layoutFragmentFrame.minY)
+            out.append((line.attributedString.attributedSubstring(from: line.characterRange), frame, NSPoint(x: frame.minX + line.glyphOrigin.x, y: frame.minY + line.glyphOrigin.y)))
+        }
+        return true
+    }
+    return out
+}
+
+if measuring {
+    let styles = (try? JSONSerialization.jsonObject(with: FileHandle.standardInput.readDataToEndOfFile())) as? [[String: Any]] ?? []
+    let out = styles.map { s -> [String: Any] in
+        style = s
+        let t = layoutTitle()
+        let lines = rows(of: t)
+        // ขอบของตัวอักษรที่เห็นจริง ไม่รวมกล่อง เส้นขอบ และเงา
+        let ink = lines.reduce(NSRect.null) { sum, line in
+            let glyphs = CTLineGetBoundsWithOptions(CTLineCreateWithAttributedString(line.text), .useGlyphPathBounds)
+            return glyphs.width > 0 ? sum.union(glyphs.offsetBy(dx: t.textRect.minX + line.baseline.x, dy: t.textRect.maxY - line.baseline.y)) : sum
+        }
+        let seen = ink.isNull ? t.boxRect : ink
+        return [
+            "lines": lines.map { $0.text.string.trimmingCharacters(in: .whitespacesAndNewlines) },
+            "hidden": lines.filter { $0.frame.maxY > t.textRect.height + 1 }.count, // บรรทัดที่เลยกรอบ จึงไม่ถูกวาด
+            // พิกเซลจากมุมบนซ้ายของจอ
+            "left": seen.minX, "right": seen.maxX, "top": CGFloat(height) - seen.maxY, "bottom": CGFloat(height) - seen.minY,
+        ]
+    }
+    FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: out))
+    exit(0)
+}
+
+let outPath = args[1]
+style = ((try? JSONSerialization.jsonObject(with: (try? Data(contentsOf: URL(fileURLWithPath: args[4]))) ?? Data())) as? [String: Any]) ?? [:]
+let title = layoutTitle()
+// ข้อความที่ยาวเกินบรรทัด: ขึ้นบรรทัดใหม่ให้เองตามที่วัด ถ้าปล่อยให้ draw(in:) ตัด มันดันคำก่อนหน้าลงไปเป็นเพื่อนคำสุดท้าย จึงไม่ตรงกับจอพรีวิว
+let lines = rows(of: title).map { $0.text.string.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression) }
+let text = lines.count > title.text.components(separatedBy: "\n").count ? lines.joined(separator: "\n") : title.text
+let fontSize = title.fontSize
+let font = title.font
+let (textW, textH) = (title.textW, title.textH)
+let (centerX, centerY) = (title.center.x, title.center.y)
+let boxRect = title.boxRect
+let textRect = title.textRect
 let opacity = max(0, min(1, num("opacity", 1)))
-let posX = num("posX", 0)
-let posY = num("posY", 0)
-let bold = str("fontWeight", "bold") == "bold"
-let italic = bool("italic", false)
-let family = str("fontFamily", "")
-let alignName = str("align", "center")
-let letterSpacing = num("letterSpacing", 0)
-let lineHeight = max(0.6, num("lineHeight", 1.25))
+let radius = min(num("bgRadius", 8), min(boxRect.width, boxRect.height) / 2)
+
+func attrs(_ extra: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
+    title.base.merging(extra) { $1 }
+}
 
 let gradientEnabled = bool("gradientEnabled", false)
 let strokeEnabled = bool("strokeEnabled", false)
@@ -79,24 +205,6 @@ let shadowEnabled = bool("shadowEnabled", true)
 let bgEnabled = bool("bgEnabled", false)
 let boxBorderEnabled = bool("boxBorderEnabled", false)
 let boxBorderWidth = max(0, num("boxBorderWidth", 4))
-
-// ---- Font ----
-var font: NSFont = bold ? NSFont.systemFont(ofSize: fontSize, weight: .bold) : NSFont.systemFont(ofSize: fontSize, weight: .regular)
-if !family.isEmpty {
-    var traits: NSFontTraitMask = []
-    if bold { traits.insert(.boldFontMask) }
-    if italic { traits.insert(.italicFontMask) }
-    if let f = NSFontManager.shared.font(withFamily: family, traits: traits, weight: bold ? 9 : 5, size: fontSize) {
-        font = f
-    } else if let f = NSFontManager.shared.font(withFamily: family, traits: [], weight: bold ? 9 : 5, size: fontSize) {
-        font = f
-    }
-}
-if italic && !NSFontManager.shared.traits(of: font).contains(.italicFontMask) {
-    font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask)
-}
-// ฟอนต์ที่ไม่มีตัวเอียงจริง → เอียงด้วย obliqueness ให้เหมือน CSS (synthetic italic)
-let needsOblique = italic && !NSFontManager.shared.traits(of: font).contains(.italicFontMask)
 
 // ---- Bitmap ----
 guard let rep = NSBitmapImageRep(
@@ -118,38 +226,6 @@ let cg = ctx.cgContext
 NSColor.clear.setFill()
 NSRect(x: 0, y: 0, width: width, height: height).fill()
 
-let paragraph = NSMutableParagraphStyle()
-paragraph.alignment = alignName == "left" ? .left : (alignName == "right" ? .right : .center)
-paragraph.lineHeightMultiple = lineHeight / 1.2
-
-func attrs(_ extra: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
-    var a: [NSAttributedString.Key: Any] = [.font: font, .paragraphStyle: paragraph, .kern: letterSpacing]
-    if needsOblique { a[.obliqueness] = 0.2 }
-    for (k, v) in extra { a[k] = v }
-    return a
-}
-
-let measureStr = NSAttributedString(string: text, attributes: attrs([:]))
-let maxW = CGFloat(width) * 0.88
-let bounds = measureStr.boundingRect(
-    with: NSSize(width: maxW, height: CGFloat(height) * 0.9),
-    options: [.usesLineFragmentOrigin, .usesFontLeading]
-)
-let textW = ceil(bounds.width)
-let textH = ceil(bounds.height)
-
-let boxed = bgEnabled || boxBorderEnabled
-let padX: CGFloat = boxed ? num("bgPadding", 24) : 0
-let padY: CGFloat = padX * 0.45
-let boxW = textW + padX * 2
-let boxH = textH + padY * 2
-
-// CoreGraphics Y=0 อยู่ล่าง; posY ของ CSS บวก = ลง จึงต้องลบ
-let centerX = CGFloat(width) / 2.0 + posX
-let centerY = CGFloat(height) / 2.0 - posY
-let boxRect = NSRect(x: centerX - boxW / 2.0, y: centerY - boxH / 2.0, width: boxW, height: boxH)
-let radius = min(num("bgRadius", 8), min(boxW, boxH) / 2)
-
 cg.setAlpha(opacity)
 
 if bgEnabled {
@@ -166,15 +242,6 @@ if boxBorderEnabled && boxBorderWidth > 0 {
     colorFromHex(str("boxBorderColor", "#ffffff")).setStroke()
     path.stroke()
 }
-
-// เผื่อความกว้าง/สูงเล็กน้อย กันข้อความตัดบรรทัดเอง
-let slackW: CGFloat = 12
-let textRect = NSRect(
-    x: centerX - textW / 2.0 - slackW / 2.0,
-    y: centerY - textH / 2.0 - fontSize * 0.25,
-    width: textW + slackW,
-    height: textH + fontSize * 0.5
-)
 
 // ---- Text: เงา → เส้นขอบ (ชั้นล่าง) → สีตัวอักษร/ไล่สี (ชั้นบน) ----
 cg.saveGState()

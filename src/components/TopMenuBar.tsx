@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { ProjectData, SequenceSettings } from '../types/editor';
 import { ExportJobState } from './ExportModal';
+import { countProblems, worstLevel } from '../utils/exportCheck';
 
 interface TopMenuBarProps {
   sequence: SequenceSettings;
@@ -426,8 +427,16 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
                 Export เสร็จสมบูรณ์: <b>{exportFileName}</b>
               </span>
               <span className="export-top-bar-meta">({exportJob.elapsedSec}s)</span>
+              {exportJob.check && !exportJob.check.error && (
+                <span className={`export-top-bar-check ${worstLevel(exportJob.check.problems)}`}>
+                  {exportJob.check.running ? 'กำลังตรวจทั้งไฟล์…' : countProblems(exportJob.check.problems ?? []) || 'ตรวจทั้งไฟล์แล้ว ไม่พบปัญหา'}
+                </span>
+              )}
             </div>
             <div className="export-top-bar-actions">
+              <button className="btn" style={{ padding: '2px 8px', fontSize: 10.5 }} onClick={onOpenExport}>
+                รายละเอียด
+              </button>
               <button
                 className="btn btn-primary"
                 style={{ padding: '2px 8px', fontSize: 10.5 }}

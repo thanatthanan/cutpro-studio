@@ -637,7 +637,9 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                         data-safe-text={clip.id}
                         style={{
                           ...textBoxCss(rts, scaleFactorY),
+                          // Export จำกัดความกว้างที่ตัวอักษร แล้วบวกขอบกล่องข้างนอก บรรทัดจึงตัดที่เดียวกัน
                           maxWidth: '88%',
+                          boxSizing: 'content-box',
                           pointerEvents: 'auto',
                           cursor: 'move',
                           outline: unsafeTextIds.includes(clip.id)
