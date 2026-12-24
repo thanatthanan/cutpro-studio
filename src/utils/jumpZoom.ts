@@ -108,7 +108,7 @@ export function applyJumpZoom(
         const wantZoom: boolean = continues ? !prevZoomed : false;
         const kf = c.keyframes;
         const animated = !!(kf?.scale?.length || kf?.posX?.length || kf?.posY?.length);
-        if (wantZoom && inScope(c) && !animated && c.aiTag !== 'ai') {
+        if (wantZoom && inScope(c) && !animated) {
           next.set(c.id, applyPunch(c, opts, seqHeight));
           zoomed += 1;
         }

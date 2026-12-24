@@ -1,0 +1,4 @@
+#!/bin/sh
+# คำสั่งสำหรับแชตที่ช่วยตัดคลิป: ค้นช็อต ดูภาพ อ่านบทพูด ตรวจไฟล์โปรเจกต์ (วิธีใช้อยู่ใน CLAUDE.md)
+PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin"
+exec node "$(dirname "$0")/server/chat.mjs" "$@"

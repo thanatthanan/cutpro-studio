@@ -32,6 +32,7 @@ const DESCRIBE =
   'If a car is plugged in or beside an EV charger or a fuel pump, say so.';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const r1 = (x) => Math.round(x * 10) / 10;
 const readJson = (file, fallback) => {
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -273,6 +274,7 @@ export function createShots({ cacheDir, rawDir, phoneDir, busy, ai, away = secon
       face: f.face ?? 0,
       labels: Object.fromEntries(f.labels),
       read: f.text ? loose(f.text.join(' ')) : '',
+      text: f.text?.join(' · ') ?? '',
       print: f.print ? new Int8Array(Buffer.from(f.print, 'base64')) : null,
       own: f.says,
     }));
@@ -294,6 +296,7 @@ export function createShots({ cacheDir, rawDir, phoneDir, busy, ai, away = secon
     index = null;
   };
   const newestFirst = (a, b) => (a.date === b.date ? a.name.localeCompare(b.name) : a.date < b.date ? 1 : -1);
+  const oldestFirst = (a, b) => (a.date === b.date ? a.name.localeCompare(b.name) : a.date < b.date ? -1 : 1);
 
   // งานที่ล้มเหลวซ้ำ: ข้ามไปก่อน ลองใหม่เมื่อเปิดแอปครั้งหน้า
   const failures = new Map();
@@ -443,6 +446,8 @@ export function createShots({ cacheDir, rawDir, phoneDir, busy, ai, away = secon
       height: c.height,
       duration: c.duration,
       frame: frame.i,
+      t: frame.t,
+      says: frame.says ?? '',
       times: c.frames.map((f) => f.t),
       ...rangeFor(frame, length),
       word: word ?? null,
@@ -508,6 +513,46 @@ export function createShots({ cacheDir, rawDir, phoneDir, busy, ai, away = secon
       }
       if (Object.keys(options.extra).length) found = getIndex().search(words, options);
       return { shots: found.shots.map((s) => answer(s, length)), unknown: found.unknown, place: found.place };
+    },
+
+    /**
+     * ไล่ดูทั้งทริป โฟลเดอร์ หรือคลิปเดียว: ทุกคลิปเรียงตามเวลาถ่าย แบ่งเป็นฉาก คลิปละไม่เกิน perClip ฉาก
+     * where = คำในชื่อทริปหรือวันที่ หรือที่อยู่ของโฟลเดอร์/ไฟล์ · ว่างหรือไม่พบ = ได้รายชื่อทริปทั้งหมดแทน
+     */
+    async browse({ where = '', perClip = 6 } = {}) {
+      await load();
+      const all = getIndex().clips;
+      const text = String(where).normalize('NFC').trim().replace(/(.)\/$/, '$1');
+      const inside = (file) => file === text || file.startsWith(`${text}/`);
+      const hits = !text ? [] : all.filter((c) => (text.startsWith('/') ? inside(c.path.normalize('NFC')) : loose(c.trip).includes(loose(text)))).sort(oldestFirst);
+      if (!hits.length) {
+        const trips = new Map();
+        for (const c of all) {
+          const t = trips.get(c.trip) ?? { trip: c.trip, clips: 0, seconds: 0 };
+          trips.set(c.trip, { ...t, clips: t.clips + 1, seconds: Math.round(t.seconds + c.duration) });
+        }
+        const day = ({ trip }) => /20\d\d-\d\d(-\d\d)?/.exec(trip)?.[0] ?? '';
+        return { clips: [], trips: [...trips.values()].sort((a, b) => (day(a) < day(b) ? 1 : -1)) };
+      }
+      return {
+        clips: hits.map((c) => ({
+          key: c.key,
+          path: c.path,
+          name: c.name,
+          trip: c.trip,
+          width: c.width,
+          height: c.height,
+          duration: c.duration,
+          scenes: scenes(c.frames, perClip).map(({ from, to, best }) => ({
+            frame: best,
+            t: c.frames[best].t,
+            from: from ? r1((c.frames[from - 1].t + c.frames[from].t) / 2) : 0,
+            to: to + 1 < c.frames.length ? r1((c.frames[to].t + c.frames[to + 1].t) / 2) : r1(c.duration),
+            says: c.frames[best].says ?? '',
+            text: c.frames[best].text,
+          })),
+        })),
+      };
     },
 
     /**

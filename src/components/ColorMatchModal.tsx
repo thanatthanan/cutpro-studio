@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { X, Palette, RotateCcw } from 'lucide-react';
 import { ClipEffects, MediaAsset, TimelineClip } from '../types/editor';
 import { COLOR_FIELDS } from '../utils/colorMatrix';
+import { addedByAi } from '../utils/transcript';
 
 interface ColorMatchModalProps {
   clips: TimelineClip[];
@@ -33,7 +34,7 @@ export const ColorMatchModal: React.FC<ColorMatchModalProps> = ({
   onReferenceUsed,
 }) => {
   const videoClips = clips
-    .filter((c) => (c.type === 'video' || c.type === 'image') && assets[c.assetId] && c.aiTag !== 'ai')
+    .filter((c) => (c.type === 'video' || c.type === 'image') && assets[c.assetId] && !addedByAi(c, assets[c.assetId]))
     .sort((a, b) => a.trackId.localeCompare(b.trackId) || a.startTime - b.startTime);
 
   const initialRef =

@@ -669,7 +669,8 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                 ? `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}_r=${mediaReloadKey}`
                 : baseUrl;
 
-            if (clip.type === 'image') {
+            // ดูจากไฟล์ ไม่ใช่ชนิดของคลิป: โปรเจกต์ที่สคริปต์เขียนมักใส่รูปภาพเป็นคลิป video
+            if (asset.mediaType === 'image') {
               return (
                 <React.Fragment key={`${clip.id}_${mediaReloadKey}`}>
                   <img

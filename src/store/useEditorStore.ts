@@ -28,6 +28,7 @@ import { SrtCue } from '../utils/srt';
 import { SubtitleLook, lookOf, subtitleTrack, textClip } from '../utils/subtitles';
 import { planProjectInsert } from '../utils/insertProject';
 import { withNewPaths } from '../utils/relink';
+import { addedByAi } from '../utils/transcript';
 import { changedSinceOpened, getAutosaveId, getTabProjectPath, getTabProjectVersion, restoreTabProject, saveTabProject } from '../utils/tabStorage';
 
 const COLOR_EFFECT_KEYS: (keyof ClipEffects)[] = [
@@ -1191,7 +1192,7 @@ export function useEditorStore() {
         if (c.type !== 'video' && c.type !== 'image') return false;
         if (ids ? !ids.has(c.id) : false) return false;
         if (bgTrack && c.trackId === bgTrack.id) return false;
-        if (lockedTrackIds.has(c.trackId) || c.aiTag === 'ai' || hasBg(c)) return false;
+        if (lockedTrackIds.has(c.trackId) || addedByAi(c, assets[c.assetId]) || hasBg(c)) return false;
         const f = fillFactor(assets[c.assetId], sequence);
         const coverScale = 100 * f;
         if (f <= 1.01 || c.effects.scale >= coverScale - 1) {

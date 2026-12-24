@@ -1,0 +1,810 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CutPro Studio · ฟีเจอร์ทุกเวอร์ชันและแผนพัฒนาต่อ</title>
+<!--
+  วิธีอัปเดตไฟล์นี้เมื่อออกเวอร์ชันใหม่
+  1) เพิ่ม <article class="version"> บนสุดของช่วงล่าสุด: id="v1-18-0" และ data-areas เลือกจาก edit text audio auto files
+     แถบภาพรวมสร้างจากรายการเหล่านี้เอง ไม่ต้องแก้แยก
+  2) ปรับตาราง "ตอนนี้ทำอะไรได้บ้าง" และลบข้อจำกัดที่แก้ไปแล้ว
+  3) ข้อในแผนที่ทำเสร็จแล้ว ย่อเหลือบรรทัดเดียวพร้อมเลขเวอร์ชัน อย่าเปลี่ยนเลขข้อ เพราะผู้ใช้สั่งงานด้วยเลขนี้
+  4) แก้เลขเวอร์ชัน จำนวนเวอร์ชัน และวันที่ด้านบน
+  ต้นทางของประวัติคือ CHANGELOG ใน src/version.ts
+  repo นี้เปิดสาธารณะ อย่าใส่ตัวเลขของช่อง ที่อยู่เครือข่าย หรือลิงก์ส่วนตัวในไฟล์นี้
+-->
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --well: #f3f5f8;
+  --line: #d9dee4;
+  --line-soft: #e9ecf0;
+  --ink: #1a1c1f;
+  --ink-2: #50565f;
+  --ink-3: #68707a;
+  --link: #1a62a6;
+  --mark: #2d8ceb;
+  --empty: #dfe4ea;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #161616;
+    --well: #1f1f1f;
+    --line: #383838;
+    --line-soft: #292929;
+    --ink: #e8e8e8;
+    --ink-2: #b3b3b3;
+    --ink-3: #949494;
+    --link: #79b8f6;
+    --mark: #3f97ee;
+    --empty: #333333;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 16px/1.75 "Sukhumvit Set", system-ui, -apple-system, "Noto Sans Thai", "Leelawadee UI", Thonburi, sans-serif;
+}
+a { color: var(--link); text-underline-offset: 0.18em; text-decoration-thickness: 1px; }
+a:focus-visible, .strip-scroll:focus-visible { outline: 2px solid var(--mark); outline-offset: 2px; border-radius: 3px; }
+code { font: 0.875em/1.5 ui-monospace, "SF Mono", Menlo, monospace; background: var(--well); padding: 0.1em 0.35em; border-radius: 4px; overflow-wrap: anywhere; }
+p, ul, dl, table { margin: 0; }
+p, li, dd { text-wrap: pretty; }
+h1, h2, h3, h4 { margin: 0; line-height: 1.4; text-wrap: balance; }
+h1 { font-size: 2.125rem; font-weight: 700; }
+h2 { font-size: 1.625rem; font-weight: 700; }
+h3 { font-size: 1.1875rem; font-weight: 700; }
+h4 { font-size: 1.0625rem; font-weight: 600; }
+.skip { position: absolute; left: -999px; }
+.skip:focus { left: 16px; top: 12px; background: var(--bg); padding: 4px 10px; z-index: 2; }
+
+.page { max-width: 1184px; margin: 0 auto; padding: 0 32px 96px; display: grid; grid-template-columns: 196px minmax(0, 1fr); column-gap: 64px; }
+.side { position: sticky; top: 0; align-self: start; max-height: 100vh; overflow-y: auto; padding: 56px 0 32px; font-size: 0.9375rem; line-height: 1.5; }
+.side ul { list-style: none; padding: 0; }
+.side > ul > li + li { margin-top: 14px; }
+.side a { color: var(--ink-2); text-decoration: none; }
+.side a:hover { color: var(--link); text-decoration: underline; }
+.side > ul > li > a { font-weight: 600; }
+.side a[aria-current] { color: var(--link); }
+.side ul ul { margin-top: 4px; font-size: 0.875rem; }
+.side ul ul li { margin-top: 3px; }
+main { min-width: 0; }
+.prose { max-width: 42rem; }
+
+header { padding-top: 52px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 600; margin-bottom: 14px; }
+.brand svg { width: 30px; height: 30px; display: block; }
+.asof { color: var(--ink-3); margin-top: 6px; }
+header .prose { margin-top: 20px; }
+header .prose + .prose { margin-top: 12px; }
+
+section.top { margin-top: 72px; padding-top: 32px; border-top: 1px solid var(--line); scroll-margin-top: 0; }
+section.top > .prose { margin-top: 10px; color: var(--ink-2); }
+
+/* ตารางความสามารถ */
+.now { width: 100%; border-collapse: collapse; margin-top: 4px; }
+.now thead th { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.now th, .now td { text-align: left; vertical-align: top; padding: 11px 20px 11px 0; border-bottom: 1px solid var(--line-soft); font-weight: 400; }
+.now .group th { padding-top: 34px; padding-bottom: 8px; font-size: 1.1875rem; font-weight: 700; border-bottom-color: var(--line); }
+.now tbody th[scope="row"] { width: 56%; }
+.now strong { display: block; font-weight: 600; }
+.now th span { color: var(--ink-2); }
+.now td { font-size: 0.9375rem; color: var(--ink-2); }
+.now td:last-child { padding-right: 0; width: 15%; font-variant-numeric: tabular-nums; }
+.now td a { display: inline-block; margin-right: 8px; }
+
+/* แถบภาพรวมเวอร์ชัน */
+.strip { margin-top: 28px; background: var(--well); border-radius: 8px; padding: 14px 16px 12px; }
+.strip-scroll { overflow-x: auto; }
+.strip table { border-collapse: separate; border-spacing: 0; font-size: 0.75rem; line-height: 1.3; }
+.strip th, .strip td { padding: 0; font-weight: 400; color: var(--ink-3); text-align: center; }
+.strip tbody th, .strip .corner { position: sticky; left: 0; z-index: 1; background: var(--well); text-align: left; min-width: 124px; padding-right: 10px; white-space: nowrap; color: var(--ink-2); font-size: 0.8125rem; }
+.strip .names th { text-align: left; padding: 0 0 6px 4px; white-space: nowrap; color: var(--ink-2); }
+.strip .first { padding-left: 6px; }
+.strip .numbers a { display: block; min-width: 27px; padding: 4px 0; color: var(--ink-2); text-decoration: none; font-variant-numeric: tabular-nums; }
+.strip .numbers a:hover { color: var(--link); text-decoration: underline; }
+.strip td a, .strip td i { display: block; width: 27px; height: 24px; padding: 5px 2px; }
+.strip td a::before { content: ""; display: block; height: 14px; border-radius: 3px; background: var(--mark); }
+.strip td i::before { content: ""; display: block; height: 2px; margin-top: 6px; background: var(--empty); }
+.strip td a:hover::before { box-shadow: 0 0 0 2px var(--well), 0 0 0 3.5px var(--mark); }
+.strip-read { margin-top: 8px; font-size: 0.875rem; color: var(--ink-2); min-height: 1.75em; }
+
+/* รายการทีละเวอร์ชัน และแผน ใช้คอลัมน์ซ้ายเดียวกัน */
+.phase, .round { margin-top: 48px; scroll-margin-top: 24px; }
+.range { color: var(--ink-3); margin-top: 2px; font-size: 0.9375rem; }
+.version, .item { display: grid; grid-template-columns: 104px minmax(0, 1fr); column-gap: 20px; padding: 20px 0; border-top: 1px solid var(--line-soft); }
+.phase .version:first-of-type, .round .item:first-of-type { border-top-color: var(--line); margin-top: 14px; }
+.version { scroll-margin-top: 12px; }
+.version:target { background: linear-gradient(90deg, var(--well), var(--well)) -12px 0 / calc(100% + 12px) 100% no-repeat; box-shadow: -12px 0 0 var(--well), 12px 0 0 var(--well); }
+.index { font-variant-numeric: tabular-nums; }
+.number { font-size: 1.0625rem; font-weight: 700; line-height: 1.5; color: var(--ink); text-decoration: none; }
+a.number:hover { color: var(--link); text-decoration: underline; }
+.index small { display: block; font-size: 0.875rem; line-height: 1.5; color: var(--ink-3); }
+.version ul, .plain { margin-top: 6px; padding-left: 1.15em; max-width: 42rem; }
+.version li::marker, .plain li::marker { color: var(--ink-3); }
+.version li + li { margin-top: 3px; }
+.plain li + li { margin-top: 8px; }
+
+/* แผน */
+.found { width: 100%; border-collapse: collapse; margin-top: 18px; }
+.found th, .found td { text-align: left; vertical-align: top; padding: 11px 24px 11px 0; border-bottom: 1px solid var(--line-soft); }
+.found thead th { font-size: 0.875rem; font-weight: 600; color: var(--ink-3); border-bottom-color: var(--line); padding-top: 0; }
+.found td:first-child { width: 64%; }
+.found td:last-child, .found th:last-child { padding-right: 0; }
+.sub { margin-top: 48px; scroll-margin-top: 24px; }
+.sub + .prose, .sub + .plain { margin-top: 8px; }
+.bars { width: 100%; max-width: 34rem; border-collapse: collapse; margin-top: 28px; font-size: 0.9375rem; line-height: 1.4; }
+.bars caption { text-align: left; font-weight: 600; padding-bottom: 8px; }
+.bars caption span { display: block; font-weight: 400; font-size: 0.875rem; color: var(--ink-3); }
+.bars th { text-align: left; font-weight: 400; color: var(--ink-2); padding: 5px 16px 5px 0; white-space: nowrap; width: 1%; }
+.bars td { padding: 5px 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bars i { display: inline-block; vertical-align: -2px; height: 14px; width: calc((100% - 2.5rem) * var(--v) / 13); margin-right: 8px; background: var(--mark); border-radius: 0 4px 4px 0; }
+.item .number { font-size: 1.5rem; line-height: 1.25; }
+.item dl { margin-top: 6px; display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); gap: 6px 12px; max-width: 46rem; }
+.item dt { color: var(--ink-3); font-size: 0.9375rem; line-height: 1.86; }
+.item dd, .sizes dd { margin: 0; }
+.sizes { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 10px 40px; font-size: 0.9375rem; }
+.sizes div { max-width: 17rem; }
+.sizes dt { font-weight: 600; }
+.sizes dd { color: var(--ink-2); }
+.care { width: 100%; border-collapse: collapse; margin-top: 12px; }
+.care th, .care td { text-align: left; vertical-align: top; padding: 11px 20px 11px 0; border-bottom: 1px solid var(--line-soft); }
+.care tr:first-child > * { border-top: 1px solid var(--line); }
+.care th { font-weight: 600; width: 32%; }
+.care td:last-child { width: 4.5rem; padding-right: 0; color: var(--ink-3); font-size: 0.9375rem; white-space: nowrap; }
+.choice { margin-top: 20px; max-width: 46rem; }
+.choice p { margin-top: 2px; }
+footer { margin-top: 72px; padding-top: 20px; border-top: 1px solid var(--line); color: var(--ink-3); font-size: 0.9375rem; }
+
+@media (max-width: 1020px) {
+  .page { display: block; padding: 0 24px 72px; }
+  .side { position: static; max-height: none; padding: 28px 0 0; }
+  .side > ul { display: flex; flex-wrap: wrap; gap: 4px 20px; }
+  .side > ul > li + li { margin-top: 0; }
+  .side ul ul { display: none; }
+  header { padding-top: 32px; }
+}
+@media (max-width: 640px) {
+  .page { padding: 0 18px 64px; }
+  h1 { font-size: 1.75rem; }
+  h2 { font-size: 1.4375rem; }
+  section.top { margin-top: 56px; }
+  .now, .now tbody, .now tr, .now th, .now td, .found, .found tbody, .found tr, .found td, .care, .care tbody, .care tr, .care th, .care td { display: block; width: auto !important; }
+  .now tr:not(.group), .found tbody tr, .care tr { padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
+  .now th[scope="row"], .now td, .found td, .care th, .care td { padding: 0; border: 0; }
+  .now td { font-size: 0.9375rem; }
+  .found thead { display: none; }
+  .found td:last-child { color: var(--ink-2); margin-top: 2px; }
+  .found td:last-child::before { content: "→ "; }
+  .care tr:first-child > * { border-top: 0; }
+  .version, .item { grid-template-columns: minmax(0, 1fr); row-gap: 4px; }
+  .index { display: flex; align-items: baseline; gap: 10px; }
+  .item dl { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .item dd + dt { margin-top: 8px; }
+}
+@media print {
+  .side, .strip, .skip { display: none; }
+  .page { display: block; max-width: none; padding: 0; }
+  body { font-size: 11pt; }
+  .version, .item, .now tr, .found tr, .care tr, .choice { break-inside: avoid; }
+  h2, h3 { break-after: avoid; }
+  a { color: inherit; text-decoration: none; }
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">ข้ามไปที่เนื้อหา</a>
+<div class="page">
+
+<nav class="side" aria-label="สารบัญ">
+  <ul>
+    <li><a href="#now">ตอนนี้ทำอะไรได้บ้าง</a></li>
+    <li><a href="#versions">สรุปทีละเวอร์ชัน</a>
+      <ul>
+        <li><a href="#phase-4">คำพูด Shorts หาช็อต</a></li>
+        <li><a href="#phase-3">งานไม่หาย ไม่ทับกัน</a></li>
+        <li><a href="#phase-2">เครื่องมือ AI ภาพ เสียง</a></li>
+        <li><a href="#phase-1">ฐานโปรแกรมตัดต่อ</a></li>
+      </ul>
+    </li>
+    <li><a href="#plan">แผนพัฒนาต่อ</a>
+      <ul>
+        <li><a href="#order">ลำดับที่แนะนำ</a></li>
+        <li><a href="#care">งานดูแลระบบ</a></li>
+        <li><a href="#later">ยังไม่แนะนำให้ทำ</a></li>
+        <li><a href="#decide">เรื่องที่ต้องตัดสินใจ</a></li>
+      </ul>
+    </li>
+    <li><a href="#limits">ข้อจำกัดตอนนี้</a></li>
+  </ul>
+</nav>
+
+<main id="main">
+<header>
+  <div class="brand">
+    <svg viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2d8ceb"/><stop offset="1" stop-color="#7c3aed"/></linearGradient></defs><rect width="64" height="64" rx="14" fill="url(#g)"/><g fill="#fff" fill-opacity="0.35"><rect x="8" y="10" width="6" height="6" rx="1.5"/><rect x="8" y="29" width="6" height="6" rx="1.5"/><rect x="8" y="48" width="6" height="6" rx="1.5"/><rect x="50" y="10" width="6" height="6" rx="1.5"/><rect x="50" y="29" width="6" height="6" rx="1.5"/><rect x="50" y="48" width="6" height="6" rx="1.5"/></g><path d="M25 18.5v27a2 2 0 0 0 3.05 1.7l21.6-13.5a2 2 0 0 0 0-3.4L28.05 16.8A2 2 0 0 0 25 18.5z" fill="#fff"/></svg>
+    CutPro Studio
+  </div>
+  <h1>ฟีเจอร์ทุกเวอร์ชัน และแผนพัฒนาต่อ</h1>
+  <p class="asof">เวอร์ชันล่าสุด 1.17.1 · ข้อมูล ณ 24 ธันวาคม 2026</p>
+  <p class="prose">CutPro Studio คือโปรแกรมตัดต่อที่ทำงานในเครื่อง Mac ของคุณ ต่อกับฟุตเทจและคลังเพลงบน NAS ตั้งแต่ 27 พฤศจิกายนออกมาแล้ว 26 เวอร์ชัน ไฟล์นี้รวมไว้ว่าตอนนี้ทำอะไรได้ แต่ละเวอร์ชันเพิ่มหรือแก้อะไร และควรทำอะไรต่อ</p>
+  <p class="prose">งานที่แนะนำให้ทำถัดไปมีสองข้อ คือ<a href="#plan-2">ตรวจคลิปให้ก่อนและหลัง Export</a> และ<a href="#plan-3">บันทึกเป็นเวอร์ชันใหม่ในปุ่มเดียว</a> จากนั้นจึงทำ<a href="#plan-4">ระบบร่างคลิปจากฟุตเทจทริป</a></p>
+</header>
+
+<section class="top" id="now">
+  <h2>ตอนนี้ทำอะไรได้บ้าง</h2>
+  <p class="prose">เรียงตามลำดับการทำงาน เลขท้ายแถวคือเวอร์ชันที่เพิ่มหรือปรับเรื่องนั้น กดเพื่อดูรายละเอียดได้</p>
+  <table class="now">
+    <thead><tr><th scope="col">ความสามารถ</th><th scope="col">เปิดจาก</th><th scope="col">เวอร์ชัน</th></tr></thead>
+
+    <tbody>
+      <tr class="group"><th colspan="3" scope="rowgroup">เริ่มงานและจัดการไฟล์</th></tr>
+      <tr><th scope="row"><strong>นำเข้าไฟล์จาก Mac หรือ NAS</strong> <span>ใช้ไฟล์จากที่เดิมโดยไม่ก๊อปปี้ และจำโฟลเดอร์ล่าสุดแยกตามงาน</span></th><td>ปุ่ม Import</td><td><a href="#v1-14-0">1.14.0</a></td></tr>
+      <tr><th scope="row"><strong>คลังเพลง SFX และกราฟิก</strong> <span>แยกเพลงตามแนว แยก SFX ตามเรื่อง ค้นด้วยคำไทยได้</span></th><td>แท็บ NAS Assets</td><td><a href="#v1-13-0">1.13.0</a></td></tr>
+      <tr><th scope="row"><strong>แทรกโปรเจกต์สำเร็จรูป</strong> <span>ดึงทุกชิ้นจากอีกโปรเจกต์มาลงที่หัวอ่าน แล้วแก้ต่อได้</span></th><td>NAS Assets › แทรก หรือลากไฟล์ .json เข้าช่อง Project</td><td><a href="#v1-8-0">1.8.0</a><a href="#v1-8-2">1.8.2</a></td></tr>
+      <tr><th scope="row"><strong>เปิดหลายงานพร้อมกัน</strong> <span>แท็บละงาน โหลดหน้าใหม่แล้วไม่สลับกัน</span></th><td>เปิดแท็บเบราว์เซอร์เพิ่ม</td><td><a href="#v1-8-3">1.8.3</a></td></tr>
+      <tr><th scope="row"><strong>กู้คืนงานที่ยังไม่ได้เซฟ</strong> <span>บันทึกอัตโนมัติแยกทีละแท็บ</span></th><td>ปุ่มสีส้ม “กู้คืนงาน” ข้างปุ่ม Open</td><td><a href="#v1-10-0">1.10.0</a><a href="#v1-10-1">1.10.1</a></td></tr>
+      <tr><th scope="row"><strong>หาไฟล์สื่อที่ย้ายที่</strong> <span>ค้นต้นฉบับบน NAS แล้วลิงก์ให้</span></th><td>ทำเองตอนเปิดโปรเจกต์</td><td><a href="#v1-10-0">1.10.0</a></td></tr>
+      <tr><th scope="row"><strong>กันเซฟทับงานที่ถูกแก้จากที่อื่น</strong> <span>ให้เลือก Save As เซฟทับ หรือยกเลิก</span></th><td>เตือนเองตอนกด ⌘S</td><td><a href="#v1-9-0">1.9.0</a></td></tr>
+      <tr><th scope="row"><strong>Proxy 720p</strong> <span>ไฟล์เล็กในเครื่อง ช่วยให้เล่นฟุตเทจใหญ่ได้ลื่นขึ้น</span></th><td>ปุ่ม “สร้าง Proxy” บนแถบด้านบน</td><td><a href="#v1-1-0">1.1.0</a></td></tr>
+    </tbody>
+
+    <tbody>
+      <tr class="group"><th colspan="3" scope="rowgroup">ตัดต่อบนไทม์ไลน์</th></tr>
+      <tr><th scope="row"><strong>ตัดต่อหลายแทร็ก</strong> <span>คีย์ลัดแบบ Premiere ใช้ได้ตอนแป้นพิมพ์เป็นภาษาไทย</span></th><td>กด ? เพื่อดูคีย์ลัดทั้งหมด</td><td><a href="#v1-0-0">1.0.0</a><a href="#v1-10-0">1.10.0</a></td></tr>
+      <tr><th scope="row"><strong>Keyframe และ Transition</strong> <span>เปลี่ยนความดังหรือความทึบตามเวลา และจางเข้าออกระหว่างคลิป</span></th><td>Effect Controls</td><td><a href="#v1-1-0">1.1.0</a></td></tr>
+      <tr><th scope="row"><strong>เลือกช่วงก่อนวางลงไทม์ไลน์</strong> <span>ตั้งจุดเริ่มและจุดจบของฟุตเทจ แล้วแทรกหรือวางทับ</span></th><td>ดับเบิลคลิกไฟล์ใน Project เพื่อเปิดแท็บ Source</td><td><a href="#v1-3-0">1.3.0</a></td></tr>
+      <tr><th scope="row"><strong>Freeze Frame</strong> <span>ภาพค้าง 2 วินาทีที่หัวอ่าน</span></th><td>⇧F</td><td><a href="#v1-4-0">1.4.0</a></td></tr>
+    </tbody>
+
+    <tbody>
+      <tr class="group"><th colspan="3" scope="rowgroup">ให้แอปช่วยตัด</th></tr>
+      <tr><th scope="row"><strong>ทำ Shorts จากคลิปยาว</strong> <span>เลือกหัวข้อหรือประโยค ได้โปรเจกต์ 9:16 พร้อมซับ พาดหัว เพลง และปุ่ม Subscribe</span></th><td>แท็บบทพูด › ทำ Shorts</td><td><a href="#v1-12-0">1.12.0</a><a href="#v1-16-1">1.16.1</a></td></tr>
+      <tr><th scope="row"><strong>Auto Draft คลิปรีวิว 9:16</strong> <span>AI ในเครื่องเลือกช็อต แล้วใส่พาดหัว SFX และเพลงให้</span></th><td>เมนู AI Local</td><td><a href="#v1-3-0">1.3.0</a><a href="#v1-10-0">1.10.0</a></td></tr>
+      <tr><th scope="row"><strong>ตกแต่งไทม์ไลน์</strong> <span>เติมเพลง พาดหัว ข้อความปิดท้าย และ SFX ให้งานที่ตัดเองแล้ว</span></th><td>เมนู AI Local</td><td><a href="#v1-3-0">1.3.0</a><a href="#v1-10-0">1.10.0</a><a href="#v1-17-0">1.17.0</a></td></tr>
+      <tr><th scope="row"><strong>ตัดช่วงเงียบ</strong> <span>หาช่วงที่ไม่มีเสียงพูดแล้วตัดออก ภาพกับเสียงยังตรงกัน</span></th><td>เมนู AI Local</td><td><a href="#v1-4-0">1.4.0</a><a href="#v1-17-0">1.17.0</a></td></tr>
+      <tr><th scope="row"><strong>ซูมสลับที่รอยตัด</strong> <span>ให้คลิปพูดหน้ากล้องมีจังหวะ</span></th><td>เมนู AI Local</td><td><a href="#v1-6-0">1.6.0</a><a href="#v1-17-0">1.17.0</a></td></tr>
+    </tbody>
+
+    <tbody>
+      <tr class="group"><th colspan="3" scope="rowgroup">บทพูดและซับ</th></tr>
+      <tr><th scope="row"><strong>ตัดจากบทพูด</strong> <span>ลบคำหรือประโยค แล้วทุกแทร็กตัดตาม ถอดเสียงในเครื่องทั้งหมด</span></th><td>แท็บบทพูด</td><td><a href="#v1-11-0">1.11.0</a></td></tr>
+      <tr><th scope="row"><strong>หาคำเกิน</strong> <span>เลือก “เอ่อ” คำพูดติด หรือประโยคซ้ำทั้งหมดในครั้งเดียว</span></th><td>แท็บบทพูด</td><td><a href="#v1-11-0">1.11.0</a></td></tr>
+      <tr><th scope="row"><strong>ใส่ซับทั้งไทม์ไลน์</strong> <span>ใช้หน้าตาเดียวกับซับที่มีอยู่ในงาน</span></th><td>แท็บบทพูด</td><td><a href="#v1-11-0">1.11.0</a></td></tr>
+      <tr><th scope="row"><strong>จำคำที่แก้</strong> <span>แก้คำที่ถอดผิดครั้งเดียว ใช้กับทุกคลิปได้</span></th><td>ดับเบิลคลิกที่คำในบทพูด</td><td><a href="#v1-11-0">1.11.0</a></td></tr>
+      <tr><th scope="row"><strong>ซับทีละคลิปและไฟล์ .srt</strong> <span>นำเข้าและส่งออกได้</span></th><td>เมนู AI Local</td><td><a href="#v1-1-0">1.1.0</a></td></tr>
+    </tbody>
+
+    <tbody>
+      <tr class="group"><th colspan="3" scope="rowgroup">หาช็อตและภาพแทรก</th></tr>
+      <tr><th scope="row"><strong>ค้นฟุตเทจด้วยคำ</strong> <span>เช่น “ชาร์จรถ” หรือ “ทะเลตอนเย็น” จากคลิปดิบใน NAS</span></th><td>แท็บหาช็อต</td><td><a href="#v1-16-0">1.16.0</a></td></tr>
+      <tr><th scope="row"><strong>เสนอภาพแทรกจากคำพูด</strong> <span>อ่านบทพูดทั้งคลิปแล้วเสนอทีละจุด วางพร้อมกันได้</span></th><td>หาช็อต › จากคำพูด</td><td><a href="#v1-16-0">1.16.0</a></td></tr>
+      <tr><th scope="row"><strong>เปลี่ยนช็อตนี้</strong> <span>เสนอช็อตที่คล้ายกัน ความยาว ตำแหน่ง และสีคงเดิม</span></th><td>คลิกขวาที่ช็อตบนไทม์ไลน์</td><td><a href="#v1-16-0">1.16.0</a></td></tr>
+    </tbody>
+
+    <tbody>
+      <tr class="group"><th colspan="3" scope="rowgroup">ทำงานคู่กับแชต Claude</th></tr>
+      <tr><th scope="row"><strong>แชตค้นช็อตและอ่านบทพูดจากแอป</strong> <span>ได้แผ่นภาพของช็อตที่ตรง พร้อมชื่อไฟล์และช่วงวินาที ไม่ต้องไล่ดูฟุตเทจใหม่</span></th><td>บอกแชตว่า “อ่าน ~/cutpro-studio/CLAUDE.md ก่อน”</td><td><a href="#v1-17-0">1.17.0</a></td></tr>
+      <tr><th scope="row"><strong>ตรวจไฟล์ที่แชตทำ</strong> <span>หาไฟล์ที่หาย ช่วงจอดำ ภาพไม่เต็มจอ และเสียงซ้อน แล้วให้ลิงก์เปิดในแอป</span></th><td>แชตสั่งเองก่อนส่งงานให้คุณ</td><td><a href="#v1-17-0">1.17.0</a></td></tr>
+    </tbody>
+
+    <tbody>
+      <tr class="group"><th colspan="3" scope="rowgroup">ภาพ สี และข้อความ</th></tr>
+      <tr><th scope="row"><strong>ครอปเต็มเฟรมและพื้นหลังเบลอ</strong> <span>ทีละคลิปหรือทั้งไทม์ไลน์ เช่น ภาพ 16:9 ในงาน 9:16</span></th><td>เมนู AI Local › จัดภาพ</td><td><a href="#v1-3-0">1.3.0</a><a href="#v1-4-0">1.4.0</a><a href="#v1-17-0">1.17.0</a></td></tr>
+      <tr><th scope="row"><strong>ครอปทีละด้านและเบลอ</strong> <span>ปรับซ้าย ขวา บน ล่าง แยกกันได้</span></th><td>Effect Controls › Crop &amp; Blur</td><td><a href="#v1-4-0">1.4.0</a></td></tr>
+      <tr><th scope="row"><strong>จับคู่สี</strong> <span>ให้สีของคลิปจากกล้องอื่นใกล้คลิปต้นแบบ ปรับต่อได้ใน Lumetri Color</span></th><td>เมนู AI Local › จับคู่สี</td><td><a href="#v1-3-0">1.3.0</a><a href="#v1-17-0">1.17.0</a></td></tr>
+      <tr><th scope="row"><strong>สไตล์ข้อความ</strong> <span>ปรับหน้าตาได้ละเอียด รวมถึงข้อความขีดฆ่า</span></th><td>Effect Controls › ข้อความ</td><td><a href="#v1-3-0">1.3.0</a><a href="#v1-7-0">1.7.0</a></td></tr>
+      <tr><th scope="row"><strong>ป้ายราคาและปุ่มชวนกด</strong> <span>ราคาเดิมขีดฆ่า ป้าย % ลด และราคาใหม่</span></th><td>ปุ่ม “ป้ายราคา” บนแถบด้านบน</td><td><a href="#v1-7-0">1.7.0</a></td></tr>
+      <tr><th scope="row"><strong>Safe zone</strong> <span>เตือนเมื่อข้อความล้นพื้นที่ของ Shopee Video, TikTok, Reels หรือ Shorts</span></th><td>แถบใต้จอพรีวิว</td><td><a href="#v1-6-0">1.6.0</a></td></tr>
+    </tbody>
+
+    <tbody>
+      <tr class="group"><th colspan="3" scope="rowgroup">เสียง</th></tr>
+      <tr><th scope="row"><strong>ลดเสียงรบกวน</strong> <span>เลือกเบา กลาง หรือแรง แล้วฟังผลในพรีวิวได้</span></th><td>Effect Controls › Audio</td><td><a href="#v1-5-0">1.5.0</a></td></tr>
+      <tr><th scope="row"><strong>หรี่เพลงตอนมีคนพูด</strong> <span>เพลงเบาลงเฉพาะช่วงที่มีเสียงพูด แล้วค่อย ๆ ดังกลับ</span></th><td>เมนู AI Local › Auto Ducking</td><td><a href="#v1-5-0">1.5.0</a><a href="#v1-17-0">1.17.0</a></td></tr>
+      <tr><th scope="row"><strong>ความดังมาตรฐาน</strong> <span>วัดทั้งไฟล์แล้วปรับให้ตรงเป้า เช่น −14 LUFS</span></th><td>หน้า Export</td><td><a href="#v1-7-0">1.7.0</a></td></tr>
+    </tbody>
+
+    <tbody>
+      <tr class="group"><th colspan="3" scope="rowgroup">ส่งออกและปิดงาน</th></tr>
+      <tr><th scope="row"><strong>Export</strong> <span>ทั้งคลิปหรือเฉพาะช่วง In/Out เลือกโฟลเดอร์ของงานให้ และถามก่อนทับไฟล์เดิม</span></th><td>⌘M</td><td><a href="#v1-2-0">1.2.0</a><a href="#v1-14-0">1.14.0</a><a href="#v1-15-0">1.15.0</a></td></tr>
+      <tr><th scope="row"><strong>ปิดงาน</strong> <span>เซฟโปรเจกต์ สร้างไฟล์แคปชัน Export ลง NAS และอัปเดต Google Sheet ในครั้งเดียว</span></th><td>เมนู AI Local › ปิดงาน</td><td><a href="#v1-3-0">1.3.0</a><a href="#v1-10-0">1.10.0</a></td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section class="top" id="versions">
+  <h2>สรุปทีละเวอร์ชัน</h2>
+  <p class="prose">ช่วงแรกวางฐานโปรแกรมตัดต่อ แล้วเพิ่มเครื่องมือ AI ภาพ และเสียง ต่อด้วยการทำให้ไฟล์งานไม่หายไม่ทับกัน จนมาถึงการตัดจากคำพูด ทำ Shorts หาช็อต และให้แชต Claude ใช้แอปได้ เวอร์ชันใหม่อยู่บนสุด</p>
+  <div class="strip" id="strip" hidden>
+    <div class="strip-scroll" tabindex="0" role="region" aria-label="ภาพรวมว่าแต่ละเวอร์ชันแก้เรื่องไหน"></div>
+    <p class="strip-read">กดเลขเวอร์ชันหรือช่องสีฟ้าเพื่อไปที่รายละเอียด</p>
+  </div>
+
+  <div class="phase" id="phase-4" data-short="คำพูด Shorts หาช็อต">
+    <h3>ตัดจากคำพูด ทำ Shorts หาช็อต และต่อกับแชต</h3>
+    <p class="range">1.11.0 ถึง 1.17.1 · 23–24 ธันวาคม 2026</p>
+
+    <article class="version" id="v1-17-1" data-areas="files">
+      <div class="index"><a class="number" href="#v1-17-1">1.17.1</a><small>24 ธ.ค.</small><small>แก้บั๊ก</small></div>
+      <div><h4>แอปรับคำสั่งจาก Mac เครื่องนี้เท่านั้น</h4>
+        <ul>
+          <li>เครื่องอื่นในเครือข่ายเดียวกันต่อเข้ามาที่แอปไม่ได้แล้ว</li>
+          <li>เว็บอื่นที่เปิดอยู่ในเบราว์เซอร์อ่านไฟล์หรือสั่งแอปไม่ได้แล้ว</li>
+          <li>หน้าแอป แชต และโปรแกรมที่ทำงานในเครื่องนี้ใช้ได้เหมือนเดิม</li>
+        </ul></div>
+    </article>
+
+    <article class="version" id="v1-17-0" data-areas="edit auto files">
+      <div class="index"><a class="number" href="#v1-17-0">1.17.0</a><small>24 ธ.ค.</small></div>
+      <div><h4>แชต Claude ใช้คลังช็อต บทพูด และตัวตรวจไฟล์ของแอปได้</h4>
+        <ul>
+          <li>คำสั่ง <code>cutpro</code> ให้แชตค้นช็อต ไล่ดูทั้งทริป ดูภาพจริงของช่วงที่สนใจ และอ่านบทพูดที่ถอดไว้</li>
+          <li>ตรวจไฟล์โปรเจกต์ก่อนส่งให้คุณ บอกไฟล์ที่หายหรือย้ายที่ ช่วงจอดำ ภาพไม่เต็มจอ เสียงซ้อน และค่าที่แอปไม่รู้จัก</li>
+          <li>คู่มือสำหรับแชตรวมอยู่ใน <code>CLAUDE.md</code> ส่วนกติกาเก่า 3 ไฟล์ในโฟลเดอร์แอปเปลี่ยนเป็นตัวชี้ไปฉบับบน NAS</li>
+          <li>จับคู่สี ตัดช่วงเงียบ ลดเสียงเพลง ซูมสลับ และพื้นหลังเบลอ ใช้กับโปรเจกต์ที่แชตทำได้แล้ว</li>
+          <li>ตกแต่งไทม์ไลน์ไม่ลบฟุตเทจและเสียงพูดของคุณในโปรเจกต์ที่แชตทำ</li>
+          <li>โลโก้และรูปที่แชตใส่มาเป็นคลิปวิดีโอ แสดงในจอพรีวิวแล้ว</li>
+        </ul></div>
+    </article>
+
+    <article class="version" id="v1-16-1" data-areas="auto files">
+      <div class="index"><a class="number" href="#v1-16-1">1.16.1</a><small>24 ธ.ค.</small><small>แก้บั๊ก</small></div>
+      <div><h4>ทำ Shorts ใช้กับโฟลเดอร์ทริปแบบใหม่ได้</h4>
+        <ul>
+          <li>รู้จักโฟลเดอร์ <code>01_Long_16x9</code> และ <code>02_Shorts_9x16</code> เห็น Shorts ที่ทำไว้ครบทุกหมวด โฟลเดอร์แบบเดิมก็ยังใช้ได้</li>
+          <li>เลข Short นับต่อจากเลขล่าสุดของทุกทริป ส่วนเลขเวอร์ชันนับรวมไฟล์ที่ย้ายเข้า <code>_Old_Versions</code> แล้ว</li>
+          <li>มีช่อง “หมวด” ที่เลือกให้จากหัวข้อ และเปลี่ยนเองได้</li>
+          <li>ถ้าอ่านโปรเจกต์จาก NAS ไม่ได้ แอปแจ้งเตือนแทนการหยุดทำงาน</li>
+        </ul></div>
+    </article>
+
+    <article class="version" id="v1-16-0" data-areas="auto">
+      <div class="index"><a class="number" href="#v1-16-0">1.16.0</a><small>24 ธ.ค.</small></div>
+      <div><h4>แท็บหาช็อต ค้นฟุตเทจใน NAS ด้วยคำ</h4>
+        <ul>
+          <li>พิมพ์สิ่งที่อยากเห็น แล้ววางที่หัวอ่านหรือใช้แทนช็อตที่เลือกอยู่</li>
+          <li>“จากคำพูด” อ่านบทพูดแล้วเสนอภาพแทรกให้ทั้งคลิป เลือกทีละจุดแล้ววางพร้อมกัน</li>
+          <li>คลิกขวาที่ช็อต › “เปลี่ยนช็อตนี้” เสนอช็อตที่คล้ายกัน ช็อตที่มีเสียงพูดจะวางภาพทับให้ เสียงไม่หาย</li>
+          <li>คลิปใหม่ใน NAS ถูกอ่านเพิ่มเองในเบื้องหลัง และ AI ดูภาพเฉพาะตอนไม่มีใครใช้เครื่อง</li>
+        </ul></div>
+    </article>
+
+    <article class="version" id="v1-15-0" data-areas="files">
+      <div class="index"><a class="number" href="#v1-15-0">1.15.0</a><small>23 ธ.ค.</small></div>
+      <div><h4>ถามก่อน Export ทับไฟล์เดิม</h4>
+        <ul>
+          <li>เลือกได้ว่าจะทับไฟล์เดิมหรือเก็บทั้งสองไฟล์</li>
+          <li>ไฟล์เดิมอยู่ครบจนกว่าวิดีโอใหม่จะเสร็จ ยกเลิกกลางทางก็ไม่หาย</li>
+        </ul></div>
+    </article>
+
+    <article class="version" id="v1-14-0" data-areas="files">
+      <div class="index"><a class="number" href="#v1-14-0">1.14.0</a><small>23 ธ.ค.</small></div>
+      <div><h4>Import และ Export เปิดที่โฟลเดอร์ของงานนั้น</h4>
+        <ul>
+          <li>Import จำโฟลเดอร์ล่าสุดแยกตามงาน</li>
+          <li>Export ครั้งแรกหาโฟลเดอร์ชื่อเดียวกับโปรเจกต์ใน <code>04_Exports</code> ให้ ครั้งต่อไปใช้โฟลเดอร์ล่าสุดของงานนั้น</li>
+          <li>Open และ Save As เปิดที่โฟลเดอร์ของงานที่เปิดอยู่</li>
+          <li>แก้ปุ่มเลือกโฟลเดอร์ในหน้า Export ที่ตกขอบหน้าต่างจนมองไม่เห็น</li>
+        </ul></div>
+    </article>
+
+    <article class="version" id="v1-13-1" data-areas="files">
+      <div class="index"><a class="number" href="#v1-13-1">1.13.1</a><small>23 ธ.ค.</small><small>แก้บั๊ก</small></div>
+      <div><h4>Undo ไม่ดึงงานก่อนหน้ากลับมาแทน</h4>
+        <ul>
+          <li>Undo ถอยได้ถึงตอนที่เปิดงานนั้นเท่านั้น</li>
+          <li>Undo หลัง Auto Draft ได้ไทม์ไลน์เดิมครบ ทั้งไฟล์ที่ใช้และขนาดภาพ</li>
+        </ul></div>
+    </article>
+
+    <article class="version" id="v1-13-0" data-areas="files audio">
+      <div class="index"><a class="number" href="#v1-13-0">1.13.0</a><small>23 ธ.ค.</small></div>
+      <div><h4>จัดหมวดคลัง NAS Assets ใหม่</h4>
+        <ul>
+          <li>แยกเพลงกับ SFX เป็นคนละหมวด เพลงแบ่งตามแนว SFX แบ่งตามเรื่องและกลุ่มย่อย เช่น ฝน ทะเล กองไฟ</li>
+          <li>ค้นด้วยชื่อหมวดภาษาไทยได้ และบอกว่าพบในหมวดไหนกี่ไฟล์</li>
+          <li>จำหมวดที่เปิดค้างไว้ ไฟล์บน NAS อยู่ที่เดิมทั้งหมด</li>
+        </ul></div>
+    </article>
+
+    <article class="version" id="v1-12-0" data-areas="auto text">
+      <div class="index"><a class="number" href="#v1-12-0">1.12.0</a><small>23 ธ.ค.</small></div>
+      <div><h4>ทำ Shorts จากคลิปยาว</h4>
+        <ul>
+          <li>เลือกหัวข้อหรือติ๊กทีละประโยค ได้โปรเจกต์ 9:16 พร้อมซับ พาดหัว ซูมสลับ กล่องตัวเลข เพลง และปุ่ม Subscribe</li>
+          <li>ดูพรีวิวแนวตั้งพร้อมเสียงก่อนสร้าง และเลือกประโยคเด็ดมาเปิดคลิปได้</li>
+          <li>บอกว่าหัวข้อและเพลงไหนใช้ไปแล้ว AI ในเครื่องช่วยเสนอพาดหัวได้</li>
+          <li>ได้ไฟล์ใหม่เสมอ ไม่ทับของเดิม และคลิปยาวไม่เปลี่ยน</li>
+        </ul></div>
+    </article>
+
+    <article class="version" id="v1-11-0" data-areas="auto text files">
+      <div class="index"><a class="number" href="#v1-11-0">1.11.0</a><small>23 ธ.ค.</small></div>
+      <div><h4>แท็บบทพูด ลบคำแล้วไทม์ไลน์ตัดตาม</h4>
+        <ul>
+          <li>ถอดเสียงคลิปบนไทม์ไลน์ให้เอง ทำในเครื่องทั้งหมด ไม่ส่งเสียงออกไปไหน</li>
+          <li>ไฮไลต์ “เอ่อ” คำที่พูดติด และประโยคที่พูดซ้ำ เลือกทั้งหมดแล้วตัดทีเดียวได้</li>
+          <li>ใส่ซับทั้งไทม์ไลน์ในคลิกเดียว ปรับหน้าตาบรรทัดเดียวแล้วใช้กับทุกบรรทัดได้</li>
+          <li>แก้คำที่ถอดผิด แล้วให้จำไว้แก้ทุกคลิป</li>
+          <li>Export ไม่มีเสียงคลิกตรงจุดตัด และตัวหนังสือขนาดถูกต้องเมื่อส่งออกคนละขนาดกับโปรเจกต์</li>
+        </ul></div>
+    </article>
+  </div>
+
+  <div class="phase" id="phase-3" data-short="งานไม่หาย ไม่ทับกัน">
+    <h3>งานไม่หาย ไม่ทับกัน</h3>
+    <p class="range">1.8.0 ถึง 1.10.1 · 22–23 ธันวาคม 2026</p>
+
+    <article class="version" id="v1-10-1" data-areas="files">
+      <div class="index"><a class="number" href="#v1-10-1">1.10.1</a><small>23 ธ.ค.</small><small>แก้บั๊ก</small></div>
+      <div><h4>บันทึกอัตโนมัติไม่หลุดและไม่ทับกัน</h4>
+        <ul>
+          <li>ถ้าแอปถูกอัปเดตระหว่างเปิดหน้าอยู่ แท็บยังจำไฟล์งานได้และบันทึกต่อ</li>
+          <li>เปิดงานเดียวกันสองแท็บ งานที่ยังไม่ได้เซฟของแท็บแรกไม่ถูกทับ</li>
+        </ul></div>
+    </article>
+
+    <article class="version" id="v1-10-0" data-areas="files edit audio auto">
+      <div class="index"><a class="number" href="#v1-10-0">1.10.0</a><small>23 ธ.ค.</small></div>
+      <div><h4>กู้คืนงานที่ยังไม่ได้เซฟ และหาไฟล์สื่อที่ย้ายที่</h4>
+        <ul>
+          <li>บันทึกอัตโนมัติแยกทีละแท็บ ถ้ามีงานค้าง ปุ่ม “กู้คืนงาน” สีส้มจะขึ้นข้างปุ่ม Open</li>
+          <li>ไฟล์สื่อที่ย้ายที่หรือถูกล้างจากแคช แอปหาต้นฉบับแล้วลิงก์ให้เอง</li>
+          <li>คีย์ลัดปุ่มเดียวใช้ได้ตอนแป้นพิมพ์เป็นภาษาไทย</li>
+          <li>ปุ่มปิดงานปรับเสียงเป็น −14 LUFS ทุกครั้ง และบอกค่าที่วัดได้</li>
+          <li>Auto Draft และตกแต่งไทม์ไลน์เลิกใส่ข้อความชวนกดตะกร้าท้ายคลิป</li>
+          <li>เซฟแล้วไฟล์ไม่เสียแม้ NAS หลุดกลางทาง และไฟล์ชื่อไทยที่ลากเข้าแอป ชื่อไม่เพี้ยนเป็นขีดล่าง</li>
+        </ul></div>
+    </article>
+
+    <article class="version" id="v1-9-1" data-areas="files">
+      <div class="index"><a class="number" href="#v1-9-1">1.9.1</a><small>23 ธ.ค.</small><small>แก้บั๊ก</small></div>
+      <div><h4>ไม่มีเฟรมดำตรงจุดตัดตอน Export</h4>
+        <ul><li>เดิมมีจอดำ 1–2 เฟรมที่รอยตัดและท้ายคลิป ตอนนี้ทุกคลิปลงตรงเฟรมตามไทม์ไลน์</li></ul></div>
+    </article>
+
+    <article class="version" id="v1-9-0" data-areas="files">
+      <div class="index"><a class="number" href="#v1-9-0">1.9.0</a><small>22 ธ.ค.</small></div>
+      <div><h4>เตือนก่อนเซฟทับงานที่ถูกแก้จากที่อื่น</h4>
+        <ul><li>ถ้าไฟล์โปรเจกต์ถูกแก้จากอีกแท็บหรือที่อื่น ⌘S จะให้เลือก Save As เซฟทับ หรือยกเลิก</li></ul></div>
+    </article>
+
+    <article class="version" id="v1-8-3" data-areas="files">
+      <div class="index"><a class="number" href="#v1-8-3">1.8.3</a><small>22 ธ.ค.</small></div>
+      <div><h4>เปิดหลายโปรเจกต์คนละแท็บ</h4>
+        <ul><li>แต่ละแท็บจำงานและไฟล์ของตัวเอง โหลดหน้าใหม่แล้วไม่สลับกัน</li></ul></div>
+    </article>
+
+    <article class="version" id="v1-8-2" data-areas="files">
+      <div class="index"><a class="number" href="#v1-8-2">1.8.2</a><small>22 ธ.ค.</small></div>
+      <div><h4>ลากไฟล์โปรเจกต์เข้าแอปได้</h4>
+        <ul>
+          <li>ลากไฟล์ <code>.json</code> เข้าช่อง Project แล้วทุกชิ้นลงที่หัวอ่าน เดิมกลายเป็นคลิปเปล่าจอดำ</li>
+          <li>ชิ้นที่แทรกอยู่ใต้ข้อความเสมอ ไม่บังซับ</li>
+        </ul></div>
+    </article>
+
+    <article class="version" id="v1-8-1" data-areas="files">
+      <div class="index"><a class="number" href="#v1-8-1">1.8.1</a><small>22 ธ.ค.</small><small>แก้บั๊ก</small></div>
+      <div><h4>เลขเวอร์ชันบนหน้าจออัปเดตเอง</h4>
+        <ul><li>ไม่ต้องปิดเปิดโปรแกรมหลังอัปเดต</li></ul></div>
+    </article>
+
+    <article class="version" id="v1-8-0" data-areas="files">
+      <div class="index"><a class="number" href="#v1-8-0">1.8.0</a><small>22 ธ.ค.</small></div>
+      <div><h4>แทรกโปรเจกต์ insert จาก NAS Assets</h4>
+        <ul>
+          <li>เซฟโปรเจกต์ไว้ใน <code>03_Assets</code> แล้วกด “แทรก” ทุกชิ้นลงที่หัวอ่านบนแทร็กที่ว่าง แก้ต่อได้</li>
+          <li>ถ้า insert อ้างไฟล์ในแคช แอปใช้ต้นฉบับบน NAS แทนเมื่อหาเจอ</li>
+        </ul></div>
+    </article>
+  </div>
+
+  <div class="phase" id="phase-2" data-short="AI ภาพ เสียง">
+    <h3>เครื่องมือ AI ภาพ และเสียง</h3>
+    <p class="range">1.3.0 ถึง 1.7.0 · 17–18 ธันวาคม 2026</p>
+
+    <article class="version" id="v1-7-0" data-areas="audio text">
+      <div class="index"><a class="number" href="#v1-7-0">1.7.0</a><small>18 ธ.ค.</small></div>
+      <div><h4>ความดังมาตรฐานตอน Export และป้ายราคา</h4>
+        <ul>
+          <li>วัดความดังทั้งไฟล์แล้วปรับให้ตรงเป้า เช่น −14 LUFS ทุกคลิปจึงดังเท่ากัน</li>
+          <li>ป้ายราคาเดิมขีดฆ่า ป้าย % ลด ราคาใหม่ และปุ่มชวนกด 3 แบบ วางเลี่ยงพื้นที่ปุ่มของแพลตฟอร์ม</li>
+          <li>ข้อความขีดฆ่าได้ มีไอคอนโปรแกรมบนแท็บ และแถบเครื่องมือไม่ดันจอพรีวิวให้ล้น</li>
+        </ul></div>
+    </article>
+
+    <article class="version" id="v1-6-0" data-areas="auto text">
+      <div class="index"><a class="number" href="#v1-6-0">1.6.0</a><small>18 ธ.ค.</small></div>
+      <div><h4>ซูมสลับที่รอยตัด และ Safe zone แยกแพลตฟอร์ม</h4>
+        <ul>
+          <li>ชิ้นถัดจากรอยตัดซูมเข้าสลับกับขนาดเดิม ใส่พร้อมตอนตัดช่วงเงียบได้</li>
+          <li>Safe zone ของ Shopee Video, TikTok, Reels และ Shorts เตือนเมื่อข้อความล้นพื้นที่ปลอดภัย</li>
+        </ul></div>
+    </article>
+
+    <article class="version" id="v1-5-0" data-areas="audio">
+      <div class="index"><a class="number" href="#v1-5-0">1.5.0</a><small>18 ธ.ค.</small></div>
+      <div><h4>ลดเสียงรบกวน และหรี่เพลงตอนมีคนพูด</h4>
+        <ul>
+          <li>ลดเสียงรบกวนต่อคลิป เลือกเบา กลาง หรือแรง และฟังผลได้ในพรีวิว</li>
+          <li>Auto Ducking หรี่เพลงเฉพาะช่วงที่มีเสียงพูด</li>
+        </ul></div>
+    </article>
+
+    <article class="version" id="v1-4-0" data-areas="auto edit">
+      <div class="index"><a class="number" href="#v1-4-0">1.4.0</a><small>18 ธ.ค.</small></div>
+      <div><h4>ตัดช่วงเงียบอัตโนมัติ และเครื่องมือจัดภาพ</h4>
+        <ul>
+          <li>หาช่วงที่ไม่มีเสียงพูดแล้วตัดออก คลิปด้านหลังเลื่อนมาต่อให้</li>
+          <li>ครอปซ้าย ขวา บน ล่าง และเบลอต่อคลิป</li>
+          <li>Freeze Frame ภาพค้าง 2 วินาที และพื้นหลังเบลอสำหรับคลิปที่ไม่เต็มจอ</li>
+          <li>แสดงเลขเวอร์ชันและรายการอัปเดตในแอป</li>
+        </ul></div>
+    </article>
+
+    <article class="version" id="v1-3-0" data-areas="auto edit text files">
+      <div class="index"><a class="number" href="#v1-3-0">1.3.0</a><small>17 ธ.ค.</small></div>
+      <div><h4>เมนู AI Local</h4>
+        <ul>
+          <li>Auto Draft คลิปรีวิว 9:16 ตกแต่งไทม์ไลน์ และปิดงานพร้อมอัปเดต Google Sheet</li>
+          <li>จับคู่สีระหว่างกล้อง และ Lumetri Color แบบละเอียด</li>
+          <li>ครอปเต็มเฟรมอัตโนมัติ แท็บ Source และตัวแก้สไตล์ข้อความ</li>
+        </ul></div>
+    </article>
+  </div>
+
+  <div class="phase" id="phase-1" data-short="ฐานโปรแกรม">
+    <h3>ฐานโปรแกรมตัดต่อ</h3>
+    <p class="range">1.0.0 ถึง 1.2.0 · 27 พฤศจิกายน – 16 ธันวาคม 2026</p>
+
+    <article class="version" id="v1-2-0" data-areas="files">
+      <div class="index"><a class="number" href="#v1-2-0">1.2.0</a><small>16 ธ.ค.</small></div>
+      <div><h4>Export เฉพาะช่วง และโฟลเดอร์ใน Project</h4>
+        <ul><li>ปรับระบบ Export ช่วง In/Out เขียนทับหรือลบไฟล์ได้ และจัดไฟล์เป็นโฟลเดอร์ในช่อง Project</li></ul></div>
+    </article>
+
+    <article class="version" id="v1-1-0" data-areas="edit text files">
+      <div class="index"><a class="number" href="#v1-1-0">1.1.0</a><small>10 ธ.ค.</small></div>
+      <div><h4>ปรับไทม์ไลน์ Export และซับไตเติล</h4>
+        <ul>
+          <li>ชื่อไฟล์โปรเจกต์ขึ้นบนแถบด้านบนและบนแท็บ</li>
+          <li>เริ่มมีหน้าทำซับ, Proxy, Keyframe และ Transition (สามอย่างหลังดูจากโค้ดวันเดียวกัน ไม่ได้จดไว้ในประวัติของแอป)</li>
+        </ul></div>
+    </article>
+
+    <article class="version" id="v1-0-0" data-areas="edit">
+      <div class="index"><a class="number" href="#v1-0-0">1.0.0</a><small>27 พ.ย.</small></div>
+      <div><h4>เวอร์ชันแรก</h4>
+        <ul><li>ตัดต่อหลายแทร็ก และซูมไทม์ไลน์ด้วยลูกกลิ้งเมาส์</li></ul></div>
+    </article>
+  </div>
+</section>
+
+<section class="top" id="plan">
+  <h2>แผนพัฒนาต่อ</h2>
+  <p class="prose">แผนเดิม 5 ส่วนจากวันที่ 23 ธันวาคม ทำเสร็จแล้ว 3 ส่วน คือแก้ของเดิม (1.10.0) ตัดจากคำพูด (1.11.0) และคลิปยาวเป็น Shorts (1.12.0) ส่วนที่ 4 ช่วยหาช็อตเหลือ Auto Draft แบบใหม่ และส่วนที่ 5 งานก่อนและหลังตัดยังไม่เริ่ม แผนข้างล่างรวมของที่เหลือไว้แล้ว และเรียงใหม่ตามการใช้งานจริง</p>
+
+  <h3 class="sub">การใช้งานจริงบอกอะไร</h3>
+  <p class="prose">นับจากไฟล์โปรเจกต์บน NAS และแคชของแอปเมื่อ 24 ธันวาคม 2026 รวมรุ่นเก่าด้วย</p>
+  <table class="found">
+    <thead><tr><th scope="col">สิ่งที่พบ</th><th scope="col">จึงวางแผนให้</th></tr></thead>
+    <tbody>
+      <tr><td>ไฟล์งานส่วนใหญ่แชต AI เป็นคนเขียน แล้วคุณเปิดตรวจในแอป (คลิปสินค้า 45 จาก 48 ไฟล์ และ Shorts 25 จาก 34 ไฟล์) แต่ไม่พบว่าแชตในเครื่องนี้เคยใช้คลังช็อตหรือบทพูดของแอป ซึ่งเพิ่งมีวันที่ 23–24 ธ.ค.</td><td>แชตใช้ความสามารถของแอปได้ (<a href="#plan-1">ข้อ 1</a> ทำแล้วใน 1.17.0)</td></tr>
+      <tr><td>Short ตัวหนึ่งแก้ถึง 10 เวอร์ชันในวันเดียว ขณะที่ ⌘S เซฟทับไฟล์เดิม</td><td>ขึ้นเวอร์ชันใหม่ในปุ่มเดียว (<a href="#plan-3">ข้อ 3</a>)</td></tr>
+      <tr><td>Shorts 3 จาก 4 ตัวล่าสุดเล่าด้วยภาพกับข้อความ ไม่มีคนพูด แต่ปุ่มทำ Shorts ใช้ได้เฉพาะคลิปที่มีบทพูด</td><td>ร่างจากฟุตเทจทริปได้โดยตรง (<a href="#plan-4">ข้อ 4</a>)</td></tr>
+      <tr><td>Auto Draft และตกแต่งไทม์ไลน์ไม่ได้ใช้ตั้งแต่ 18 ธ.ค. และมีไฟล์งานที่เซฟไว้แค่ 1 ไฟล์ที่ใช้ชิ้นงานจากสองปุ่มนี้</td><td>ทำแบบใหม่แทนการปรับของเดิม (<a href="#plan-4">ข้อ 4</a>)</td></tr>
+      <tr><td>ปกคลิปทั้งหมด และแคปชันของ Shorts ทำนอกแอป</td><td>เตรียมชุดโพสต์ให้ (<a href="#plan-6">ข้อ 6</a>)</td></tr>
+      <tr><td>ฟุตเทจ 360 มี 793 ไฟล์ รวมราว 7 TB แอปยังค้นและเปิดไม่ได้</td><td>รองรับไฟล์ 360 (<a href="#plan-7">ข้อ 7</a>)</td></tr>
+    </tbody>
+  </table>
+  <table class="bars">
+    <caption>เปลี่ยนช็อตคือสิ่งที่แก้บ่อยที่สุด <span>จำนวนรอบที่แก้แต่ละเรื่อง จาก 22 รอบแก้ของ Shorts หนึ่งรอบแก้ได้หลายเรื่อง</span></caption>
+    <tbody>
+      <tr><th scope="row">เปลี่ยนช็อตหรือจุดเริ่ม</th><td><i style="--v:13"></i>13</td></tr>
+      <tr><th scope="row">ข้อความ</th><td><i style="--v:7"></i>7</td></tr>
+      <tr><th scope="row">เพลง</th><td><i style="--v:5"></i>5</td></tr>
+      <tr><th scope="row">สี</th><td><i style="--v:4"></i>4</td></tr>
+      <tr><th scope="row">ความยาวและจังหวะ</th><td><i style="--v:4"></i>4</td></tr>
+      <tr><th scope="row">ขนาดและตำแหน่งภาพ</th><td><i style="--v:2"></i>2</td></tr>
+    </tbody>
+  </table>
+
+  <h3 class="sub" id="order">ลำดับที่แนะนำ</h3>
+  <p class="prose">ขนาดงานเทียบจากเวลาที่ Claude ใช้ทำจริงในรอบก่อน</p>
+  <dl class="sizes">
+    <div><dt>งานเล็ก</dt><dd>ราว 15–30 นาที แบบ 1.15.0 และ 1.17.0</dd></div>
+    <div><dt>งานกลาง</dt><dd>ราว 1 ชั่วโมง แบบ 1.12.0</dd></div>
+    <div><dt>งานใหญ่</dt><dd>ชั่วโมงครึ่งขึ้นไป แบบ 1.16.0 ไม่รวมช่วงให้ AI อ่านภาพข้ามคืน</dd></div>
+  </dl>
+
+  <div class="round">
+    <h3>รอบที่ 1: งานที่ช่วยได้ทุกคลิป</h3>
+    <article class="item" id="plan-1">
+      <div class="index"><span class="number">1</span><small>เสร็จแล้ว</small></div>
+      <div><h4>ให้แชต Claude ใช้ความสามารถของแอปได้</h4><p>ออกเป็น <a href="#v1-17-0">1.17.0</a> แล้ว</p></div>
+    </article>
+    <article class="item" id="plan-2">
+      <div class="index"><span class="number">2</span><small>งานกลาง</small></div>
+      <div><h4>ตรวจคลิปให้ก่อนและหลัง Export</h4>
+        <dl>
+          <dt>ตอนนี้</dt><dd>แชตตรวจไฟล์หาย จอดำ และภาพไม่เต็มจอได้ตั้งแต่ 1.17.0 แต่หน้า Export ยังไม่แสดงผลตรวจนี้ให้คุณเห็น ส่วนเรื่องเพลง และวิดีโอที่ Export เสร็จแล้ว ยังต้องเช็กเองทุกคลิป</dd>
+          <dt>จะได้</dt><dd>ก่อน Export เห็นในหน้าเดียวว่ามีข้อความล้น ช่องว่างบนไทม์ไลน์ ไฟล์หาย เพลงซ้ำกับ 3 งานล่าสุด หรือเพลงที่ยังไม่รู้ที่มาไหม หลัง Export ได้ผลตรวจขนาด ความยาว ความดัง และเฟรมดำตรงรอยตัด</dd>
+        </dl></div>
+    </article>
+    <article class="item" id="plan-3">
+      <div class="index"><span class="number">3</span><small>งานเล็ก</small></div>
+      <div><h4>บันทึกเป็นเวอร์ชันใหม่ และเก็บสำเนาในเครื่อง</h4>
+        <dl>
+          <dt>ตอนนี้</dt><dd>ต้องใช้ Save As ตั้งเลขเวอร์ชันและย้ายรุ่นเก่าเอง และตอนนี้มีไฟล์โปรเจกต์ 1 ไฟล์บน NAS ที่เปิดจาก Mac เครื่องนี้ไม่ได้ แต่รุ่นก่อนหน้ายังเปิดได้</dd>
+          <dt>จะได้</dt><dd>ปุ่มเดียวตั้งเลข <code>_vN</code> ถัดไป ย้ายรุ่นเก่าเข้า <code>_Old_Versions</code> และเก็บสำเนาไว้ใน Mac ทุกครั้งที่เซฟ ไฟล์งานทั้งหมด 102 ไฟล์ตอนนี้รวมกันแค่ 6.6 MB จึงเก็บได้แบบไม่กินที่</dd>
+        </dl></div>
+    </article>
+  </div>
+
+  <div class="round">
+    <h3>รอบที่ 2: ร่างคลิปทั้งเรื่องมาให้ตรวจ</h3>
+    <article class="item" id="plan-4">
+      <div class="index"><span class="number">4</span><small>งานใหญ่</small></div>
+      <div><h4>ร่างคลิปสั้นจากฟุตเทจทริป</h4>
+        <dl>
+          <dt>ตอนนี้</dt><dd>คลิปที่เล่าด้วยภาพกับข้อความต้องเลือกทีละช็อต และการเปลี่ยนช็อตคือสิ่งที่แก้บ่อยที่สุด</dd>
+          <dt>จะได้</dt><dd>เลือกโฟลเดอร์ทริปกับหัวข้อ แล้วได้ร่าง 9:16 มาเทียบกัน 2–3 แบบ มีภาพเปิด ลำดับช็อต ข้อความบนจอ เพลงที่ไม่ซ้ำ และสีที่จับคู่แล้ว ช็อตไหนไม่ชอบก็กด “เปลี่ยนช็อตนี้”</dd>
+          <dt>ต้องเลือก</dt><dd>ให้ร่างในแชต Claude หรือในแอป (<a href="#choice-1">ข้อ ก</a>)</dd>
+        </dl></div>
+    </article>
+    <article class="item" id="plan-5">
+      <div class="index"><span class="number">5</span><small>งานใหญ่</small></div>
+      <div><h4>ร่างคลิปยาวจากทริป</h4>
+        <dl>
+          <dt>ตอนนี้</dt><dd>คลิปยาวยังต้องฟังและเรียงเองทั้งเรื่อง ทั้งที่ชั่วโมงรับชมของ YouTube นับจากคลิปยาว ไม่นับจากฟีด Shorts</dd>
+          <dt>จะได้</dt><dd>ถอดเสียงฟุตเทจทั้งทริปไว้ตอนไม่มีใครใช้เครื่อง เรียงประโยคที่ใช้ได้ตามเวลาและสถานที่ ใส่ภาพแทรกจากคำพูด และปัก Marker แยกหัวข้อ แล้วกดทำ Shorts ต่อได้ทันที</dd>
+        </dl></div>
+    </article>
+  </div>
+
+  <div class="round">
+    <h3>รอบที่ 3: หลัง Export และคลังภาพ</h3>
+    <article class="item" id="plan-6">
+      <div class="index"><span class="number">6</span><small>งานกลาง</small></div>
+      <div><h4>เตรียมชุดโพสต์</h4>
+        <dl>
+          <dt>ตอนนี้</dt><dd>ปุ่มปิดงานเขียนแคปชันได้แนวรีวิวสินค้าอย่างเดียว ส่วนปก บรรทัดเครดิตเพลง และป้าย AI ต้องทำและจำเอง</dd>
+          <dt>จะได้</dt><dd>เลือกเฟรมทำปกพร้อมพาดหัว แคปชันแยกตามแพลตฟอร์มที่ใส่เครดิตเพลงแล้ว เตือนเรื่องป้าย AI และการเปิดเผยคลิป Affiliate แล้วอัปเดต PostDesk ให้ โดยแอปไม่โพสต์เอง</dd>
+        </dl></div>
+    </article>
+    <article class="item" id="plan-7">
+      <div class="index"><span class="number">7</span><small>งานใหญ่</small></div>
+      <div><h4>ใช้ฟุตเทจ 360 ได้</h4>
+        <dl>
+          <dt>ตอนนี้</dt><dd>ไฟล์ <code>.insv</code> ค้นและเปิดในแอปไม่ได้ ต้องแปลงนอกแอปก่อน</dd>
+          <dt>จะได้</dt><dd>ขั้นแรกค้นและดูตัวอย่างจากไฟล์เล็ก <code>.lrv</code> ที่กล้องทำไว้ข้างกัน ขั้นต่อไปเลือกมุมแล้วแปลงเฉพาะช่วงที่ใช้ เป็นแนวตั้งหรือแนวนอนก็ได้</dd>
+        </dl></div>
+    </article>
+  </div>
+
+  <h3 class="sub" id="care">งานดูแลระบบ</h3>
+  <p class="prose">แต่ละข้อไม่ขึ้นกับงานอื่น แทรกทำเมื่อไหร่ก็ได้</p>
+  <table class="care">
+    <tbody>
+      <tr><th scope="row">Export ไม่หยุดเมื่อแอปอัปเดต</th><td>ตอนนี้ถ้าโค้ดฝั่งเซิร์ฟเวอร์ถูกแก้ระหว่าง Export งานจะหยุดกลางทาง ควรแยก Export ออกมาทำงานต่างหาก</td><td>กลาง</td></tr>
+      <tr><th scope="row">ภาพขยับตาม Keyframe ในไฟล์ Export</th><td>ซูมหรือเลื่อนภาพด้วย Keyframe เห็นขยับในพรีวิว แต่ไฟล์ที่ Export ยังนิ่ง ตอนนี้ยังไม่มีงานไหนใช้</td><td>กลาง</td></tr>
+      <tr><th scope="row">รายชื่อเพลงให้ตรงกติกาล่าสุด</th><td>Auto Draft ยังมีเพลง 2 เพลงที่ไม่รู้ผู้แต่ง และเช็กเพลงซ้ำจากที่ตัวเองเคยเลือกเท่านั้น ไม่ได้ดูงานล่าสุด</td><td>เล็ก</td></tr>
+      <tr><th scope="row">เก็บลง NAS ให้ถูกโฟลเดอร์</th><td>ปุ่มนี้ในช่อง Project เก็บไฟล์เสียงทุกไฟล์ไว้ในโฟลเดอร์ SFX ควรแยกเพลงออก</td><td>เล็ก</td></tr>
+      <tr><th scope="row">ลดพื้นที่แคช</th><td>สำเนาฟุตเทจในเครื่องมี 141 GB และ 140 GB ในนั้นมีต้นฉบับบน NAS อยู่แล้ว และมีเศษไฟล์จาก Export เก่าอีก 5 GB ต้องได้รับอนุญาตจากคุณก่อนลบ (<a href="#choice-2">ข้อ ข</a>)</td><td>กลาง</td></tr>
+      <tr><th scope="row">เก็บชุดทดสอบไว้ในโปรเจกต์</th><td>ชุดทดสอบของ 1.10.0 ถึง 1.17.1 อยู่ในโฟลเดอร์ชั่วคราว รีสตาร์ตเครื่องแล้วอาจหาย ถ้าย้ายเข้าโปรเจกต์จะใช้ตรวจเวอร์ชันถัดไปได้เลย</td><td>เล็ก</td></tr>
+    </tbody>
+  </table>
+
+  <h3 class="sub" id="later">ยังไม่แนะนำให้ทำ</h3>
+  <ul class="plain">
+    <li>ครอปตามใบหน้าอัตโนมัติ เพราะขนาดและตำแหน่งภาพถูกแก้แค่ 2 จาก 22 รอบ</li>
+    <li>โพสต์หรือตั้งเวลาโพสต์จากแอป เพราะคุณต้องตรวจทุกคลิปก่อน</li>
+    <li>อัปโหลดคลังฟุตเทจขึ้นคลาวด์ให้ AI อ่าน เพราะ AI ในเครื่องอ่านครบ 1,559 คลิปแล้วโดยไฟล์ไม่ออกจากเครื่อง</li>
+    <li>ปุ่มทำสองความยาวจากงานเดียว (แบบ YouTube + Facebook และแบบ TikTok + IG) ควรรอผลทดลองของช่องก่อน ว่าคุ้มทำทุกคลิปไหม</li>
+  </ul>
+
+  <h3 class="sub" id="decide">เรื่องที่ต้องให้คุณตัดสินใจ</h3>
+  <div class="choice" id="choice-1"><h4>ก. ร่างคลิปในแชตหรือในแอป</h4><p>แชต Claude เล่าเรื่องและเลือกช็อตได้ดีกว่า AI ในเครื่อง แต่ใช้โควตาแชต ส่วนร่างในแอปไม่ใช้โควตาและไม่ต้องต่อเน็ต แต่ลำดับเรื่องจะเป็นสูตรมากกว่า ตอนนี้แชตใช้คลังช็อตของแอปได้แล้ว แนะนำให้ลองให้แชตร่างคลิปจริง 2–3 ตัวก่อน ค่อยตัดสินว่าต้องมีปุ่มในแอปด้วยไหม</p></div>
+  <div class="choice" id="choice-2"><h4>ข. ลบไฟล์ค้างในแคชได้ไหม</h4><p>เศษจาก Export วันที่ 17–18 ธ.ค. 2 ไฟล์ รวม 5 GB ไม่ได้ใช้แล้ว ส่วนสำเนาฟุตเทจจะลบเฉพาะไฟล์ที่ยืนยันได้ว่ามีต้นฉบับ มี 73 ไฟล์ รวมไม่ถึง 1 GB ที่หาต้นฉบับไม่เจอและต้องเก็บไว้ ตอนนี้ Mac เหลือที่ว่างราว 200 GB จึงยังไม่เร่ง</p></div>
+  <div class="choice" id="choice-3"><h4>ค. เพลง The Next Update และ Everything In Place มาจากไหน</h4><p>ยังไม่รู้ผู้แต่ง ถ้าคุณจำที่มาได้ก็ใช้ต่อได้ ถ้าจำไม่ได้แนะนำให้เอาออกจากรายการของ Auto Draft</p></div>
+  <div class="choice" id="choice-4"><h4>ง. ให้แก้กติกาบน NAS ไหม</h4><p>คู่มืออยู่ในโฟลเดอร์แอปแล้ว แต่แชตส่วนใหญ่เริ่มจากกติกาบน NAS จึงต้องบอกให้อ่าน <code>~/cutpro-studio/CLAUDE.md</code> ทุกครั้ง ถ้าเพิ่มบรรทัดนี้ไว้ในกติกาบน NAS ทุกแชตจะใช้ได้เอง</p></div>
+</section>
+
+<section class="top" id="limits">
+  <h2>ข้อจำกัดตอนนี้</h2>
+  <p class="prose">เรื่องที่ควรรู้ก่อนใช้ 1.17.1</p>
+  <ul class="plain">
+    <li>แชตที่เริ่มจากโฟลเดอร์บน NAS ยังไม่รู้จักคำสั่งของแอปเอง ต้องบอกให้อ่าน <code>~/cutpro-studio/CLAUDE.md</code> ก่อน และต้องเปิดแอปไว้</li>
+    <li>Keyframe ที่ซูมหรือเลื่อนภาพเห็นผลในพรีวิวเท่านั้น ส่วน Keyframe ความดังและความทึบได้ผลใน Export ด้วย</li>
+    <li>ถอดเสียงยังฟังชื่อช่อง ยี่ห้อ และชื่อสถานที่ผิดได้ ควรอ่านซับก่อนลงคลิป</li>
+    <li>คำที่ไฮไลต์ว่าเป็นคำเกินเป็นแค่คำแนะนำ และการตัดคำเดียวกลางประโยคที่พูดเร็วอาจสะดุดหู ตัดทั้งประโยคเนียนกว่า</li>
+    <li>หาช็อตบอกฉากได้ดี แต่ยังพลาดเรื่องสี ยี่ห้อ และรุ่นรถ วิดีโอมือถือที่ยังไม่เคยใช้ในงานปิดไว้ก่อน เปิดได้ที่ช่อง “รวมวิดีโอมือถือ”</li>
+    <li>ทำ Shorts ทดสอบการสร้างไฟล์ในสำเนาเท่านั้น ยังไม่เคยสร้างลง NAS จริง ภาพแทรกจากคลิปยาวปิดไว้ก่อน ถ้าเปิดจะครอปตรงกลางภาพ</li>
+    <li>Auto Draft ปิดเสียงเดิมของทุกช็อตแล้วใช้เพลงแทน และให้ร่างมาแบบเดียว</li>
+    <li>⌘S เซฟทับไฟล์เดิม ถ้าอยากเก็บเป็นเวอร์ชันใหม่ต้องใช้ Save As แล้วตั้งเลขเอง</li>
+    <li>อย่าอัปเดตแอประหว่าง Export เพราะงานจะหยุดกลางทาง</li>
+    <li>เพลงที่เก็บด้วยปุ่มเก็บลง NAS จะไปอยู่ในโฟลเดอร์ SFX ต้องย้ายเข้าโฟลเดอร์แนวเพลงเอง</li>
+  </ul>
+</section>
+
+<footer>
+  <p class="prose">ประวัติเวอร์ชันมาจากรายการอัปเดตในแอป ซึ่งดูได้โดยกดเลขเวอร์ชันที่มุมซ้ายบนของแอป เมื่อออกเวอร์ชันใหม่ ให้เพิ่มรายการในไฟล์นี้และทำเครื่องหมายข้อที่ทำเสร็จในแผน วิธีแก้เขียนไว้ที่ต้นไฟล์</p>
+</footer>
+</main>
+</div>
+
+<script>
+// แถบภาพรวม: สร้างจากรายการเวอร์ชันในหน้านี้เอง
+(() => {
+  const AREAS = [['edit', 'ตัดต่อและภาพ'], ['text', 'ข้อความและซับ'], ['audio', 'เสียง'], ['auto', 'ระบบช่วยตัด'], ['files', 'ไฟล์งานและ Export']];
+  const strip = document.getElementById('strip');
+  const read = strip.querySelector('.strip-read');
+  const hint = read.textContent;
+  const el = (tag, props, ...kids) => { const x = Object.assign(document.createElement(tag), props); x.append(...kids); return x; };
+  const phases = [...document.querySelectorAll('.phase')].reverse().map((p) => ({
+    name: p.dataset.short,
+    list: [...p.querySelectorAll('.version')].reverse().map((v) => ({
+      href: '#' + v.id,
+      number: v.querySelector('.number').textContent,
+      title: v.querySelector('h4').textContent,
+      areas: v.dataset.areas.split(' '),
+    })),
+  }));
+  const say = (node, v) => {
+    const show = () => { read.textContent = `${v.number} · ${v.title}`; };
+    const clear = () => { read.textContent = hint; };
+    node.addEventListener('pointerenter', show);
+    node.addEventListener('focus', show);
+    node.addEventListener('pointerleave', clear);
+    node.addEventListener('blur', clear);
+    return node;
+  };
+  const names = el('tr', { className: 'names' }, el('td', { className: 'corner' }));
+  const numbers = el('tr', { className: 'numbers' }, el('th', { className: 'corner', scope: 'row', textContent: 'เวอร์ชัน 1.x' }));
+  const rows = AREAS.map(([, label]) => el('tr', {}, el('th', { scope: 'row', textContent: label })));
+  for (const p of phases) {
+    names.append(el('th', { colSpan: p.list.length, scope: 'colgroup', textContent: p.name, className: 'first' }));
+    p.list.forEach((v, i) => {
+      const first = i ? '' : 'first';
+      const link = el('a', { href: v.href, textContent: v.number.replace(/^1\./, '').replace(/\.0$/, '') });
+      link.setAttribute('aria-label', `${v.number} ${v.title}`);
+      numbers.append(el('th', { scope: 'col', className: first }, say(link, v)));
+      AREAS.forEach(([key, label], r) => {
+        const on = v.areas.includes(key);
+        const mark = on ? say(el('a', { href: v.href, tabIndex: -1 }), v) : el('i', {});
+        if (on) mark.setAttribute('aria-label', `${v.number} แก้เรื่อง${label}`);
+        rows[r].append(el('td', { className: first }, mark));
+      });
+    });
+  }
+  const scroller = strip.querySelector('.strip-scroll');
+  scroller.append(el('table', {}, el('thead', {}, names, numbers), el('tbody', {}, ...rows)));
+  strip.hidden = false;
+  scroller.scrollLeft = scroller.scrollWidth;
+})();
+
+// สารบัญบอกว่ากำลังอ่านส่วนไหน
+(() => {
+  const links = [...document.querySelectorAll('.side > ul > li > a')];
+  const parts = links.map((a) => document.querySelector(a.hash));
+  const update = () => {
+    const atEnd = scrollY > 0 && innerHeight + scrollY >= document.documentElement.scrollHeight - 4;
+    const now = atEnd ? parts.length - 1 : parts.findLastIndex((p) => p.getBoundingClientRect().top < innerHeight * 0.35);
+    links.forEach((a, i) => (i === now ? a.setAttribute('aria-current', 'true') : a.removeAttribute('aria-current')));
+  };
+  addEventListener('scroll', update, { passive: true });
+  addEventListener('resize', update);
+  update();
+})();
+</script>
+</body>
+</html>

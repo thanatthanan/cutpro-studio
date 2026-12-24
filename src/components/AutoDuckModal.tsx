@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { X, Music2, Eraser } from 'lucide-react';
 import { Keyframe, MediaAsset, TimelineClip, Track } from '../types/editor';
 import { Range, buildDuckKeyframes, computeSpeechRanges, detectSilencesRemote } from '../utils/silence';
+import { addedByAi } from '../utils/transcript';
 import { Slider } from './SilenceCutModal';
 
 interface AutoDuckModalProps {
@@ -38,7 +39,7 @@ export const AutoDuckModal: React.FC<AutoDuckModalProps> = ({ tracks, clips, ass
 
   const audioTracks = useMemo(() => tracks.filter((t) => t.type === 'audio').sort((a, b) => a.order - b.order), [tracks]);
   const playable = (c: TimelineClip) => c.type === 'audio' && c.enabled && !c.effects.muted && !!assets[c.assetId];
-  const isSpeechCandidate = (c: TimelineClip) => playable(c) && c.aiTag !== 'ai';
+  const isSpeechCandidate = (c: TimelineClip) => playable(c) && !addedByAi(c, assets[c.assetId]);
 
   const [roles, setRoles] = useState<Record<string, 'speech' | 'music' | 'none'>>(() => {
     const r: Record<string, 'speech' | 'music' | 'none'> = {};

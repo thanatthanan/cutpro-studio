@@ -30,12 +30,13 @@ const uid = (p) => `${p}_${Date.now().toString(36)}_${(uidN += 1)}_${Math.random
 // คลิปที่ AI เคยใส่ไว้ (รันซ้ำแล้วแทนที่ ไม่ซ้อน)
 function isAiGenerated(c, assets, nasAssetsDir) {
   if (c.trackId === 'v1') return false;
-  if (c.aiTag === 'ai') return true;
   const a = assets[c.assetId];
   if (a?.path && nasAssetsDir && a.path.startsWith(nasAssetsDir)) {
     const n = path.basename(a.path);
-    if (/^SFX_/i.test(n) || n === FX_FLASH) return true;
+    if (c.aiTag === 'ai' || /^SFX_/i.test(n) || n === FX_FLASH) return true;
   }
+  // แชตมักติดป้ายเดียวกันให้ฟุตเทจและเสียงพูดของผู้ใช้ด้วย จึงลบเฉพาะข้อความกับของจากคลัง
+  if (c.aiTag === 'ai' && c.type === 'text') return true;
   if (c.type === 'text' && c.textStyle) {
     const t = c.textStyle;
     if (c.effects?.posY === -480 && String(t.color).toLowerCase() === '#ffdd00' && c.startTime < 0.05) return true;

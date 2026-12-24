@@ -1,3 +1,4 @@
+// แชต Claude: อ่าน CLAUDE.md ในโฟลเดอร์แอปก่อน มีคำสั่งค้นช็อต อ่านบทพูด และตรวจไฟล์โปรเจกต์
 import express from 'express';
 import cors from 'cors';
 import multer from 'multer';
@@ -23,6 +24,7 @@ import { PHONE_BACKUP_DIR, relinkAssets, uploadName } from './relink.mjs';
 import { createTranscripts } from './transcripts.mjs';
 import { createShorts } from './shorts.mjs';
 import { createShots } from './shots.mjs';
+import { checkProject } from './projectCheck.mjs';
 
 const execFileAsync = promisify(execFile);
 const APP_VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -93,6 +95,15 @@ process.on('unhandledRejection', (reason) => {
   console.error('[CutPro Engine] Unhandled rejection:', reason);
 });
 
+// แอปอ่านและส่งไฟล์ใดก็ได้ในเครื่อง จึงรับเฉพาะโปรแกรมและหน้าเว็บที่เปิดจาก Mac เครื่องนี้
+// เว็บอื่นที่เปิดค้างไว้ในเบราว์เซอร์ก็ส่งคำขอมาที่ localhost ได้ ต้องดูว่าคำขอมาจากหน้าไหน
+const isThisMac = (url) => URL.canParse(url) && ['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname);
+app.use((req, res, next) => {
+  const { host, origin, referer, 'sec-fetch-site': site } = req.headers;
+  const page = origin || referer; // คำสั่งจากโปรแกรม เช่น cutpro ไม่มีทั้งสองอย่าง
+  if (isThisMac(`http://${host}`) && (page ? isThisMac(page) : site !== 'cross-site')) return next();
+  res.status(403).json({ error: 'แอปรับคำสั่งจาก Mac เครื่องนี้เท่านั้น' });
+});
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 
@@ -312,6 +323,7 @@ app.get('/api/health', (_req, res) => {
     nasAssetsDir: NAS_ASSETS_DIR,
     platform: process.platform,
     fontPath: getThaiFontPath(),
+    guide: path.join(ROOT_DIR, 'CLAUDE.md'), // แชตที่เรียก API จากโฟลเดอร์อื่นจะรู้ว่ามีคู่มือ
   });
 });
 
@@ -369,6 +381,20 @@ app.post('/api/project/read', (req, res) => {
     res.json({ data, version: hashId(raw) });
   } catch (err) {
     res.status(err.code === 'ENOENT' ? 404 : 500).json({ error: err.message });
+  }
+});
+
+// ตรวจไฟล์โปรเจกต์ที่แชตหรือสคริปต์เขียน ก่อนส่งให้ผู้ใช้เปิด (คำสั่ง ./cutpro check) · อ่านอย่างเดียว ไม่นับว่าเป็นการเปิดหรือเซฟงาน
+app.post('/api/project/check', async (req, res) => {
+  try {
+    const { path: file = null, project } = req.body || {};
+    let fonts = null;
+    try {
+      fonts = new Set(installedFonts().map((f) => f.family));
+    } catch {}
+    res.json(await checkProject(project ?? parseProject(readProjectText(file)), { file, uploadDir: UPLOAD_DIR, roots: MEDIA_ROOTS, fonts }));
+  } catch (err) {
+    res.status(err.code === 'ENOENT' ? 404 : 400).json({ error: err instanceof SyntaxError ? `ไฟล์ไม่ใช่ JSON ที่ครบถ้วน: ${err.message}` : err.message });
   }
 });
 
@@ -1297,7 +1323,7 @@ app.get('/api/shots/status', async (_req, res) => {
   }
 });
 
-for (const action of ['settings', 'search', 'plan', 'instead']) {
+for (const action of ['settings', 'search', 'browse', 'plan', 'instead']) {
   app.post(`/api/shots/${action}`, async (req, res) => {
     try {
       res.json(await shots[action](req.body || {}));
@@ -2380,19 +2406,20 @@ app.get('/api/silence-detect/:jobId', (req, res) => {
 
 // รายชื่อฟอนต์ในเครื่อง (อ่านจาก macOS ผ่าน render-title --list-fonts) — แคชไว้ 60 วิ ฟอนต์ที่เพิ่งติดตั้งจะขึ้นเมื่อกดรีเฟรช
 let fontListCache = { at: 0, fonts: null };
-app.get('/api/fonts', (req, res) => {
-  try {
-    const fresh = req.query.refresh === '1';
-    if (!fresh && fontListCache.fonts && Date.now() - fontListCache.at < 60000) {
-      return res.json({ fonts: fontListCache.fonts });
-    }
+function installedFonts(refresh = false) {
+  if (refresh || !fontListCache.fonts || Date.now() - fontListCache.at >= 60000) {
     const out = execFileSync(path.join(CACHE_DIR, 'render-title'), ['--list-fonts'], {
       timeout: 20000,
       maxBuffer: 16 * 1024 * 1024,
     });
     const fonts = JSON.parse(out.toString('utf8')).sort((a, b) => a.family.localeCompare(b.family));
     fontListCache = { at: Date.now(), fonts };
-    res.json({ fonts });
+  }
+  return fontListCache.fonts;
+}
+app.get('/api/fonts', (req, res) => {
+  try {
+    res.json({ fonts: installedFonts(req.query.refresh === '1') });
   } catch (err) {
     res.status(500).json({ error: `อ่านรายชื่อฟอนต์ไม่ได้: ${err.message}` });
   }
@@ -2414,6 +2441,10 @@ app.get('/api/fonts', (req, res) => {
   }
 })();
 
-app.listen(PORT, () => {
-  console.log(`CutPro Studio v${APP_VERSION} Engine listening on http://localhost:${PORT}`);
-});
+// เปิดเฉพาะที่อยู่ภายในเครื่อง เครื่องอื่นในเครือข่ายจึงต่อเข้ามาไม่ได้ (localhost เป็นได้ทั้งสองแบบ)
+for (const host of ['127.0.0.1', '::1']) {
+  app.listen(PORT, host, (err) => {
+    if (err) console.error(`[CutPro Engine] เปิดที่ ${host} พอร์ต ${PORT} ไม่ได้: ${err.message}`);
+    else if (host === '127.0.0.1') console.log(`CutPro Studio v${APP_VERSION} Engine listening on http://localhost:${PORT}`);
+  });
+}

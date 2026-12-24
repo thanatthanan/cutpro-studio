@@ -139,6 +139,12 @@ export function voiceClips(clips: TimelineClip[], tracks: Track[], assets: Recor
 /** เพลง SFX โลโก้ จากคลังของช่อง */
 export const isLibraryFile = (asset?: MediaAsset) => Boolean(asset?.path.includes('/03_Assets/'));
 
+/**
+ * ชิ้นที่ AI Local ของแอปใส่ให้ (เพลง SFX แฟลช ข้อความ) เครื่องมืออื่นข้ามไป และแทนที่ได้เมื่อรันซ้ำ
+ * แชตที่เขียนไฟล์โปรเจกต์มักติดป้ายเดียวกันให้ฟุตเทจของผู้ใช้ด้วย อันนั้นไม่นับ
+ */
+export const addedByAi = (c: TimelineClip, asset?: MediaAsset) => c.aiTag === 'ai' && (c.type === 'text' || isLibraryFile(asset));
+
 const speedOf = (c: TimelineClip) => c.effects.speed || 1;
 export const endOf = (c: TimelineClip) => c.startTime + c.duration;
 export const toTimeline = (c: TimelineClip, t: number) =>

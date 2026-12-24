@@ -3,6 +3,7 @@ import { X, Scissors, AudioLines } from 'lucide-react';
 import { MediaAsset, TimelineClip, Track } from '../types/editor';
 import { Range, SilenceDriver, computeSilentRanges } from '../utils/silence';
 import { JumpZoomOptions, loadJumpZoomOptions, saveJumpZoomOptions } from '../utils/jumpZoom';
+import { addedByAi } from '../utils/transcript';
 
 interface SilenceCutModalProps {
   tracks: Track[];
@@ -69,7 +70,7 @@ export const SilenceCutModal: React.FC<SilenceCutModalProps> = ({ tracks, clips,
   // คลิปที่ใช้ฟังเสียงได้: คลิปเสียง หรือวิดีโอที่ไม่ได้ปิดเสียง (และไม่ใช่เพลง/SFX ที่ AI ใส่)
   const isListenable = (c: TimelineClip) => {
     const a = assets[c.assetId];
-    if (!a || !c.enabled || c.effects.muted || c.aiTag === 'ai') return false;
+    if (!a || !c.enabled || c.effects.muted || addedByAi(c, a)) return false;
     return c.type === 'audio' || (c.type === 'video' && a.hasAudio);
   };
   const listenableTracks = sortedTracks.filter((t) => clips.some((c) => c.trackId === t.id && isListenable(c)));

@@ -1,0 +1,282 @@
+// ============================================================
+// ตรวจไฟล์โปรเจกต์ที่แชตหรือสคริปต์เขียนขึ้น ก่อนส่งให้ผู้ใช้เปิดดู · อ่านอย่างเดียว ไม่แก้อะไร
+//   fix  = จอในแอปหรือไฟล์ที่ Export จะไม่ตรงกับที่ตั้งใจแน่ ๆ
+//   look = อาจตั้งใจไว้แล้วก็ได้ ให้ดูอีกที
+// ============================================================
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { relinkAssets } from './relink.mjs';
+
+const execFileAsync = promisify(execFile);
+
+const TRANSITIONS = new Set(['none', 'dissolve', 'fade-black', 'fade-white', 'slide-left', 'slide-right']);
+/** ช่วงที่ Export ยอมรับ ค่าที่เกินถูกปรับให้อยู่ในช่วงโดยไม่บอก */
+const LIMITS = { scale: [10, 400], speed: [0.25, 4], opacity: [0, 100], volume: [0, 200] };
+const THROWAWAY = /^(\/private)?\/(tmp|var\/folders)\//;
+const EDGE = 2; // px ที่ภาพขาดได้โดยไม่เห็นเป็นขอบดำ
+
+const isNumber = (v) => typeof v === 'number' && Number.isFinite(v);
+const seconds = (t) => `${Math.round(t * 100) / 100}`;
+const span = ([a, b]) => `${seconds(a)}–${seconds(b)}`;
+const endOf = (c) => c.startTime + c.duration;
+
+/** ข้อมูลจริงของไฟล์สื่อ · null = เปิดไม่ได้ */
+async function probe(file) {
+  try {
+    const fields = 'format=duration:stream=codec_type,duration,width,height,pix_fmt:stream_disposition=attached_pic:stream_tags=rotate:stream_side_data=rotation';
+    const { stdout } = await execFileAsync('ffprobe', ['-v', 'error', '-show_entries', fields, '-of', 'json', file], { timeout: 30000 });
+    const { format = {}, streams = [] } = JSON.parse(stdout);
+    const picture = streams.find((s) => s.codec_type === 'video' && !s.disposition?.attached_pic);
+    const turn = Math.abs(Number(picture?.tags?.rotate ?? picture?.side_data_list?.find((d) => d.rotation !== undefined)?.rotation ?? 0));
+    const sideways = turn === 90 || turn === 270;
+    return {
+      duration: Number(format.duration) || 0,
+      width: sideways ? picture?.height : picture?.width,
+      height: sideways ? picture?.width : picture?.height,
+      hasAudio: streams.some((s) => s.codec_type === 'audio'),
+      seeThrough: /a|pal8/.test(String(picture?.pix_fmt ?? '').replace(/^gray/, '')) || /\.(webm|gif)$/i.test(file),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** ทำทีละ n งานพร้อมกัน */
+async function inParallel(items, n, fn) {
+  const out = new Map();
+  const queue = [...items];
+  await Promise.all(Array.from({ length: n }, async () => {
+    while (queue.length) {
+      const item = queue.shift();
+      out.set(item, await fn(item));
+    }
+  }));
+  return out;
+}
+
+/**
+ * ภาพของคลิปขาดจากขอบจอมากสุดกี่ px และต้อง scale อย่างน้อยเท่าไรจึงเต็ม · null = เต็มจอ (หรือหมุนอยู่ ไม่เดา)
+ * คิดแบบเดียวกับ Export: ย่อให้พอดีจอก่อน แล้วคูณ scale เลื่อนด้วย posX/posY ตัดขอบด้วย crop
+ */
+function shortOfFrame({ effects: ef }, { width: w, height: h }, { width: W, height: H }) {
+  if (!w || !h || Math.abs(ef.rotation || 0) > 0.1) return null;
+  const fit = Math.min(W / w, H / h);
+  const k = (fit * (ef.scale ?? 100)) / 100;
+  const short = (size, frame, shift, cutBefore, cutAfter) => {
+    const from = frame / 2 + shift - (size * k) / 2;
+    return Math.max(from + (size * k * (cutBefore || 0)) / 100, frame - from - size * k * (1 - (cutAfter || 0) / 100));
+  };
+  const [x, y] = [ef.posX || 0, ef.posY || 0];
+  const px = Math.max(short(w, W, x, ef.cropLeft, ef.cropRight), short(h, H, y, ef.cropTop, ef.cropBottom));
+  if (px <= EDGE) return null;
+  const cropped = ef.cropLeft || ef.cropRight || ef.cropTop || ef.cropBottom;
+  return { px: Math.round(px), scale: cropped ? null : Math.ceil(Math.max((W + 2 * Math.abs(x)) / w, (H + 2 * Math.abs(y)) / h) / fit * 100) };
+}
+
+/**
+ * file = ที่อยู่ของไฟล์โปรเจกต์ · fonts = ชื่อฟอนต์ที่มีในเครื่อง (null = ไม่รู้)
+ * → { ok, problems: [{ level, text, where: [คลิปที่พบ] }], summary }
+ */
+export async function checkProject(project, { file = null, uploadDir, roots, fonts = null }) {
+  const found = new Map();
+  const say = (level, text, where) => {
+    const entry = found.get(text) ?? { level, text, where: [] };
+    if (where) entry.where.push(where);
+    found.set(text, entry);
+  };
+  const answer = (summary = null) => {
+    const problems = [...found.values()].sort((a, b) => (a.level === b.level ? 0 : a.level === 'fix' ? -1 : 1));
+    return { ok: !problems.some((p) => p.level === 'fix'), problems, summary };
+  };
+
+  // ---------- โครงไฟล์ ----------
+  const { sequence, tracks, clips, assets = {} } = project ?? {};
+  if (!sequence || !Array.isArray(tracks) || !Array.isArray(clips)) {
+    say('fix', 'ไม่ใช่ไฟล์โปรเจกต์ CutPro ต้องมี sequence, tracks (รายการ) และ clips (รายการ)');
+    return answer();
+  }
+  if (Array.isArray(assets)) {
+    say('fix', 'assets ต้องเป็น { "id ของไฟล์": { …ข้อมูลไฟล์ } } ไม่ใช่รายการ [ ] แอปจึงหาไฟล์ของคลิปไม่เจอเลย');
+    return answer();
+  }
+  const { width: W, height: H, fps } = sequence;
+  if (![W, H, fps].every((v) => isNumber(v) && v > 0)) say('fix', 'sequence ต้องมี width, height และ fps เป็นตัวเลข');
+  else if (W % 2 || H % 2) say('fix', `ขนาดภาพ ${W}×${H} ต้องเป็นเลขคู่ทั้งสองด้าน`);
+
+  const trackOf = new Map();
+  const orders = new Set();
+  for (const t of tracks) {
+    if (!t?.id || trackOf.has(t.id)) say('fix', 'id ของแทร็กว่างหรือซ้ำกัน', t?.name ?? t?.id);
+    if (t?.type !== 'video' && t?.type !== 'audio') say('fix', 'type ของแทร็กต้องเป็น "video" หรือ "audio" (ข้อความอยู่แทร็ก video)', t?.name ?? t?.id);
+    if (!isNumber(t?.order)) say('fix', 'แทร็กไม่มี order (0 = ล่างสุด)', t?.name ?? t?.id);
+    else if (orders.has(`${t.type}${t.order}`)) say('look', 'แทร็กชนิดเดียวกันใช้ order ซ้ำกัน ลำดับชั้นภาพจึงไม่แน่นอน', t.name ?? t.id);
+    orders.add(`${t?.type}${t?.order}`);
+    trackOf.set(t?.id, t);
+  }
+
+  // ---------- คลิปทีละชิ้น ----------
+  const label = (c) => {
+    const name = c.type === 'text' ? c.textStyle?.content : (assets[c.assetId]?.name ?? c.name);
+    return `${trackOf.get(c.trackId)?.name ?? c.trackId} ที่ ${isNumber(c.startTime) ? seconds(c.startTime) : '?'} วิ ${String(name ?? '').replace(/\s+/g, ' ').slice(0, 44)}`.trim();
+  };
+  const ids = new Set();
+  const sound = []; // คลิปที่ข้อมูลครบพอจะตรวจต่อได้
+  for (const c of clips) {
+    const at = label(c);
+    if (!c.id || ids.has(c.id)) say('fix', 'id ของคลิปว่างหรือซ้ำกัน เลือกหรือลบชิ้นหนึ่งจะโดนอีกชิ้นไปด้วย', at);
+    ids.add(c.id);
+    const track = trackOf.get(c.trackId);
+    const asset = assets[c.assetId];
+    if (!track) say('fix', 'trackId ไม่ตรงกับแทร็กไหน คลิปจึงไม่ขึ้น', at);
+    else if (['video', 'image', 'text', 'audio'].includes(c.type) && (track.type === 'audio') !== (c.type === 'audio')) {
+      say('fix', 'คลิปเสียงต้องอยู่แทร็ก audio ส่วนวิดีโอ รูปภาพ และข้อความต้องอยู่แทร็ก video', at);
+    }
+    if (typeof c.enabled !== 'boolean') say('fix', 'ไม่มี enabled: true จอในแอปจะซ่อนคลิปนี้ แต่ Export ยังใส่ให้', at);
+    if (!c.effects) say('fix', 'ไม่มี effects หน้าเว็บจะเปิดไม่ขึ้น (อย่างน้อยต้องมี posX, posY, scale, opacity, speed, volume, muted)', at);
+    const times = [c.startTime, c.duration, ...(c.type === 'text' ? [] : [c.sourceStart])];
+    if (!times.every(isNumber)) say('fix', 'startTime, duration และ sourceStart ต้องเป็นตัวเลข (วินาที)', at);
+    else if (c.duration <= 0 || c.startTime < -0.001 || c.sourceStart < -0.001) say('fix', 'เวลาติดลบหรือความยาวเป็นศูนย์', at);
+    if (c.type === 'text') {
+      if (!c.textStyle) say('fix', 'คลิปข้อความไม่มี textStyle', at);
+      else if (!String(c.textStyle.content ?? '').trim()) say('fix', 'คลิปข้อความว่าง ถ้าเป็น "" Export จะเขียนคำว่า Title แทน', at);
+      const font = c.textStyle?.fontFamily;
+      if (font && fonts && !fonts.has(font)) say('fix', `ไม่มีฟอนต์ "${font}" ในเครื่อง ข้อความจะกลายเป็นฟอนต์ของระบบ`, at);
+    } else if (!asset) {
+      say('fix', 'assetId ไม่มีอยู่ใน assets คลิปจึงว่าง', at);
+    } else if (c.type === 'audio' ? asset.mediaType === 'image' : asset.mediaType === 'audio') {
+      say('fix', `type ของคลิปเป็น "${c.type}" แต่ไฟล์เป็น "${asset.mediaType}"`, at);
+    }
+    for (const x of [c.transitionIn, c.transitionOut]) {
+      if (x && !TRANSITIONS.has(x.type)) say('fix', `ไม่มีทรานซิชันชื่อ "${x.type}" จึงไม่ทำงาน ใช้ได้: ${[...TRANSITIONS].slice(1).join(', ')}`, at);
+    }
+    for (const [key, [min, max]] of Object.entries(LIMITS)) {
+      const v = c.effects?.[key];
+      if (v !== undefined && !(isNumber(v) && v >= min && v <= max)) say('fix', `${key} ต้องอยู่ระหว่าง ${min} ถึง ${max}`, `${at} (${v})`);
+    }
+    for (const [key, list] of Object.entries(c.keyframes ?? {})) {
+      if (!Array.isArray(list) || !list.every((k) => isNumber(k?.time) && isNumber(k?.value))) say('fix', `keyframes.${key} ต้องเป็นรายการของ { time, value }`, at);
+      else if (list.length > 1 && ['posX', 'posY', 'scale'].includes(key)) say('fix', `ภาพขยับตาม keyframes.${key} เฉพาะในจอพรีวิว Export ยังไม่ขยับตาม`, at);
+    }
+    if (isNumber(W) && c.effects && c.type === 'text' && (Math.abs(c.effects.posX || 0) > W / 2 || Math.abs(c.effects.posY || 0) > H / 2)) {
+      say('fix', 'กึ่งกลางของข้อความอยู่นอกจอ (posX และ posY นับจากกลางจอ)', at);
+    }
+    if (track && c.effects && times.every(isNumber) && c.duration > 0) sound.push(c);
+  }
+
+  // ---------- ไฟล์จริง ----------
+  const usedIds = [...new Set(sound.filter((c) => assets[c.assetId]?.path).map((c) => c.assetId))];
+  const nameOf = (id) => assets[id].name ?? path.basename(assets[id].path);
+  const stats = await inParallel(usedIds, 8, (id) => fs.promises.stat(assets[id].path).catch(() => null));
+  const gone = usedIds.filter((id) => !stats.get(id)?.isFile());
+  if (gone.length) {
+    const { relinked, offline } = await relinkAssets(gone.map((id) => ({ ...assets[id], id })), { projectFile: file, uploadDir, roots });
+    for (const drive of offline) say('fix', `ต่อไดรฟ์ "${drive}" ไม่ได้ ไฟล์ในนั้นจึงยังตรวจไม่ได้`);
+    for (const id of gone) {
+      if (relinked[id]) say('look', 'ไฟล์ย้ายที่ เปิดในแอปจะหาเจอเอง แต่ Export ด้วยสคริปต์จะข้ามคลิปนี้ ควรแก้ path', `${nameOf(id)} → ${relinked[id]}`);
+      else if (!offline.length) say('fix', 'ไม่พบไฟล์', assets[id].path);
+    }
+  }
+  const real = await inParallel(usedIds.filter((id) => !gone.includes(id)), 6, (id) => probe(assets[id].path));
+  for (const [id, info] of real) {
+    const a = assets[id];
+    if (!info) {
+      say('fix', 'เปิดไฟล์นี้ไม่ได้ ไฟล์อาจเสียหรือยังคัดลอกไม่เสร็จ', a.path);
+      continue;
+    }
+    if (a.id !== undefined && a.id !== id) say('fix', 'id ในข้อมูลไฟล์ไม่ตรงกับชื่อช่องใน assets', nameOf(id));
+    if (THROWAWAY.test(a.path)) say('fix', 'ไฟล์อยู่ในโฟลเดอร์ชั่วคราวของเครื่อง จะหายไปเอง ย้ายไปเก็บที่อื่นก่อน', a.path);
+    if (a.size !== stats.get(id).size) say('look', 'size ไม่ตรงกับไฟล์จริง ถ้าไฟล์ถูกย้าย แอปจะหาไม่เจอ (เอาข้อมูลไฟล์จาก /api/import-paths)', nameOf(id));
+    let streams = null;
+    try {
+      streams = new URL(a.streamUrl, 'http://x').searchParams.get('path');
+    } catch {}
+    if (streams !== a.path) say('fix', 'streamUrl ไม่ชี้ไปที่ไฟล์นี้ จอในแอปจะว่าง (เอาข้อมูลไฟล์จาก /api/import-paths)', nameOf(id));
+    if (a.mediaType === 'video' && !info.width) say('fix', 'mediaType เป็น "video" แต่ในไฟล์ไม่มีภาพ', nameOf(id));
+  }
+
+  for (const c of sound) {
+    const info = real.get(c.assetId);
+    const a = assets[c.assetId];
+    if (!info || a.mediaType === 'image') continue;
+    if (c.type === 'audio' && !info.hasAudio) say('fix', 'ไฟล์นี้ไม่มีเสียง', label(c));
+    else if (c.type === 'audio' && !a.hasAudio) say('fix', 'hasAudio ของไฟล์นี้เป็น false เสียงจึงไม่ออก', label(c));
+    const over = c.sourceStart + c.duration * (c.effects.speed || 1) - info.duration;
+    if (info.duration && over > 0.1) {
+      say(over > 0.5 ? 'fix' : 'look', `ใช้เลยท้ายไฟล์ ${c.type === 'audio' ? 'เสียงจะเงียบ' : 'ภาพจะค้าง'}ช่วงท้าย`, `${label(c)} เกิน ${seconds(over)} วิ (ไฟล์ยาว ${seconds(info.duration)})`);
+    }
+  }
+
+  // ---------- ไทม์ไลน์ ----------
+  const shown = sound.filter((c) => c.enabled && !trackOf.get(c.trackId).muted);
+  const end = shown.reduce((m, c) => Math.max(m, endOf(c)), 0);
+  for (const t of tracks) {
+    const row = shown.filter((c) => c.trackId === t.id).sort((a, b) => a.startTime - b.startTime);
+    row.forEach((c, i) => {
+      const next = row[i + 1];
+      const over = next ? endOf(c) - next.startTime : 0;
+      if (over > 0.05) say('look', t.type === 'audio' ? 'เสียงซ้อนกันบนแทร็กเดียว ได้ยินพร้อมกัน' : 'คลิปซ้อนกันบนแทร็กเดียว ชิ้นหลังบังชิ้นแรก', `${label(next)} ทับ ${seconds(over)} วิ`);
+    });
+  }
+
+  // เสียงเดิมของวิดีโอเปิดอยู่ และมีคลิปเสียงของไฟล์เดียวกันเล่นช่วงเดียวกันอีกชั้น
+  const offset = (c) => c.sourceStart - c.startTime * (c.effects.speed || 1);
+  for (const v of shown) {
+    if (v.type !== 'video' || v.effects.muted || !assets[v.assetId]?.hasAudio) continue;
+    const twin = shown.find((c) => c.type === 'audio' && !c.effects.muted && c.assetId === v.assetId && Math.abs(offset(c) - offset(v)) < 0.1 && Math.min(endOf(c), endOf(v)) - Math.max(c.startTime, v.startTime) > 0.1);
+    if (twin) say('fix', 'เสียงซ้อนสองชั้น: คลิปวิดีโอยังไม่ปิดเสียง (effects.muted) ทั้งที่มีคลิปเสียงของไฟล์เดียวกันแล้ว', label(v));
+  }
+
+  // ป้ายที่แอปใช้กับของที่ตัวเองใส่ ติดมาที่ฟุตเทจ = สคริปต์ติดให้ทุกชิ้น
+  const tagged = clips.filter((c) => c.aiTag === 'ai');
+  if (tagged.some((c) => c.type !== 'text' && !assets[c.assetId]?.path?.includes('/03_Assets/'))) {
+    say('look', 'คลิปติดป้าย aiTag ไว้ ถ้าผู้ใช้กด "ตกแต่งไทม์ไลน์" ข้อความ เพลง และเอฟเฟกต์ที่ติดป้ายจะถูกแทนที่ (ป้ายนี้ของแอป ไม่ต้องใส่)', `${tagged.length} คลิป`);
+  }
+
+  // ช่วงที่ไม่มีภาพ และช่วงที่ภาพไม่เต็มจอ
+  if (isNumber(W) && isNumber(H) && fps > 0) {
+    const pictures = shown.filter((c) => (c.type === 'video' || c.type === 'image') && (c.effects.opacity ?? 100) > 0);
+    const state = new Map(pictures.map((c) => {
+      const info = real.get(c.assetId) ?? assets[c.assetId] ?? {};
+      return [c, { c, seeThrough: info.seeThrough, short: shortOfFrame(c, info, sequence) }];
+    }));
+    const edges = [...new Set([0, end, ...pictures.flatMap((c) => [c.startTime, endOf(c)])])].filter((t) => t >= 0 && t <= end).sort((a, b) => a - b);
+    const black = [];
+    const partial = new Map(); // คลิป → ที่ขาด
+    for (let i = 0; i + 1 < edges.length; i++) {
+      const [from, to] = [edges[i], edges[i + 1]];
+      if (to - from < Math.max(0.011, 0.5 / fps)) continue; // Export ปิดช่องที่แคบขนาดนี้ให้เอง
+      const mid = (from + to) / 2;
+      // ภาพโปร่งใส (โลโก้ สติกเกอร์) ไม่นับเป็นพื้นภาพ
+      const layers = pictures.filter((c) => c.startTime <= mid && endOf(c) > mid).map((c) => state.get(c)).filter((x) => !x.seeThrough);
+      if (!layers.length) {
+        if (black.at(-1)?.[1] === from) black.at(-1)[1] = to;
+        else black.push([from, to]);
+      } else if (layers.every((x) => x.short)) {
+        const best = layers.reduce((x, y) => (y.short.px < x.short.px ? y : x));
+        partial.set(best.c, best.short);
+      }
+    }
+    for (const gap of black) say('look', 'ช่วงที่ไม่มีภาพ เห็นเป็นพื้นดำ', `${span(gap)} วิ`);
+    for (const [c, { px, scale }] of partial) say('look', 'ภาพไม่เต็มจอ เห็นขอบดำ', `${label(c)} ขาด ${px} px${scale ? ` ต้อง scale ${scale} ขึ้นไป` : ''}`);
+  }
+
+  const { inPoint, outPoint } = project;
+  if (isNumber(inPoint) || isNumber(outPoint)) {
+    const range = [inPoint ?? 0, outPoint ?? end];
+    if (range[0] > 0.05 || range[1] < end - 0.05) say('look', 'ตั้งช่วง In–Out ไว้ Export จากแอปจะได้แค่ช่วงนี้', `${span(range)} จากทั้งหมด ${seconds(end)} วิ`);
+  }
+
+  const count = (...types) => shown.filter((c) => types.includes(c.type)).length;
+  return answer({
+    name: sequence.name ?? null,
+    width: W,
+    height: H,
+    fps,
+    duration: Math.round(end * 100) / 100,
+    pictures: count('video', 'image'),
+    texts: count('text'),
+    sounds: count('audio'),
+  });
+}

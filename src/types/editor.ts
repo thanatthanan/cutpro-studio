@@ -141,7 +141,7 @@ export interface TimelineClip {
   transitionIn?: ClipTransition;
   transitionOut?: ClipTransition;
   keyframes?: ClipKeyframes;
-  aiTag?: string; // 'ai' = สร้างโดย AI Local (Auto Draft / ตกแต่งไทม์ไลน์) — แทนที่ได้เมื่อรันซ้ำ
+  aiTag?: string; // 'ai' = สร้างโดย AI Local (Auto Draft / ตกแต่งไทม์ไลน์) — แทนที่ได้เมื่อรันซ้ำ (ใช้ผ่าน addedByAi)
 }
 
 export interface Track {
