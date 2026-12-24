@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
-const PHONE_BACKUP_DIR = '/Volumes/personal_folder/MobileBackup';
+export const PHONE_BACKUP_DIR = '/Volumes/personal_folder/MobileBackup';
 
 const originalName = (p) => path.basename(p).replace(/^\d{13}_/, '').normalize('NFC');
 /** ชื่อที่แอปตั้งให้ตอนอัปโหลด: อักขระพิเศษและช่องว่างกลายเป็น _ */

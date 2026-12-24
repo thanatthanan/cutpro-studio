@@ -274,6 +274,8 @@ export function createTranscripts({ cacheDir, whisper }) {
   }
 
   return {
+    /** กำลังถอดเสียงอยู่ */
+    running: () => running !== null,
     status,
     load,
 

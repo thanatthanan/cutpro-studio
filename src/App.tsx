@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Folder, Sliders, HardDrive, RefreshCw, PanelRight, LayoutTemplate, Film, ScrollText } from 'lucide-react';
+import { Folder, Sliders, HardDrive, RefreshCw, PanelRight, LayoutTemplate, Film, ScanSearch, ScrollText } from 'lucide-react';
 
 type LayoutPreset = 'classic' | 'vertical-right';
 import { useEditorStore } from './store/useEditorStore';
@@ -21,6 +21,7 @@ import { PolishModal } from './components/PolishModal';
 import { ColorMatchModal } from './components/ColorMatchModal';
 import { SilenceCutModal } from './components/SilenceCutModal';
 import { TranscriptPanel } from './components/TranscriptPanel';
+import { ShotFinder, type ShotMode } from './components/ShotFinder';
 import { existingSubtitles } from './utils/subtitles';
 import { AutoDuckModal } from './components/AutoDuckModal';
 import { JumpZoomModal } from './components/JumpZoomModal';
@@ -31,7 +32,9 @@ import { RecoverModal, UnsavedWork } from './components/RecoverModal';
 import { getAutosaveId, getTabProjectPath, getTabProjectVersion, openAutosaveIds, setTabProjectPath, startNewAutosave } from './utils/tabStorage';
 import { RelinkResult, relinkMessage, withNewPaths } from './utils/relink';
 import { shortcutKey } from './utils/shortcutKey';
+import { placeShots, replaceShot, restoreClips, type Placement } from './utils/shots';
 import { uid } from './utils/timecode';
+import { request } from './utils/useTranscripts';
 import { applyFillCrop, isLowResCrop } from './utils/autoCrop';
 import { ClipEffects, MediaAsset, ProjectData, TimelineClip } from './types/editor';
 
@@ -39,7 +42,8 @@ const ACTIVE_EXPORT_KEY = 'cutpro_active_export_v1';
 
 export default function App() {
   const store = useEditorStore();
-  const [leftTab, setLeftTab] = useState<'project' | 'effects' | 'nas' | 'source' | 'speech'>('project');
+  const [leftTab, setLeftTab] = useState<'project' | 'effects' | 'nas' | 'source' | 'speech' | 'shots'>('project');
+  const [shotMode, setShotMode] = useState<ShotMode>('search');
   const [sourceAssetId, setSourceAssetId] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [importProgress, setImportProgress] = useState<{ percent: number; label: string } | null>(null);
@@ -618,6 +622,7 @@ export default function App() {
       ? store.clips.find((c) => c.id === store.selectedClipIds[0]) || null
       : linkedPairPrimary;
   const effectiveSelectedCount = linkedPairPrimary ? 1 : store.selectedClipIds.length;
+  const selectedShot = selectedClip?.type === 'video' ? selectedClip : null;
 
   // Master playback animation loop (supports J/K/L forward & reverse speeds)
   const lastFrameRef = useRef<number | null>(null);
@@ -826,9 +831,43 @@ export default function App() {
     }
   };
 
-  // แทรกโปรเจกต์ insert (.json) ลง timeline ที่หัวอ่าน โดยไม่แทนที่โปรเจกต์ที่เปิดอยู่
   const latestStoreRef = useRef(store);
   latestStoreRef.current = store;
+
+  // ---------- หาช็อต ----------
+  /** ดึงช็อตจากคลังเข้าโปรเจกต์ → ที่อยู่ไฟล์: asset */
+  const fetchShots = async (paths: string[]) => {
+    const { assets }: { assets: MediaAsset[] } = await request('/api/import-paths', { paths, transcribe: false });
+    const { resolved } = latestStoreRef.current.addAssets(assets);
+    return new Map(assets.map((a, i) => [a.path, resolved[i]]));
+  };
+  const placeShotsOnTimeline = (shots: Placement[]) => {
+    const s = latestStoreRef.current;
+    const { tracks, clips, added } = placeShots(s, shots, uid);
+    s.setIsPlaying(false);
+    s.pushHistory(s.captureSnapshot());
+    s.setTracks(tracks);
+    s.setClips(clips);
+    s.setSelectedClipIds(added.length === 1 ? [added[0].id] : []);
+    const names = [...new Set(added.map((c) => tracks.find((t) => t.id === c.trackId)?.name))].join(', ');
+    s.showToast(`วางภาพแทรก${added.length > 1 ? ` ${added.length} จุด` : ''}บนแทร็ก ${names} แล้ว — ⌘Z เพื่อย้อนกลับ`);
+    return added.map((c) => c.id);
+  };
+  const replaceShotOnTimeline = (before: TimelineClip[], shot: { asset: MediaAsset; sourceStart: number } | null) => {
+    const s = latestStoreRef.current;
+    if (s.tracks.find((t) => t.id === before[0].trackId)?.locked) {
+      s.showToast('แทร็กนี้ล็อกอยู่ ปลดล็อกก่อนเปลี่ยนช็อต');
+      return null;
+    }
+    const restored = { sequence: s.sequence, tracks: s.tracks, assets: s.assets, clips: restoreClips(s.clips, before) };
+    const clips = shot ? replaceShot(restored, before[0].id, shot.asset, shot.sourceStart) : restored.clips;
+    if (!clips) return null;
+    s.pushHistory(s.captureSnapshot());
+    s.setClips(clips);
+    return clips.find((c) => c.id === before[0].id) ?? null;
+  };
+
+  // แทรกโปรเจกต์ insert (.json) ลง timeline ที่หัวอ่าน โดยไม่แทนที่โปรเจกต์ที่เปิดอยู่
   /** แทนที่ไทม์ไลน์ของงานที่เปิดอยู่ (ยังผูกกับไฟล์เดิม) กด Undo กลับได้ */
   const replaceTimeline = (data: ProjectData) => latestStoreRef.current.loadProjectJson(data, true);
   const insertProjectAt = async (
@@ -1425,7 +1464,7 @@ export default function App() {
           className="panel"
           style={layoutPreset === 'classic' ? { width: `${leftPanelWidthPct}%`, minWidth: 300 } : { flex: 1, minWidth: 300 }}
         >
-          <div className="panel-header">
+          <div className="panel-header left-tabs">
             <div className="panel-tabs">
               <button
                 className={`panel-tab ${leftTab === 'project' ? 'active' : ''}`}
@@ -1463,6 +1502,14 @@ export default function App() {
               >
                 <ScrollText size={13} />
                 บทพูด
+              </button>
+              <button
+                className={`panel-tab ${leftTab === 'shots' ? 'active' : ''}`}
+                onClick={() => setLeftTab('shots')}
+                title="หาช็อต — ค้นฟุตเทจใน NAS ด้วยคำ เสนอภาพแทรกจากคำพูด และเปลี่ยนช็อตที่วางไว้"
+              >
+                <ScanSearch size={13} />
+                หาช็อต
               </button>
             </div>
           </div>
@@ -1548,6 +1595,25 @@ export default function App() {
                 proxyEnabled: store.proxyEnabled,
               }}
             />
+          ) : leftTab === 'shots' ? (
+            <ShotFinder
+              mode={shotMode}
+              onMode={setShotMode}
+              clips={store.clips}
+              tracks={store.tracks}
+              assets={store.assets}
+              sequence={store.sequence}
+              playhead={store.playhead}
+              selected={selectedShot}
+              onSeek={(t) => {
+                store.setIsPlaying(false);
+                store.setPlayhead(t);
+              }}
+              onFetch={fetchShots}
+              onPlace={placeShotsOnTimeline}
+              onReplace={replaceShotOnTimeline}
+              onMessage={store.showToast}
+            />
           ) : (
             <EffectControls
               clip={selectedClip}
@@ -1602,6 +1668,11 @@ export default function App() {
       {/* Lower Full-Width Premiere Timeline */}
       <Timeline
         copiedTransformLabel={copiedTransform?.label ?? null}
+        onFindShot={(clipId) => {
+          store.setSelectedClipIds([clipId]);
+          setShotMode('replace');
+          setLeftTab('shots');
+        }}
         onCopyTransform={(clipId) => {
           const c = store.clips.find((x) => x.id === clipId);
           if (!c) return;

@@ -74,6 +74,7 @@ function formatRulerTime(seconds: number): string {
 }
 
 interface TimelineProps {
+  onFindShot?: (clipId: string) => void;
   onCopyTransform?: (clipId: string) => void;
   onPasteTransform?: (clipIds: string[]) => void;
   copiedTransformLabel?: string | null;
@@ -192,6 +193,7 @@ export const Timeline: React.FC<TimelineProps> = ({
   onSetTrackHeight,
   onAiColorMatch,
   onAiCrop,
+  onFindShot,
   onCopyTransform,
   onPasteTransform,
   copiedTransformLabel,
@@ -1964,7 +1966,7 @@ export const Timeline: React.FC<TimelineProps> = ({
         const canAdjustSpeed = menuClip.type === 'video' || menuClip.type === 'audio';
         const curSpeed = menuClip.effects.speed || 1;
         const speedPresets = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 4];
-        const menuHeightEst = (canAdjustSpeed ? 320 : 185) + (menuClip.type === 'video' ? 230 : 40);
+        const menuHeightEst = (canAdjustSpeed ? 320 : 185) + (menuClip.type === 'video' ? 262 : 40);
         const aiIds = (selectedClipIds.includes(menuClip.id) ? clips.filter((c) => selectedClipIds.includes(c.id)) : [menuClip])
           .filter((c) => c.type === 'video')
           .map((c) => c.id);
@@ -2045,6 +2047,17 @@ export const Timeline: React.FC<TimelineProps> = ({
               </>
             )}
 
+            {menuClip.type === 'video' && onFindShot && (
+              <button
+                className="context-menu-item"
+                onClick={() => {
+                  setClipMenu(null);
+                  onFindShot(menuClip.id);
+                }}
+              >
+                <span>เปลี่ยนช็อตนี้…</span>
+              </button>
+            )}
             <button
               className="context-menu-item"
               onClick={() => {

@@ -70,7 +70,7 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 // ------------------------------------------------------------
 // Ollama helpers
 // ------------------------------------------------------------
-async function ollamaFetch(endpoint, body, timeoutMs) {
+async function ollamaFetch(endpoint, body, timeoutMs, stop) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
@@ -78,7 +78,7 @@ async function ollamaFetch(endpoint, body, timeoutMs) {
       method: body ? 'POST' : 'GET',
       headers: body ? { 'Content-Type': 'application/json' } : undefined,
       body: body ? JSON.stringify(body) : undefined,
-      signal: ctrl.signal,
+      signal: stop ? AbortSignal.any([ctrl.signal, stop]) : ctrl.signal,
     });
     if (!res.ok) throw new Error(`Ollama HTTP ${res.status}`);
     return await res.json();
@@ -139,6 +139,17 @@ async function aiScoreFrame(jpgPath) {
     kind: kinds.includes(j.kind) ? j.kind : 'other',
     hook: j.hook === true || j.hook === 'true',
   };
+}
+
+/** ถามเรื่องภาพหนึ่งภาพ (base64) ได้คำตอบเป็นข้อความ · stop = AbortSignal สำหรับเลิกกลางคัน */
+export async function aiDescribe(prompt, image, stop) {
+  const out = await ollamaFetch(
+    '/api/generate',
+    { model: OLLAMA_MODEL, prompt, images: [image], stream: false, keep_alive: '1m', options: { temperature: 0, num_predict: 90 } },
+    90000,
+    stop
+  );
+  return String(out.response || '').trim();
 }
 
 export async function aiWriteTexts({ productName, notes }) {

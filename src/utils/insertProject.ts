@@ -41,12 +41,14 @@ function findSameAsset(assets: Record<string, MediaAsset>, incoming: MediaAsset)
  * - ภาพ/วิดีโอลงใต้แทร็กข้อความที่แสดงอยู่ในช่วงนั้น ไม่ให้บังซับไตเติล
  * - วิดีโอลง V2 ขึ้นไป / เสียงลง A2 ขึ้นไป เฉพาะแทร็กที่ว่างตลอดช่วง ไม่ว่างก็สร้างแทร็กใหม่
  * - คงลำดับซ้อนและระยะห่างระหว่างชิ้นไว้ ไม่แก้คลิปเดิม
+ * layer.above = ต้องอยู่เหนือแทร็กวิดีโอลำดับนี้ · layer.onTop(clip) = คลิปที่ต้องไม่ถูกบัง นอกจากข้อความ
  */
 export function planProjectInsert(
   target: Target,
   insert: ProjectData,
   at: number,
-  uid: (prefix: string) => string
+  uid: (prefix: string) => string,
+  layer: { above?: number; onTop?: (c: TimelineClip) => boolean } = {}
 ): InsertPlan {
   const usable = insert.clips.filter((c) => !c.assetId || insert.assets[c.assetId]);
   const plan: InsertPlan = {
@@ -70,7 +72,7 @@ export function planProjectInsert(
   const trackIds = new Map<string, string>();
 
   for (const type of ['video', 'audio'] as const) {
-    let lastOrder = 0; // 0 = V1/A1 เก็บไว้ให้ footage หลัก
+    let lastOrder = type === 'video' ? layer.above ?? 0 : 0; // 0 = V1/A1 เก็บไว้ให้ footage หลัก
     const sources = insert.tracks
       .filter((t) => t.type === type && usable.some((c) => c.trackId === t.id))
       .sort((a, b) => a.order - b.order);
@@ -86,7 +88,7 @@ export function planProjectInsert(
       const isFootage = type === 'video' && mine.some((c) => c.type !== 'text');
       const textOrders = isFootage
         ? target.clips
-            .filter((c) => c.type === 'text' && overlaps(c))
+            .filter((c) => (c.type === 'text' || layer.onTop?.(c)) && overlaps(c))
             .map((c) => all.find((t) => t.id === c.trackId)?.order ?? Infinity)
         : [];
       const lowestText = Math.min(Infinity, ...textOrders);

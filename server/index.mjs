@@ -7,7 +7,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { spawn, execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
-import { buildAutoDraft, aiStatus } from './autoDraft.mjs';
+import { aiDescribe, aiGenerateJson, aiStatus, buildAutoDraft, ollamaUnload } from './autoDraft.mjs';
 import { initSheetClient, sheetStatus, setSheetUrl, getProduct, markEdited, CATEGORY_MAP } from './sheetClient.mjs';
 import { runFinishJob } from './finishJob.mjs';
 import { runPolish } from './polish.mjs';
@@ -19,9 +19,10 @@ import { loadInsertProject, projectSummary, readProjectFile } from './insertProj
 import { parseProject, writeFileAtomic } from './projectFile.mjs';
 import { createAutosaveStore } from './autosave.mjs';
 import { createLastFolders, firstExisting, matchingExportDir } from './lastFolders.mjs';
-import { relinkAssets, uploadName } from './relink.mjs';
+import { PHONE_BACKUP_DIR, relinkAssets, uploadName } from './relink.mjs';
 import { createTranscripts } from './transcripts.mjs';
 import { createShorts } from './shorts.mjs';
+import { createShots } from './shots.mjs';
 
 const execFileAsync = promisify(execFile);
 const APP_VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -235,6 +236,9 @@ async function probeMedia(filePath) {
   if (mediaType === 'video' || mediaType === 'image') {
     const thumbFile = `${id}.jpg`;
     const thumbPath = path.join(THUMB_DIR, thumbFile);
+    // คลิปในคลังช็อตมีภาพตัวอย่างอยู่แล้ว ไม่ต้องอ่านไฟล์ใหญ่จาก NAS อีกรอบ
+    const poster = mediaType === 'video' && !fs.existsSync(thumbPath) && shots.poster(filePath, stat.size);
+    if (poster) fs.copyFileSync(poster, thumbPath);
     if (!fs.existsSync(thumbPath)) {
       try {
         const seekTime = mediaType === 'video' && duration > 1 ? Math.min(1, duration * 0.1) : 0;
@@ -269,10 +273,28 @@ async function probeMedia(filePath) {
   };
 }
 
-/** นำเข้าไฟล์: อ่านข้อมูล แล้วถอดเสียงพูดรอไว้เบื้องหลัง (เพลง/SFX ในคลัง NAS ไม่มีคำพูด ไม่ต้องถอด) */
-async function importMedia(filePath) {
+/** ทำทีละ n งานพร้อมกัน · ผลลัพธ์เรียงตามเดิม */
+async function inParallel(items, n, fn) {
+  const results = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await fn(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, worker));
+  return results;
+}
+
+/**
+ * นำเข้าไฟล์: อ่านข้อมูล แล้วถอดเสียงพูดรอไว้เบื้องหลัง (เพลง/SFX ในคลัง NAS ไม่มีคำพูด ไม่ต้องถอด)
+ * transcribe = false เมื่อเอาแต่ภาพ เช่นภาพแทรกที่ปิดเสียง
+ */
+async function importMedia(filePath, { transcribe = true } = {}) {
   const asset = await probeMedia(filePath);
-  if (asset.hasAudio && !filePath.startsWith(`${NAS_ASSETS_DIR}/`)) {
+  if (!MEDIA_ROOTS.some((root) => filePath.startsWith(`${root}/`))) shots.add(filePath);
+  if (transcribe && asset.hasAudio && !filePath.startsWith(`${NAS_ASSETS_DIR}/`)) {
     transcripts.status([{ id: asset.id, path: filePath }]).catch((err) => console.warn('transcribe skipped:', err.message));
   }
   return asset;
@@ -651,14 +673,12 @@ app.post('/api/reveal', async (req, res) => {
 // Import explicit paths
 app.post('/api/import-paths', async (req, res) => {
   try {
-    const { paths = [] } = req.body || {};
-    const assets = [];
-    for (const p of paths) {
-      if (typeof p === 'string' && fs.existsSync(p) && fs.statSync(p).isFile()) {
-        assets.push(await importMedia(p));
-      }
-    }
-    res.json({ assets });
+    const { paths = [], transcribe } = req.body || {};
+    // ทีละ 4 ไฟล์พร้อมกัน: ไฟล์บน NAS ใช้เวลาไฟล์ละเกือบวินาที
+    const assets = await inParallel(paths, 4, async (p) =>
+      typeof p === 'string' && fs.existsSync(p) && fs.statSync(p).isFile() ? importMedia(p, { transcribe }) : null
+    );
+    res.json({ assets: assets.filter(Boolean) });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -791,6 +811,7 @@ app.get('/api/media', (req, res) => {
   if (!filePath || typeof filePath !== 'string') {
     return res.status(400).json({ error: 'Missing media path' });
   }
+  shots.touch();
 
   let stat;
   try {
@@ -1253,6 +1274,46 @@ for (const action of ['context', 'song', 'headlines', 'create']) {
     }
   });
 }
+
+// ============================================================
+// คลังช็อต: ค้นฟุตเทจด้วยคำ เสนอภาพแทรก และหาช็อตแทน (ดู shots.mjs)
+// ============================================================
+const shots = createShots({
+  cacheDir: CACHE_DIR,
+  rawDir: NAS_RAW_DIR,
+  phoneDir: PHONE_BACKUP_DIR,
+  // งานที่ผู้ใช้รออยู่มาก่อน
+  busy: () =>
+    transcripts.running() ||
+    [exportJobs, proxyJobs, autoDraftJobs, finishJobs, polishJobs, colorJobs, silenceJobs].some((jobs) => [...jobs.values()].some((j) => j.status === 'running')),
+  ai: { status: aiStatus, describe: aiDescribe, json: aiGenerateJson, unload: ollamaUnload },
+});
+
+app.get('/api/shots/status', async (_req, res) => {
+  try {
+    res.json(await shots.status());
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+for (const action of ['settings', 'search', 'plan', 'instead']) {
+  app.post(`/api/shots/${action}`, async (req, res) => {
+    try {
+      res.json(await shots[action](req.body || {}));
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+}
+
+app.get('/api/shots/thumb/:name', (req, res) => {
+  const file = shots.thumb(req.params.name);
+  if (!file) return res.status(404).end();
+  res.sendFile(file, { dotfiles: 'allow', maxAge: '7d' }, (err) => {
+    if (err && !res.headersSent) res.status(404).end();
+  });
+});
 
 // Helper: build FFmpeg piecewise linear keyframe expression (for volume or opacity)
 function buildKeyframeExpr(keyframes, trimOffset, maxRatio = 2, timeVar = 't') {
