@@ -15,6 +15,8 @@ const r2 = (n) => Math.round(n * 100) / 100;
 const squash = (s) => String(s).replace(/\s+/g, '').toLowerCase();
 
 const SAMPLE_RATE = 16000;
+// เสียงแบบที่ตัวถอดเสียงอ่าน · first_pts=0: กล้องบางตัวเสียงเริ่มช้ากว่าภาพเล็กน้อย เติมช่วงนั้นไว้ให้เวลาของคำตรงกับเวลาในไฟล์
+const speechSound = ['-map', '0:a:0', '-vn', '-ac', '1', '-af', `aresample=${SAMPLE_RATE}:async=1:first_pts=0`, '-c:a', 'pcm_s16le'];
 const LEVEL_STEP = SAMPLE_RATE / 100; // เก็บความดังทุก 10 ms ใช้หาจุดตัดที่ไม่โดนเสียงพูด
 
 const BEFORE_YEAR = /(ปี|พ\.?ศ\.?|ค\.?ศ\.?|คม|ยน|พันธ์|รุ่น|โฉม|โมเดล|model)$/i;
@@ -196,9 +198,7 @@ export function createTranscripts({ cacheDir, whisper }) {
   async function transcribe({ key, path: source }) {
     const wavPath = path.join(dir, `${key}.wav`);
     try {
-      // first_pts=0: กล้องบางตัวเสียงเริ่มช้ากว่าภาพเล็กน้อย เติมช่วงนั้นไว้ให้เวลาของคำตรงกับเวลาในไฟล์
-      const sound = ['-map', '0:a:0', '-vn', '-ac', '1', '-af', `aresample=${SAMPLE_RATE}:async=1:first_pts=0`, '-c:a', 'pcm_s16le'];
-      await lowPriority('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-i', source, ...sound, wavPath], 900);
+      await lowPriority('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-i', source, ...speechSound, wavPath], 900);
       const { levels, duration } = loudness(await fs.promises.readFile(wavPath));
       const { engine, words } = await recognise(wavPath, duration);
       writeFileAtomic(
@@ -278,6 +278,24 @@ export function createTranscripts({ cacheDir, whisper }) {
     running: () => running !== null,
     status,
     load,
+
+    /**
+     * คำพูดในช่วงสั้น ๆ ของไฟล์ ฟังเดี๋ยวนั้น ไม่เข้าคิวและไม่เก็บไว้ (ไฟล์ที่ถอดไว้แล้วใช้ของเดิม) → [[คำ, เริ่ม, จบ], …]
+     * null = เครื่องนี้ไม่มีตัวถอดเสียงของ macOS
+     */
+    async listen(source, from, to) {
+      const saved = load(await fingerprint(source));
+      if (saved) return saved.words.filter(([, a, b]) => b > from && a < to);
+      if (!(await hasMacos())) return null;
+      const wavPath = path.join(dir, `${crypto.randomUUID()}.wav`);
+      try {
+        await execFileAsync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-ss', String(from), '-t', String(to - from), '-i', source, ...speechSound, wavPath], { timeout: 60000 });
+        const { stdout } = await execFileAsync(helperBin, [wavPath], { timeout: 60000 });
+        return joinNumbers(JSON.parse(stdout)).map(([t, a, b]) => [t, r2(from + a), r2(from + b)]);
+      } finally {
+        fs.rmSync(wavPath, { force: true });
+      }
+    },
 
     /**
      * แก้คำในช่วงเวลา [a, b) ของไฟล์ · text ว่าง = ไม่นับเป็นคำพูด

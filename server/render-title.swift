@@ -6,7 +6,7 @@ import Foundation
 //   gradientEnabled, gradientColor, strokeEnabled, strokeColor, strokeWidth,
 //   shadowEnabled, shadowColor, shadowBlur, shadowOffsetX, shadowOffsetY, shadowOpacity,
 //   bgEnabled, bgColor, bgOpacity, bgRadius, bgPadding, boxBorderEnabled, boxBorderColor, boxBorderWidth,
-//   posX, posY, opacity }  — ค่าที่เป็นขนาด (px) ถูกคูณ scale ของคลิปมาแล้วจากฝั่ง server (ดู titleStyle.mjs)
+//   posX, posY, rotation, opacity }  — ค่าที่เป็นขนาด (px) ถูกคูณ scale ของคลิปมาแล้วจากฝั่ง server (ดู titleStyle.mjs)
 //
 // render-title --measure <width> <height>  อ่าน [style.json, …] จาก stdin แล้วบอกว่าแต่ละข้อความจะวาดตรงไหน โดยไม่วาด
 let args = CommandLine.arguments
@@ -156,6 +156,11 @@ func rows(of t: Layout) -> [(text: NSAttributedString, frame: NSRect, baseline: 
     return out
 }
 
+/// เอียงรอบกลางข้อความแบบเดียวกับจอพรีวิว (องศา ตามเข็มนาฬิกา)
+func tilt(around c: NSPoint) -> CGAffineTransform {
+    CGAffineTransform(translationX: c.x, y: c.y).rotated(by: -num("rotation", 0) * .pi / 180).translatedBy(x: -c.x, y: -c.y)
+}
+
 if measuring {
     let styles = (try? JSONSerialization.jsonObject(with: FileHandle.standardInput.readDataToEndOfFile())) as? [[String: Any]] ?? []
     let out = styles.map { s -> [String: Any] in
@@ -167,7 +172,7 @@ if measuring {
             let glyphs = CTLineGetBoundsWithOptions(CTLineCreateWithAttributedString(line.text), .useGlyphPathBounds)
             return glyphs.width > 0 ? sum.union(glyphs.offsetBy(dx: t.textRect.minX + line.baseline.x, dy: t.textRect.maxY - line.baseline.y)) : sum
         }
-        let seen = ink.isNull ? t.boxRect : ink
+        let seen = (ink.isNull ? t.boxRect : ink).applying(tilt(around: t.center))
         return [
             "lines": lines.map { $0.text.string.trimmingCharacters(in: .whitespacesAndNewlines) },
             "hidden": lines.filter { $0.frame.maxY > t.textRect.height + 1 }.count, // บรรทัดที่เลยกรอบ จึงไม่ถูกวาด
@@ -227,6 +232,7 @@ NSColor.clear.setFill()
 NSRect(x: 0, y: 0, width: width, height: height).fill()
 
 cg.setAlpha(opacity)
+cg.concatenate(tilt(around: title.center))
 
 if bgEnabled {
     let bgPath = NSBezierPath(roundedRect: boxRect, xRadius: radius, yRadius: radius)
@@ -248,8 +254,10 @@ cg.saveGState()
 if shadowEnabled {
     let sOpacity = max(0, min(1, num("shadowOpacity", 85) / 100))
     if sOpacity > 0 {
+        // เงาของ CoreGraphics ไม่หมุนตามข้อความ แต่ใน CSS หมุน
+        let turn = CGAffineTransform(rotationAngle: -num("rotation", 0) * .pi / 180)
         cg.setShadow(
-            offset: CGSize(width: num("shadowOffsetX", 0), height: -num("shadowOffsetY", 2)),
+            offset: CGSize(width: num("shadowOffsetX", 0), height: -num("shadowOffsetY", 2)).applying(turn),
             blur: num("shadowBlur", 6),
             color: colorFromHex(str("shadowColor", "#000000"), alpha: sOpacity).cgColor
         )

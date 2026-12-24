@@ -1,14 +1,12 @@
 // ทำ Shorts จากคลิปยาว: อ่าน Shorts ที่ทำไว้แล้วของทริป เตรียมเพลงและปุ่มติดตาม ให้ AI คิดพาดหัว แล้วสร้างไฟล์โปรเจกต์ใหม่
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { aiGenerateJson } from './autoDraft.mjs';
 import { readProjectFile } from './insertProject.mjs';
+import { measureLufs } from './loudness.mjs';
 import { createProjectFile } from './projectFile.mjs';
 import { splitVersion } from './versions.mjs';
 
-const execFileAsync = promisify(execFile);
 const EXT = '.cutpro.json';
 // ในโฟลเดอร์ทริป: <ทริป>/01_Long_16x9 กับ <ทริป>/02_Shorts_9x16/<หมวด> · แบบเดิมมีแค่ <ทริป>/Shorts ไม่แยกหมวด
 const LONG = '01_Long_16x9';
@@ -89,6 +87,19 @@ export function createShorts({ assetsDir, projectsRoot, projectsDir, probeMedia 
       })
       .sort((x, y) => y.modifiedAt - x.modifiedAt);
 
+  /** เพลงทั้งหมดในคลัง แยกตามโฟลเดอร์แนวเพลง → [{ folder, name, path }] */
+  async function library() {
+    const folders = (await orNone(entries(musicDir))).filter((e) => e.isDirectory());
+    const found = await Promise.all(
+      folders.map(async (folder) =>
+        (await orNone(entries(path.join(musicDir, folder.name))))
+          .filter((e) => e.isFile() && /\.(mp3|m4a|wav|aac)$/i.test(e.name))
+          .map((e) => ({ folder: folder.name.normalize('NFC'), name: e.name.normalize('NFC'), path: path.join(musicDir, folder.name, e.name) }))
+      )
+    );
+    return found.flat();
+  }
+
   /** ปุ่มติดตามของช่อง: ภาพโปร่งใสที่เบราว์เซอร์เล่นได้ (.webm) กับเสียงจากไฟล์ต้นฉบับ (.mov) */
   async function subscribeButton() {
     const dir = path.join(assetsDir, 'May2Go_Brand');
@@ -100,6 +111,9 @@ export function createShorts({ assetsDir, projectsRoot, projectsDir, probeMedia 
   }
 
   return {
+    library,
+    subscribeButton,
+
     /**
      * Shorts ที่ทำไว้แล้ว (ของทริปนี้ก่อน ตามด้วยเลขใกล้กันของทริปอื่น) เพลงในคลัง และปุ่มติดตาม
      * lastNumber = เลข Short มากสุดของช่อง · categories = หมวดที่เลือกเก็บได้ (00_Shared เป็นของใช้ร่วม ไม่ใช่หมวด)
@@ -118,15 +132,7 @@ export function createShorts({ assetsDir, projectsRoot, projectsDir, probeMedia 
       const sorted = path.basename(dir) === SHORTS ? [dir, ...trips].filter((d) => path.basename(d) === SHORTS) : []; // แบบเดิมไม่แยกหมวด
       const folders = (await Promise.all(sorted.map(foldersIn))).flat().map((name) => name.normalize('NFC'));
       const categories = [...new Set(folders)].filter((name) => !name.startsWith('00_')).sort();
-      const songFolders = (await orNone(entries(musicDir))).filter((e) => e.isDirectory());
-      const library = await Promise.all(
-        songFolders.map(async (folder) =>
-          (await orNone(entries(path.join(musicDir, folder.name))))
-            .filter((e) => e.isFile() && /\.(mp3|m4a|wav|aac)$/i.test(e.name))
-            .map((e) => ({ folder: folder.name.normalize('NFC'), name: e.name.normalize('NFC'), path: path.join(musicDir, folder.name, e.name) }))
-        )
-      );
-      return { dir, shorts, lastNumber, categories, songs: library.flat(), subscribe: await subscribeButton() };
+      return { dir, shorts, lastNumber, categories, songs: await library(), subscribe: await subscribeButton() };
     },
 
     /** ข้อมูลเพลงพร้อมความดังเฉลี่ย (LUFS แบบโมโน วัดท่อนที่จะใช้จริง) */
@@ -134,9 +140,8 @@ export function createShorts({ assetsDir, projectsRoot, projectsDir, probeMedia 
       const file = path.resolve(String(requested));
       if (!file.startsWith(musicDir + path.sep)) throw new Error('เลือกได้เฉพาะเพลงในคลัง');
       if (!songs.has(file)) {
-        const { stderr } = await execFileAsync('ffmpeg', ['-hide_banner', '-nostats', '-ss', '4', '-t', '60', '-i', file, '-vn', '-ac', '1', '-af', 'ebur128', '-f', 'null', '-'], { maxBuffer: 1 << 26 });
-        const lufs = Number(/I:\s+(-?[\d.]+) LUFS/.exec(stderr.slice(stderr.lastIndexOf('Summary:')))?.[1]);
-        if (!(lufs > -70)) throw new Error('วัดความดังเพลงนี้ไม่ได้');
+        const lufs = await measureLufs(file, 4, 60);
+        if (lufs === null) throw new Error('วัดความดังเพลงนี้ไม่ได้');
         songs.set(file, { asset: await probeMedia(file), lufs });
       }
       return songs.get(file);

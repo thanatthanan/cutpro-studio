@@ -1,10 +1,13 @@
 // ============================================================
 // เพลงในงาน: ซ้ำกับงานล่าสุดไหม รู้ที่มาหรือยัง และต้องใส่เครดิตอะไรในแคปชัน · อ่าน NAS อย่างเดียว
 // ============================================================
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { parseProject, readProjectText, writeFileAtomic } from './projectFile.mjs';
 
+const execFileAsync = promisify(execFile);
 const RECENT = 3; // งานล่าสุดที่ไม่ควรใช้เพลงซ้ำ
 const LIBRARY = '/Music & SFX/';
 
@@ -27,6 +30,9 @@ export const isHeard = (clip, asset, audible) =>
 
 /** งานเดียวกันคนละเวอร์ชันนับเป็นงานเดียว */
 const jobOf = (file) => path.join(path.dirname(file).replace(/\/_Old_Versions(\/.*)?$/, ''), path.basename(file).replace(/\.cutpro\.json$|\.json$/, '').replace(/_v\d+$/i, ''));
+
+/** คลิปสั้นเลขเดียวกันที่ร่างไว้หลายแบบ (Short_12_A, Short_12_B) นับเป็นงานเดียว ไม่ให้เบียดงานก่อนหน้าออกจาก 3 งานล่าสุด */
+const groupOf = (job) => path.join(path.dirname(job), path.basename(job).match(/^short_\d+/i)?.[0] ?? path.basename(job));
 
 /** บรรทัดเครดิตที่เตรียมไว้ในไฟล์ CREDITS….txt ข้างเพลง: ชื่อไฟล์ แล้วบรรทัดถัดไปเป็นเครดิต */
 function preparedCredit(file) {
@@ -65,6 +71,12 @@ export function createMusic({ projectsDir, file }) {
     // Mixkit ใช้ได้ฟรีไม่ต้องใส่เครดิต · Gemini คือเพลงที่ผู้ใช้สร้างเอง · เพลงในคลังที่บอกชื่อศิลปินไว้ ผู้ใช้คัดมาแล้ว
     const fine = /mixkit|gemini/i.test(songName(song)) || (artist && song.includes(LIBRARY)) || keyOf(song) in known;
     return { known: Boolean(fine), credit: null, artist };
+  }
+
+  /** ที่มาของเพลงที่ยังไม่ได้เปิดอ่านข้อมูลในไฟล์ */
+  async function originOf(song) {
+    const { stdout } = await execFileAsync('ffprobe', ['-v', 'error', '-show_entries', 'format_tags', '-of', 'json', song]);
+    return origin(song, JSON.parse(stdout).format?.tags);
   }
 
   function setKnown(name, yes) {
@@ -114,12 +126,16 @@ export function createMusic({ projectsDir, file }) {
     files.sort((a, b) => (b.stat?.birthtimeMs ?? 0) - (a.stat?.birthtimeMs ?? 0));
     const jobs = new Map();
     const own = project && jobOf(project);
+    const groups = new Set();
     for (const { f, stat } of files) {
-      if (jobs.size === RECENT) break;
       const job = jobOf(f);
-      if (!stat || job === own || jobs.has(job)) continue;
+      const group = groupOf(job);
+      const full = groups.size === RECENT && !groups.has(group) && !(own && group === groupOf(own));
+      if (full || !stat || job === own || jobs.has(job)) continue;
       const { vertical: v, songs } = songsIn(f, `${stat.birthtimeMs}:${stat.mtimeMs}:${stat.size}`);
-      if (v === vertical) jobs.set(job, { name: path.basename(job), songs });
+      if (v !== vertical) continue;
+      jobs.set(job, { name: path.basename(job), songs });
+      if (!own || group !== groupOf(own)) groups.add(group);
     }
     return [...jobs.values()];
   }
@@ -127,5 +143,5 @@ export function createMusic({ projectsDir, file }) {
   /** ชื่องานล่าสุดที่ใช้เพลงนี้ไปแล้ว */
   const usedIn = (jobs, song) => jobs.filter((j) => j.songs.has(keyOf(song))).map((j) => j.name);
 
-  return { origin, setKnown, recentJobs, usedIn };
+  return { origin, originOf, setKnown, recentJobs, usedIn };
 }

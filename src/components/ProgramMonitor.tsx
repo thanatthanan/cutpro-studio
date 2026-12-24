@@ -57,6 +57,29 @@ interface ProgramMonitorProps {
   onSetClipTransformAbsolute?: (clipId: string, patch: Partial<ClipEffects>) => void;
 }
 
+/** โหลดช็อตถัดไปไว้ก่อนถึงคิวกี่วินาที: ฟุตเทจ 3K จาก NAS ใช้ 0.5–2 วิ กว่าภาพแรกจะขึ้น */
+const AHEAD_SECONDS = 6;
+/** ตัวเล่นบนจอพร้อมกันไม่เกินนี้ (รวมที่โหลดรอ): แต่ละตัวถือสายดาวน์โหลดไว้ 1 สาย เบราว์เซอร์เปิดได้ 6 สาย เหลือไว้ให้งานอื่น 1 สาย */
+const MAX_PLAYERS = 5;
+
+/** ตัวเล่นที่เลิกใช้ต้องปล่อยสายเอง ไม่อย่างนั้นเบราว์เซอร์ถือไว้อีกนาน แล้วช็อตหลัง ๆ โหลดไม่ได้เลย */
+const releaseMedia = (el: HTMLMediaElement) => {
+  if (el.isConnected) return;
+  el.pause();
+  el.removeAttribute('src');
+  el.load();
+};
+
+const reloads = new WeakMap<HTMLMediaElement, number>();
+/** สตรีมหลุดเพราะแอปเพิ่งอัปเดตหรือ NAS สะดุด: โหลดใหม่เอง เว้นห่างขึ้นทุกครั้ง · ไฟล์ที่เปิดไม่ได้จริงลอง 6 ครั้งแล้วเลิก */
+const reloadMedia = (e: React.SyntheticEvent<HTMLMediaElement>) => {
+  const el = e.currentTarget;
+  const tries = reloads.get(el) ?? 0;
+  if (tries >= 6) return;
+  reloads.set(el, tries + 1);
+  window.setTimeout(() => el.isConnected && el.load(), 500 * 2 ** tries);
+};
+
 const idle = () => {};
 /** จอดูอย่างเดียว: ภาพและเสียงเหมือนจอหลักทุกอย่าง แต่ไม่มีแถบปุ่มและแก้คลิปบนจอไม่ได้ */
 export const PreviewScreen: React.FC<
@@ -229,6 +252,67 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     return playhead >= c.startTime && playhead < c.startTime + c.duration;
   });
 
+  // คลิปที่กำลังจะถึง: วางไว้บนจอแบบซ่อน โหลดและเลื่อนไปที่จุดเริ่มรอ พอถึงจุดตัดภาพกับเสียงจึงมาทันที
+  const isPlayer = (c: TimelineClip) => (c.type === 'video' || c.type === 'audio') && Boolean(assets[c.assetId]) && assets[c.assetId].mediaType !== 'image';
+  // เสียงจากไฟล์เดียวกันบนแทร็กเดียวกันใช้ตัวเล่นเดิมต่อ จึงไม่ต้องมีอีกตัว
+  const playerOf = (c: TimelineClip) => (c.type === 'audio' ? `${c.trackId}_${c.assetId}_${Math.round(c.effects.denoise || 0)}` : c.id);
+  const aheadClips = (() => {
+    if (!isPlaying || playbackRate <= 0) return [];
+    const players = new Set([...activeVisualClips, ...activeAudioClips].filter(isPlayer).map(playerOf));
+    const next = clips
+      .filter((c) => {
+        if (!c.enabled || !isPlayer(c) || c.startTime <= playhead || c.startTime > playhead + AHEAD_SECONDS * playbackRate) return false;
+        const tr = trackMap.get(c.trackId);
+        return Boolean(tr && !tr.muted && tr.type === c.type && !(c.type === 'audio' && anyAudioSolo && !tr.solo));
+      })
+      .sort((a, b) => a.startTime - b.startTime || (a.type === 'video' ? 0 : 1) - (b.type === 'video' ? 0 : 1));
+    const out: TimelineClip[] = [];
+    for (const c of next) {
+      if (players.size >= MAX_PLAYERS) break;
+      if (players.has(playerOf(c))) continue;
+      players.add(playerOf(c));
+      out.push(c);
+    }
+    return out;
+  })();
+  const aheadVisualClips = aheadClips.filter((c) => c.type === 'video');
+  const aheadAudioClips = aheadClips.filter((c) => c.type === 'audio');
+  // เรียงตามแทร็กแล้วตามเวลาเสมอ ตัวเล่นที่เล่นอยู่จึงไม่ถูกย้ายที่ตอนช็อตถัดไปขึ้น
+  const mountedVisualClips = [...activeVisualClips, ...aheadVisualClips].sort(
+    (a, b) => (trackMap.get(a.trackId)?.order ?? 0) - (trackMap.get(b.trackId)?.order ?? 0) || a.startTime - b.startTime
+  );
+
+  // เลื่อนไปจุดใหม่ครั้งล่าสุดใช้กี่วินาที: ครั้งต่อไปเล็งล่วงหน้าเท่านั้น ภาพจึงตามเสียงทันแม้ไฟล์โหลดช้า
+  const jumpsRef = useRef(new WeakMap<HTMLMediaElement, { from: number; took: number }>());
+  const jump = (el: HTMLMediaElement, to: number, rate: number) => {
+    const took = jumpsRef.current.get(el)?.took ?? 0;
+    jumpsRef.current.set(el, { from: performance.now(), took });
+    el.currentTime = to + took * rate;
+  };
+  const onJumped = (e: React.SyntheticEvent<HTMLMediaElement>) => {
+    const last = jumpsRef.current.get(e.currentTarget);
+    if (last) last.took = Math.min(2, (performance.now() - last.from) / 1000);
+  };
+  /** รู้ความยาวไฟล์แล้ว: ไปที่จุดที่ต้องเล่น คลิปที่ยังไม่ถึงคิวหยุดรอที่ภาพแรกของช็อต */
+  const placeMedia = (el: HTMLMediaElement, clip: TimelineClip) => {
+    const speed = clip.effects.speed || 1;
+    const desiredTime = Math.max(0, clip.sourceStart + Math.max(0, playhead - clip.startTime) * speed);
+    try {
+      if (Number.isFinite(desiredTime)) jump(el, desiredTime, 0);
+    } catch {}
+    if (isPlaying && playbackRate > 0 && playhead >= clip.startTime) {
+      el.play().catch(() => {});
+    }
+  };
+
+  const playersRef = useRef(new Set<HTMLMediaElement>());
+  useEffect(() => {
+    const now = new Set(mediaElsRef.current.values());
+    playersRef.current.forEach((el) => !now.has(el) && releaseMedia(el));
+    playersRef.current = now;
+  });
+  useEffect(() => () => playersRef.current.forEach(releaseMedia), []);
+
   // Sync HTMLVideoElement / HTMLAudioElement currentTime, volume, playbackRate & play/pause
   useEffect(() => {
     const activeIds = new Set([
@@ -273,9 +357,14 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
 
       // Drift correction
       const drift = Math.abs(el.currentTime - desiredTime);
-      if (!isPlaying || playbackRate < 0 || drift > 0.28) {
+      if (!isPlaying || playbackRate < 0) {
         try {
           if (Number.isFinite(desiredTime)) el.currentTime = desiredTime;
+        } catch {}
+      } else if (drift > 0.28 && !el.seeking && el.readyState > 0) {
+        // รอให้เลื่อนครั้งก่อนเสร็จก่อนเสมอ สั่งซ้ำทุกเฟรมแล้วภาพจะไม่ขึ้นเลย
+        try {
+          if (Number.isFinite(desiredTime)) jump(el, desiredTime, rate);
         } catch {}
       }
 
@@ -511,7 +600,8 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                 overflow: overflowVisible ? 'visible' : 'hidden',
               }}
             >
-          {activeVisualClips.map((clip, zIdx) => {
+          {mountedVisualClips.map((clip) => {
+            const zIdx = activeVisualClips.indexOf(clip);
             const localElapsed = Math.max(0, playhead - clip.startTime);
             const ef = evaluateClipEffects(clip, localElapsed);
             const trFx = evaluateClipTransition(clip, localElapsed, sequence.width);
@@ -711,18 +801,11 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                   playsInline
                   preload="auto"
                   onMouseDown={(e) => startDragVisualClip(e, clip)}
-                  onLoadedMetadata={(e) => {
-                    const el = e.currentTarget;
-                    const speed = clip.effects.speed || 1;
-                    const desiredTime = Math.max(0, clip.sourceStart + (playhead - clip.startTime) * speed);
-                    try {
-                      if (Number.isFinite(desiredTime)) el.currentTime = desiredTime;
-                    } catch {}
-                    if (isPlaying && playbackRate > 0) {
-                      el.play().catch(() => {});
-                    }
-                  }}
+                  onLoadedMetadata={(e) => placeMedia(e.currentTarget, clip)}
+                  onSeeked={onJumped}
+                  onError={reloadMedia}
                   style={{
+                    visibility: zIdx < 0 ? 'hidden' : undefined,
                     position: 'absolute',
                     inset: 0,
                     width: '100%',
@@ -743,7 +826,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
           })}
 
           {/* Hidden audio elements for active A1/A2 clips */}
-          {activeAudioClips.map((clip) => {
+          {[...activeAudioClips, ...aheadAudioClips].sort((a, b) => a.startTime - b.startTime).map((clip) => {
             const asset = assets[clip.assetId];
             if (!asset) return null;
             const dn = Math.round(clip.effects.denoise || 0);
@@ -766,17 +849,9 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                 }}
                 src={mediaSrc}
                 preload="auto"
-                onLoadedMetadata={(e) => {
-                  const el = e.currentTarget;
-                  const speed = clip.effects.speed || 1;
-                  const desiredTime = Math.max(0, clip.sourceStart + (playhead - clip.startTime) * speed);
-                  try {
-                    if (Number.isFinite(desiredTime)) el.currentTime = desiredTime;
-                  } catch {}
-                  if (isPlaying && playbackRate > 0) {
-                    el.play().catch(() => {});
-                  }
-                }}
+                onLoadedMetadata={(e) => placeMedia(e.currentTarget, clip)}
+                onSeeked={onJumped}
+                onError={reloadMedia}
               />
             );
           })}

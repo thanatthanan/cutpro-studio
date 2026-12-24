@@ -481,6 +481,13 @@ export function createShots({ cacheDir, rawDir, phoneDir, busy, ai, away = secon
       if (loading) remember(file, s.size, s.mtimeMs);
     },
 
+    /** ที่อยู่ของคลิปที่ชื่อนี้ (ใส่นามสกุลหรือไม่ก็ได้) · ชื่อเดียวกันอยู่หลายโฟลเดอร์ได้มาทุกที่ */
+    async locate(name) {
+      await load();
+      const bare = (s) => plainName(s).replace(VIDEO, '').toLowerCase();
+      return [...clips.values()].filter((c) => bare(c.name) === bare(name)).map((c) => c.path);
+    },
+
     async status() {
       await load();
       const all = [...clips.values()];

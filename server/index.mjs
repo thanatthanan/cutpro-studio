@@ -30,6 +30,8 @@ import { measureTitles, titleStyle } from './titleStyle.mjs';
 import { createMusic } from './music.mjs';
 import { clipOf, isOldVersion, NO_FOLDER, OLD_VERSIONS, planNextVersion, saveNextVersion } from './versions.mjs';
 import { createCopies } from './copies.mjs';
+import { createDraft } from './draft.mjs';
+import { inParallel } from './parallel.mjs';
 
 const execFileAsync = promisify(execFile);
 const APP_VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -291,20 +293,6 @@ async function probeMedia(filePath) {
   };
 }
 
-/** ทำทีละ n งานพร้อมกัน · ผลลัพธ์เรียงตามเดิม */
-async function inParallel(items, n, fn) {
-  const results = [];
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const i = next++;
-      results[i] = await fn(items[i]);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(n, items.length) }, worker));
-  return results;
-}
-
 /**
  * นำเข้าไฟล์: อ่านข้อมูล แล้วถอดเสียงพูดรอไว้เบื้องหลัง (เพลง/SFX ในคลัง NAS ไม่มีคำพูด ไม่ต้องถอด)
  * transcribe = false เมื่อเอาแต่ภาพ เช่นภาพแทรกที่ปิดเสียง
@@ -411,6 +399,33 @@ app.post('/api/project/check', async (req, res) => {
     res.json(await checkProject(project ?? parseProject(readProjectText(file)), { file, uploadDir: UPLOAD_DIR, roots: MEDIA_ROOTS, fonts, measure, music, forExport }));
   } catch (err) {
     res.status(err.code === 'ENOENT' ? 404 : 400).json({ error: err instanceof SyntaxError ? `ไฟล์ไม่ใช่ JSON ที่ครบถ้วน: ${err.message}` : err.message });
+  }
+});
+
+// ภาพของไทม์ไลน์ ณ เวลาต่าง ๆ วาดด้วยตัวเดียวกับ Export (คำสั่ง ./cutpro show) · อ่านอย่างเดียว
+app.post('/api/project/frames', async (req, res) => {
+  try {
+    const { path: file, times = [], height: tall = 960 } = req.body || {};
+    const { sequence, tracks, clips, assets } = parseProject(readProjectText(file));
+    const { width: seqWidth, height: seqHeight, fps } = sequence;
+    const [width, height] = [seqWidth, seqHeight].map((v) => 2 * Math.round((v * tall) / seqHeight / 2));
+    const frames = await inParallel(times.slice(0, 80), 4, async (t) => {
+      const rangeStart = Math.floor(Number(t) * fps + 1e-6) / fps;
+      const { ffmpegArgs, tempFiles } = buildRangeExportArgs({
+        tracks, clips, assets,
+        settings: { width, height, seqWidth, seqHeight, fps },
+        rangeStart, rangeEnd: rangeStart + 1 / fps, outputPath: 'pipe:1', jobId: crypto.randomUUID(), still: true,
+      });
+      try {
+        const { stdout } = await execFileAsync('ffmpeg', ffmpegArgs, { encoding: 'buffer', maxBuffer: 1 << 26 });
+        return { t: Number(t), jpeg: stdout.toString('base64') };
+      } finally {
+        for (const f of tempFiles) fs.rmSync(f, { force: true });
+      }
+    });
+    res.json({ width, height, frames });
+  } catch (err) {
+    res.status(err.code === 'ENOENT' ? 404 : 400).json({ error: `วาดภาพจากโปรเจกต์นี้ไม่ได้: ${err.message.split('\n')[0]}` });
   }
 });
 
@@ -1438,6 +1453,19 @@ for (const action of ['settings', 'search', 'browse', 'plan', 'instead']) {
   });
 }
 
+// ============================================================
+// ร่างคลิปสั้นจากเรื่องที่แชตเขียน (คำสั่ง ./cutpro draft ดู draft.mjs) · ส่งโปรเจกต์กลับไป ไม่เขียนไฟล์
+// ============================================================
+const draft = createDraft({ importMedia, shots, shorts, music, transcripts, renderer: path.join(CACHE_DIR, 'render-title') });
+
+app.post('/api/draft', async (req, res) => {
+  try {
+    res.json(await draft.build(req.body?.plan, String(req.body?.file ?? '')));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
 app.get('/api/shots/thumb/:name', (req, res) => {
   const file = shots.thumb(req.params.name);
   if (!file) return res.status(404).end();
@@ -1561,6 +1589,7 @@ function buildRangeExportArgs({
   rangeEnd,
   outputPath,
   jobId,
+  still = false, // ภาพนิ่งภาพเดียวที่ rangeStart (JPEG) ไม่มีเสียง
 }) {
   const width = Number(settings.width) || 1920;
   const height = Number(settings.height) || 1080;
@@ -1769,6 +1798,13 @@ function buildRangeExportArgs({
       );
       currentVideoLabel = nextLabel;
     }
+
+  if (still) {
+    // วิดีโอที่ Export ติดป้าย BT.709 ส่วน JPEG ใช้ BT.601 เสมอ: แปลงให้ สีจึงเหมือนกัน
+    filterParts.push(`[${currentVideoLabel}]scale=in_color_matrix=bt709:in_range=tv:out_color_matrix=bt601:out_range=pc,format=yuvj420p[still]`);
+    const picture = ['-map', '[still]', '-frames:v', '1', '-c:v', 'mjpeg', '-q:v', '3', '-f', 'image2pipe', outputPath];
+    return { ffmpegArgs: ['-nostdin', '-v', 'error', ...inputArgs, '-filter_complex', filterParts.join(';'), ...picture], tempFiles };
+  }
 
     // 2. Audio clips
     // ขอบที่ตัดกลางเสียง (เช่นตัดคำออกจากบทพูด) เฟดสั้นมากจนไม่ได้ยิน กันเสียง "แป๊ก" ตรงรอยตัด

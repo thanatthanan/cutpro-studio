@@ -26,6 +26,7 @@ export function titleStyle({ textStyle, effects }, { width, height, seqWidth = w
     boxBorderWidth: px(txt.boxBorderWidth, 4),
     posX: Math.round(Number(ef.posX || 0) * (width / seqWidth)),
     posY: Math.round(Number(ef.posY || 0) * (height / seqHeight)),
+    rotation: Number(ef.rotation) || 0,
     opacity: Math.max(0, Math.min(100, ef.opacity ?? 100)) / 100,
   };
 }

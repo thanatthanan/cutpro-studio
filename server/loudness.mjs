@@ -1,8 +1,10 @@
 // ปรับความดังมาตรฐาน (EBU R128) แบบวัดสองรอบ หลังเรนเดอร์ไฟล์เสร็จ
 // รอบ 1 วัดความดังทั้งไฟล์ → รอบ 2 ปรับเสียงแบบ linear ให้ได้ค่าเป้าหมาย (ภาพ copy ไม่เข้ารหัสใหม่)
 import fs from 'node:fs';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
 
+const execFileAsync = promisify(execFile);
 const TP = -1.5;
 const LRA = 11;
 
@@ -34,6 +36,14 @@ const num = (v) => {
   const n = Number(v);
   return Number.isFinite(n) ? n : null;
 };
+
+/** ความดังเฉลี่ยของช่วงหนึ่งในไฟล์ (LUFS แบบโมโน) · null = เงียบหรือไม่มีเสียง */
+export async function measureLufs(file, from, seconds) {
+  const args = ['-nostdin', '-hide_banner', '-nostats', '-ss', String(from), '-t', String(seconds), '-i', file, '-vn', '-ac', '1', '-af', 'ebur128', '-f', 'null', '-'];
+  const { stderr } = await execFileAsync('ffmpeg', args, { maxBuffer: 1 << 26 });
+  const lufs = Number(/I:\s+(-?[\d.]+) LUFS/.exec(stderr.slice(stderr.lastIndexOf('Summary:')))?.[1]);
+  return lufs > -70 ? lufs : null;
+}
 
 export function clampTargetLufs(v) {
   const n = Number(v);
