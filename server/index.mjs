@@ -957,7 +957,7 @@ app.get('/api/media', (req, res) => {
   if (!filePath || typeof filePath !== 'string') {
     return res.status(400).json({ error: 'Missing media path' });
   }
-  shots.touch();
+  shots.touch('play');
 
   let stat;
   try {
@@ -1433,8 +1433,14 @@ const shots = createShots({
     transcripts.running() ||
     [exportJobs, proxyJobs, autoDraftJobs, finishJobs, polishJobs, colorJobs, silenceJobs].some((jobs) => [...jobs.values()].some((j) => j.status === 'running')),
   ai: { status: aiStatus, describe: aiDescribe, json: aiGenerateJson, unload: ollamaUnload },
+  speech: transcripts,
 });
 
+// คำสั่ง ./cutpro ส่งมาเป็นระยะระหว่างทำงาน (chat.mjs) งานเบื้องหลังจะได้หลีกให้
+app.post('/api/shots/chat', (_req, res) => {
+  shots.touch('chat');
+  res.json({ ok: true });
+});
 app.get('/api/shots/status', async (_req, res) => {
   try {
     res.json(await shots.status());
@@ -1454,13 +1460,13 @@ for (const action of ['settings', 'search', 'browse', 'plan', 'instead']) {
 }
 
 // ============================================================
-// ร่างคลิปสั้นจากเรื่องที่แชตเขียน (คำสั่ง ./cutpro draft ดู draft.mjs) · ส่งโปรเจกต์กลับไป ไม่เขียนไฟล์
+// ร่างคลิปจากเรื่องที่แชตเขียน (คำสั่ง ./cutpro draft ดู draft.mjs) · ส่งโปรเจกต์กลับไป ไม่เขียนไฟล์
 // ============================================================
 const draft = createDraft({ importMedia, shots, shorts, music, transcripts, renderer: path.join(CACHE_DIR, 'render-title') });
 
 app.post('/api/draft', async (req, res) => {
   try {
-    res.json(await draft.build(req.body?.plan, String(req.body?.file ?? '')));
+    res.json(await draft.build(req.body?.plan, String(req.body?.file ?? ''), Date.now() + 20_000));
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
@@ -1483,19 +1489,19 @@ function buildKeyframeExpr(keyframes, trimOffset, maxRatio = 2, timeVar = 't') {
     }))
     .sort((a, b) => a.t - b.t);
   if (sorted.length === 0) return null;
-  if (sorted.length === 1) return sorted[0].v.toFixed(3);
-
-  let expr = sorted[sorted.length - 1].v.toFixed(3);
-  for (let i = sorted.length - 2; i >= 0; i--) {
-    const a = sorted[i];
-    const b = sorted[i + 1];
-    const dt = Math.max(0.001, b.t - a.t);
-    const dv = b.v - a.v;
-    const seg = `${a.v.toFixed(3)}+(${dv.toFixed(4)})*(${timeVar}-${a.t.toFixed(3)})/${dt.toFixed(3)}`;
-    expr = `if(lt(${timeVar},${b.t.toFixed(3)}),${seg},${expr})`;
-  }
-  expr = `if(lt(${timeVar},${sorted[0].t.toFixed(3)}),${sorted[0].v.toFixed(3)},${expr})`;
-  return expr;
+  const last = sorted.length - 1;
+  // ช่วงที่ i = ก่อนจุดที่ i · แบ่งครึ่งไปเรื่อย ๆ เพราะ FFmpeg ซ้อน if ได้ไม่ถึง 100 ชั้น (เพลงที่เบาลงตอนพูดหลายสิบครั้งมีเป็นร้อยจุด)
+  const between = (i) => {
+    if (i === 0 || i > last) return sorted[Math.min(i, last)].v.toFixed(3);
+    const [a, b] = [sorted[i - 1], sorted[i]];
+    return `${a.v.toFixed(3)}+(${(b.v - a.v).toFixed(4)})*(${timeVar}-${a.t.toFixed(3)})/${Math.max(0.001, b.t - a.t).toFixed(3)}`;
+  };
+  const pick = (from, to) => {
+    if (from === to) return between(from);
+    const half = (from + to) >> 1;
+    return `if(lt(${timeVar},${sorted[half].t.toFixed(3)}),${pick(from, half)},${pick(half + 1, to)})`;
+  };
+  return pick(0, last + 1);
 }
 
 function buildVolumeKeyframeExpr(keyframes, trimOffset) {

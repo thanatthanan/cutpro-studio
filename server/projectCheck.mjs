@@ -17,6 +17,7 @@ const TRANSITIONS = new Set(['none', 'dissolve', 'fade-black', 'fade-white', 'sl
 /** ช่วงที่ Export ยอมรับ ค่าที่เกินถูกปรับให้อยู่ในช่วงโดยไม่บอก */
 const LIMITS = { scale: [10, 400], speed: [0.25, 4], opacity: [0, 100], volume: [0, 200] };
 const THROWAWAY = /^(\/private)?\/(tmp|var\/folders)\//;
+const LONG = 180; // คลิปที่ยาวตั้งแต่เท่านี้ (วินาที) ใช้ Marker เป็นบทใน YouTube
 const EDGE = 2; // px ที่ภาพขาดได้โดยไม่เห็นเป็นขอบดำ
 
 const isNumber = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -85,14 +86,30 @@ export function shortOfFrame({ effects: ef }, { width: w, height: h }, { width: 
   return { px: Math.round(px), scale: cropped ? null : Math.ceil(Math.max((W + 2 * Math.abs(x)) / w, (H + 2 * Math.abs(y)) / h) / fit * 100) };
 }
 
+/** 65.2 → "01:05" */
+const chapterTime = (t) => {
+  const [h, m, s] = [Math.floor(t / 3600), Math.floor(t / 60) % 60, Math.floor(t + 0.001) % 60].map((n) => String(n).padStart(2, '0'));
+  return h === '00' ? `${m}:${s}` : `${Number(h)}:${m}:${s}`;
+};
+
+/** Marker ที่เป็นบทของคลิปยาว: มีชื่อ (M1, M2 … คือที่แอปตั้งให้) และอันแรกอยู่ต้นคลิป → [{ time, label, length }] */
+function youtubeChapters(markers, end) {
+  const named = (Array.isArray(markers) ? markers : [])
+    .filter((m) => isNumber(m?.time) && m.time < end && String(m.label ?? '').trim() && !/^M\d+$/.test(m.label))
+    .sort((a, b) => a.time - b.time);
+  if (end < LONG || !(named[0]?.time < 1)) return [];
+  return named.map((m, i) => ({ time: i ? m.time : 0, label: m.label.replace(/\s+/g, ' ').trim(), length: (named[i + 1]?.time ?? end) - m.time }));
+}
+
 /**
  * file = ที่อยู่ของไฟล์โปรเจกต์ · fonts = ชื่อฟอนต์ที่มีในเครื่อง · measure = วัดข้อความ · music = ดู music.mjs (null = ไม่ตรวจเรื่องนั้น)
  * forExport = { range: [เริ่ม, จบ], width, height } เมื่อถามจากหน้า Export: ดูเฉพาะที่จะอยู่ในวิดีโอ และไม่พูดเรื่องรูปแบบของไฟล์
- * → { ok, problems: [{ level, text, reload, where: [{ text, at, song }] }], credits, summary }
+ * → { ok, problems: [{ level, text, reload, where: [{ text, at, song }] }], credits, chapters: บรรทัดบทของ YouTube, summary }
  */
 export async function checkProject(project, { file = null, uploadDir, roots, fonts = null, measure = null, music = null, forExport = null }) {
   const found = new Map();
   const credits = [];
+  let chapters = [];
   /**
    * where = ข้อความ หรือ { text, at: วินาทีบนไทม์ไลน์, song: ชื่อเพลงที่ให้ผู้ใช้ยืนยันได้ }
    * inExport = สิ่งที่พูดต่างไปในหน้า Export เช่น { text, level } · null = ไม่ต้องพูด
@@ -106,7 +123,7 @@ export async function checkProject(project, { file = null, uploadDir, roots, fon
   };
   const answer = (summary = null) => {
     const problems = [...found.values()].sort((a, b) => (a.level === b.level ? 0 : a.level === 'fix' ? -1 : 1));
-    return { ok: !problems.some((p) => p.level === 'fix'), problems, credits, summary };
+    return { ok: !problems.some((p) => p.level === 'fix'), problems, credits, chapters, summary };
   };
 
   // ---------- โครงไฟล์ ----------
@@ -322,6 +339,14 @@ export async function checkProject(project, { file = null, uploadDir, roots, fon
     const { known, credit, artist } = music.origin(song, real.get(c.assetId)?.tags);
     if (!known) say('look', 'เพลงที่ยังไม่รู้ที่มา ดูให้แน่ใจว่าใช้ได้ก่อนโพสต์', { text: `${songName(song)}${artist ? ` (${artist})` : ''}`, at: c.startTime, song: songName(song) });
     if (credit && !credits.includes(credit)) credits.push(credit);
+  }
+
+  // ---------- บทใน YouTube ----------
+  const marks = youtubeChapters(project.markers, end);
+  if (W > H && marks.length && !forExport) {
+    chapters = marks.map((m) => `${chapterTime(m.time)} ${m.label}`);
+    if (marks.length < 3) say('look', 'YouTube ขึ้นบทให้เมื่อมีอย่างน้อย 3 บท', `ตอนนี้มี ${marks.length} บท`);
+    for (const m of marks) if (m.length < 10) say('look', 'บทสั้นกว่า 10 วินาที YouTube จะไม่ขึ้นบทให้ทั้งคลิป', { text: `${chapterTime(m.time)} ${m.label} ยาว ${seconds(m.length)} วิ`, at: m.time });
   }
 
   const { inPoint, outPoint } = project;

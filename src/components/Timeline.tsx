@@ -1688,22 +1688,32 @@ export const Timeline: React.FC<TimelineProps> = ({
               ))}
 
               {/* Markers */}
-              {markers.map((m) => (
-                <div
-                  key={m.id}
-                  title={`Marker ${m.label} (${formatShortTime(m.time)})`}
-                  style={{
-                    position: 'absolute',
-                    left: m.time * zoom - 4,
-                    bottom: 0,
-                    width: 9,
-                    height: 10,
-                    background: m.color,
-                    clipPath: 'polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%)',
-                    zIndex: 22,
-                  }}
-                />
-              ))}
+              {markers.map((m) => {
+                const next = markers.reduce((t, o) => (o.time > m.time ? Math.min(t, o.time) : t), Infinity);
+                const room = (next - m.time) * zoom - 14; // ชื่อยาวไม่ทับ Marker ถัดไป
+                return (
+                  <React.Fragment key={m.id}>
+                    <div
+                      title={`Marker ${m.label} (${formatShortTime(m.time)})`}
+                      style={{
+                        position: 'absolute',
+                        left: m.time * zoom - 4,
+                        bottom: 0,
+                        width: 9,
+                        height: 10,
+                        background: m.color,
+                        clipPath: 'polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%)',
+                        zIndex: 22,
+                      }}
+                    />
+                    {room > 20 && (
+                      <span className="marker-name" style={{ left: m.time * zoom + 8, maxWidth: Math.min(room, 260) }}>
+                        {m.label}
+                      </span>
+                    )}
+                  </React.Fragment>
+                );
+              })}
             </div>
 
             {/* Track Lanes */}

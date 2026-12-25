@@ -33,7 +33,9 @@ interface Library {
   read: number;
   usable: number;
   described: number;
-  current: { kind: 'read' | 'describe'; name: string } | null;
+  trips: number; // คลิปในโฟลเดอร์ทริป
+  heard: number; // คลิปในทริปที่ถอดเสียงรอไว้แล้ว
+  current: { kind: 'read' | 'describe' | 'listen'; name: string } | null;
   offline: boolean;
   problem: string | null;
   paused: boolean;
@@ -44,6 +46,7 @@ const EXAMPLES = ['ชาร์จรถ', 'ขับรถ', 'กางเต�
 const clock = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 const thaiDate = (d: string) =>
   /^\d{4}-\d\d-\d\d$/.test(d) ? new Date(`${d}T12:00:00`).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' }) : d;
+const percent = (done: number, all: number) => Math.floor((100 * done) / Math.max(1, all));
 const plainName = (name: string) => name.replace(/^\d{13}_/, '');
 const fileName = (path: string) => plainName(path.slice(path.lastIndexOf('/') + 1));
 
@@ -173,14 +176,15 @@ export const ShotFinder: React.FC<ShotFinderProps> = (props) => {
           <>
             <span title={library.current ? library.current.name : library.problem ?? undefined}>
               {library.read < library.total ? `อ่านคลิปแล้ว ${library.read.toLocaleString()} / ${library.total.toLocaleString()}` : `คลังช็อต ${library.usable.toLocaleString()} คลิป`}
-              {library.described < library.usable && ` · AI ดูภาพแล้ว ${Math.floor((100 * library.described) / Math.max(1, library.usable))}%`}
+              {library.described < library.usable && ` · AI ดูภาพแล้ว ${percent(library.described, library.usable)}%`}
+              {library.heard < library.trips && ` · ถอดเสียงทริปแล้ว ${percent(library.heard, library.trips)}%`}
               {library.offline ? ' · NAS ไม่ได้เชื่อมต่อ' : library.paused ? ' · หยุดพักอยู่' : library.problem ? ' · มีปัญหา กำลังลองใหม่' : ''}
             </span>
             <label title="ให้ค้นเจอวิดีโอปีนี้และปีที่แล้วจากมือถือที่สำรองไว้ใน NAS (อ่านในเครื่องนี้เท่านั้น)">
               <input type="checkbox" checked={library.phone} onChange={(e) => void change({ phone: e.target.checked })} />
               รวมวิดีโอมือถือ
             </label>
-            {(library.read < library.total || library.described < library.usable || library.paused) && (
+            {(library.read < library.total || library.described < library.usable || library.heard < library.trips || library.paused) && (
               <button className="btn btn-icon" onClick={() => void change({ paused: !library.paused })} title={library.paused ? 'อ่านคลิปต่อ' : 'หยุดอ่านคลิปไว้ก่อน'}>
                 {library.paused ? <Play size={12} /> : <Pause size={12} />}
               </button>

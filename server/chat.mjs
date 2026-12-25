@@ -23,7 +23,9 @@ const HELP = `วิธีใช้ (แอปต้องเปิดอยู�
   cutpro trip ["<ชื่อทริป วันที่ โฟลเดอร์ หรือไฟล์>"]   ไล่ดูทุกคลิปในทริป (ไม่ใส่ = รายชื่อทริป)
   cutpro look "<วิดีโอ>" [เริ่ม] [จบ]   ดูภาพจริงในช่วงนั้น พร้อมเวลากำกับทุกภาพ    --count 12
   cutpro words "<วิดีโอ เสียง หรือโปรเจกต์>" [เริ่ม] [จบ]   อ่านบทพูดพร้อมเวลา    --each เวลาของทุกคำ
-  cutpro draft "<แผน.json>"   ร่างคลิปสั้น 9:16 จากแผนที่เขียนไว้ แล้วตรวจและทำแผ่นภาพให้เลย (รูปแบบของแผนอยู่ใน CLAUDE.md)
+  cutpro words "<ชื่อทริปหรือวันที่>"   อ่านทุกคำพูดในทริปเรียงตามเวลาจริง
+  cutpro draft "<แผน.json>"   ร่างคลิปจากแผนที่เขียนไว้ แล้วตรวจและทำแผ่นภาพให้เลย (รูปแบบของแผนอยู่ใน CLAUDE.md)
+      แผนที่มี shots = คลิปสั้น 9:16    แผนที่มี chapters = คลิปยาว 16:9
   cutpro show "<โปรเจกต์.cutpro.json>" [เริ่ม] [จบ]   ดูภาพของทุกช็อตบนไทม์ไลน์ เหมือนที่จะได้ตอน Export    --count 3 (ภาพต่อช็อต ไล่จากต้นถึงท้าย)
   cutpro check "<โปรเจกต์.cutpro.json>"   ตรวจไฟล์ก่อนส่งให้ผู้ใช้
   cutpro check "<วิดีโอ.mp4>" ["<โปรเจกต์.cutpro.json>"]   ตรวจวิดีโอที่ Export แล้ว ใส่โปรเจกต์ด้วยจะเทียบกับไทม์ไลน์ให้
@@ -91,10 +93,10 @@ const fit = ({ width, height }, side) => {
 };
 
 /**
- * รวมหลายภาพเป็นแผ่นเดียว มีป้ายกำกับมุมซ้ายบน · แนวนอนกับแนวตั้งแยกคนละแผ่น ภาพจะได้ไม่เล็ก
+ * รวมหลายภาพเป็นแผ่นเดียว มีป้ายกำกับมุมซ้ายบน (below = ซ้ายล่าง) · แนวนอนกับแนวตั้งแยกคนละแผ่น ภาพจะได้ไม่เล็ก
  * pictures = [{ file, label, width, height }] → [{ file, labels }] · pairs = จำนวนภาพที่ต้องอยู่แถวเดียวกัน
  */
-async function sheets(pictures, { side = 288, wide = 1500, tall = 1300, pairs = 1 } = {}) {
+async function sheets(pictures, { side = 288, wide = 1500, tall = 1300, pairs = 1, below = false } = {}) {
   fs.mkdirSync(opt.out, { recursive: true });
   const groups = [pictures.filter((p) => p.width > p.height), pictures.filter((p) => p.width <= p.height)];
   const out = [];
@@ -108,11 +110,11 @@ async function sheets(pictures, { side = 288, wide = 1500, tall = 1300, pairs = 
     const page = columns * Math.max(1, Math.floor(tall / (h + 4)));
     for (let i = 0; i < group.length; i += page) {
       const part = group.slice(i, i + page);
-      const name = crypto.createHash('md5').update(JSON.stringify([part, w, h])).digest('hex').slice(0, 10);
+      const name = crypto.createHash('md5').update(JSON.stringify([part, w, h, below])).digest('hex').slice(0, 10);
       const file = path.join(opt.out, `${name}.jpg`);
       const cell = (label) =>
         `scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:-1:-1:color=0x202020,setsar=1,format=yuv420p` +
-        (label ? `,drawtext=fontfile=${FONT}:text='${label}':x=8:y=7:fontsize=24:fontcolor=white:box=1:boxcolor=black@0.75:boxborderw=6` : '');
+        (label ? `,drawtext=fontfile=${FONT}:text='${label}':x=8:y=${below ? 'h-th-8' : 7}:fontsize=24:fontcolor=white:box=1:boxcolor=black@0.75:boxborderw=6` : '');
       const draw = (labelled) =>
         execFileAsync('ffmpeg', [
           '-nostdin', '-v', 'error', '-y',
@@ -245,11 +247,16 @@ async function look() {
 
 // ---------- บทพูด ----------
 
-/** บทพูดของไฟล์ รอจนถอดเสร็จ (ไฟล์ที่ยังไม่เคยถอด แอปถอดให้เดี๋ยวนั้น) → Map ของ path → { words } หรือ { error } */
-async function transcriptsOf(files) {
+const PATIENCE = 100000; // แชตรอคำสั่งหนึ่งได้ราว 2 นาที เกินนี้ให้สั่งซ้ำแทน
+
+/**
+ * บทพูดของไฟล์ รอจนถอดเสร็จ (ไฟล์ที่ยังไม่เคยถอด แอปถอดให้เดี๋ยวนั้น) → Map ของ path → { words } หรือ { error }
+ * lengthOf(files) = ความยาวรวม ใช้บอกว่าเหลืออีกกี่นาที
+ */
+async function transcriptsOf(files, lengthOf = () => 0) {
   const out = new Map();
   const started = Date.now();
-  let told = false;
+  let waitedFor = [];
   for (;;) {
     const waiting = files.filter((f) => !out.has(f));
     if (!waiting.length) return out;
@@ -259,11 +266,15 @@ async function transcriptsOf(files) {
       if (state === 'ready') out.set(f, await api(`/api/transcripts/${key}`));
       else if (state === 'error' || state === 'missing') out.set(f, { words: [], error: error ?? 'ไม่พบไฟล์' });
     }
-    const left = files.length - out.size;
-    if (left && Date.now() - started > 100000) stop(`ยังถอดเสียงไม่เสร็จอีก ${left} ไฟล์ แอปทำต่อให้อยู่ สั่งคำสั่งเดิมอีกครั้งในอีกสักครู่`, 3);
-    if (left && !told) console.error(`กำลังถอดเสียง ${left} ไฟล์ …`);
-    told = true;
-    if (left) await new Promise((r) => setTimeout(r, 1000));
+    const left = files.filter((f) => !out.has(f));
+    if (left.length && Date.now() - started > PATIENCE) {
+      const done = lengthOf(waitedFor.filter((f) => out.has(f)));
+      const more = done ? ` อีกราว ${Math.ceil((lengthOf(left) / done) * (PATIENCE / 60000))} นาที` : '';
+      stop(`ยังถอดเสียงไม่เสร็จอีก ${left.length} ไฟล์${more} แอปทำต่อให้อยู่ สั่งคำสั่งเดิมอีกครั้งในอีกสักครู่`, 3);
+    }
+    if (left.length && !waitedFor.length) console.error(`กำลังถอดเสียง ${left.length} ไฟล์ …`);
+    if (!waitedFor.length) waitedFor = left;
+    if (left.length) await new Promise((r) => setTimeout(r, Math.min(5000, 1000 + left.length * 50)));
   }
 }
 
@@ -283,8 +294,51 @@ function lines(words) {
   return out;
 }
 
+/** เวลาเริ่มอัดจากชื่อไฟล์ของกล้อง → { day: "2026-01-31", at: ms } · null = ชื่อไม่ได้บอก */
+function recordedAt(name) {
+  const [, y, mo, d, h, mi, s] = /(20\d\d)(\d\d)(\d\d)_?(\d\d)(\d\d)(\d\d)/.exec(name) ?? [];
+  return y ? { day: `${y}-${mo}-${d}`, at: new Date(y, mo - 1, d, h, mi, s).getTime() } : null;
+}
+const timeOfDay = (ms) => new Date(ms).toTimeString().slice(0, 5);
+
+/** ทุกคำพูดในทริป เรียงตามเวลาจริง */
+async function wordsOfTrip() {
+  const { clips, trips } = await api('/api/shots/browse', { where: target });
+  if (trips) stop(target ? `ไม่พบไฟล์หรือทริปชื่อ "${target}" ดูชื่อทริปด้วย cutpro trip` : HELP);
+  const seconds = new Map(clips.map((c) => [c.path, c.duration]));
+  const texts = await transcriptsOf(clips.map((c) => c.path), (files) => files.reduce((n, f) => n + seconds.get(f), 0));
+  // กล้องที่ไม่ได้ตั้งนาฬิกาให้เวลาผิดไปหลายปี เรียงรวมกับกล้องอื่นไม่ได้ แยกไว้ท้ายสุด
+  const date = Date.parse(/20\d\d-\d\d(-\d\d)?/.exec(clips[0].trip)?.[0]);
+  const when = (name) => {
+    const rec = recordedAt(name);
+    return rec && !(Math.abs(rec.at - date) > 60 * 86400000) ? rec : null;
+  };
+  const all = clips
+    .map((c) => ({ ...c, scenes: undefined, says: c.scenes[0]?.says ?? '', recorded: when(c.name), ...texts.get(c.path) }))
+    .sort((a, b) => (a.recorded?.at ?? Infinity) - (b.recorded?.at ?? Infinity) || 0);
+  if (opt.json) return console.log(JSON.stringify(all.map(({ path: file, duration, says, words: said, error }) => ({ path: file, duration, says, words: said, error }))));
+
+  const talks = all.filter((c) => c.words.length >= 4);
+  console.log(`${clips[0].trip} · ${clips.length} คลิป · มีคนพูด ${talks.length} คลิป (วินาทีด้านหน้าคือเวลาในไฟล์)`);
+  let [day, before] = ['', 0];
+  for (const c of talks) {
+    const { recorded: rec } = c;
+    const now = rec?.day ?? 'ไม่รู้เวลาจริง (นาฬิกากล้องไม่ตรงกับวันเดินทาง หรือชื่อไฟล์ไม่บอกเวลา)';
+    if (now !== day) console.log(`\n${(day = now)}`);
+    else if (rec && rec.at - before > 20 * 60000) console.log(`\n— เว้นไป ${Math.round((rec.at - before) / 60000)} นาที —`);
+    if (rec) before = rec.at + c.duration * 1000;
+    console.log(`\n${rec ? `${timeOfDay(rec.at)} น. · ` : ''}${c.name} · ยาว ${r1(c.duration)} วิ · ${c.says || '(ยังไม่มีคำบรรยาย)'}`);
+    for (const line of lines(c.words)) console.log(`  ${r1(line[0][1])}–${r1(line.at(-1)[2])}  ${joined(line)}`);
+  }
+  const few = all.filter((c) => c.words.length && c.words.length < 4);
+  if (few.length) console.log(`\nพูดแค่คำสองคำ (อาจเป็นเสียงรอบข้าง): ${few.map((c) => `${c.name} ${r1(c.words[0][1])} วิ "${joined(c.words)}"`).join(' · ')}`);
+  const failed = all.filter((c) => c.error && !c.error.includes('ไม่มีเสียง'));
+  if (failed.length) console.log(`\nถอดเสียงไม่ได้: ${failed.map((c) => `${c.name} (${c.error})`).join(' · ')}`);
+  await warnOffline();
+}
+
 async function words() {
-  mustExist(target);
+  if (!fs.statSync(target, { throwIfNoEntry: false })?.isFile()) return wordsOfTrip();
   const [from, to] = [Number(range[0] ?? 0), Number(range[1] ?? Infinity)];
   const inside = ([, a, b]) => b > from && a < to;
   const show = (list, note = '') => {
@@ -337,7 +391,7 @@ async function check(file = target) {
   const answer = isProject
     ? await api('/api/project/check', { path: path.resolve(file) })
     : await api('/api/video/check', { path: path.resolve(file), project: range[0] && path.resolve(range[0]) });
-  const { ok, problems, summary: s, credits = [], facts: f } = answer;
+  const { ok, problems, summary: s, credits = [], chapters = [], facts: f } = answer;
   if (opt.json) console.log(JSON.stringify(answer));
   else {
     if (s) console.log(`${s.name} · ${s.duration} วิ · ${s.width}×${s.height} ${s.fps} fps · ภาพ ${s.pictures} ข้อความ ${s.texts} เสียง ${s.sounds} ชิ้น`);
@@ -353,6 +407,7 @@ async function check(file = target) {
     }
     if (!problems.length) console.log('ไม่พบปัญหา');
     if (credits.length) console.log(`\nเพลงในคลิปนี้ต้องใส่เครดิตในแคปชัน\n${credits.join('\n')}`);
+    if (chapters.length) console.log(`\nบทสำหรับคำบรรยายใน YouTube\n${chapters.join('\n')}`);
     if (ok && isProject) console.log(`\nเปิดดู: http://localhost:5173/?project=${encodeURIComponent(path.resolve(file))}`);
   }
   process.exitCode = ok ? 0 : 1;
@@ -361,7 +416,8 @@ async function check(file = target) {
 // ---------- ดูไทม์ไลน์เป็นภาพ ----------
 
 const LIBRARY = '/03_Assets/'; // โลโก้และปุ่มที่ลอยอยู่บนภาพ ไม่นับเป็นช็อต
-const MOST = 60;
+const MOST = 144;
+const AT_ONCE = 48; // ภาพที่ขอแอปในครั้งเดียว
 /** เวลาที่ดูในหนึ่งช็อต: ภาพเดียว = กลางช็อต · หลายภาพ = ไล่จากต้นถึงท้าย จะเห็นว่าเริ่มหรือจบไม่สวยไหม */
 const moments = (a, b, count) => {
   if (count === 1) return [r2((a + b) / 2)];
@@ -377,7 +433,8 @@ function shotsOf({ tracks, clips, assets }) {
   return edges.slice(1).map((end, i) => [edges[i], end]).filter(([a, b]) => b - a >= 0.2 && pictures.some((c) => c.startTime < (a + b) / 2 && c.startTime + c.duration > (a + b) / 2));
 }
 
-async function show(file = target, count = Number(opt.count ?? 1)) {
+/** nameAt(วินาที) = ชื่อช็อตที่เขียนบนภาพแทนลำดับ */
+async function show(file = target, count = Number(opt.count ?? 1), nameAt = null) {
   mustExist(file);
   const [from, to] = file === target ? [Number(range[0] ?? 0), Number(range[1] ?? Infinity)] : [0, Infinity];
   const all = shotsOf(readProject(file)).map(([a, b], i) => ({ n: i + 1, a, b })).filter(({ a, b }) => b > from && a < to);
@@ -385,25 +442,78 @@ async function show(file = target, count = Number(opt.count ?? 1)) {
   const each = Math.max(1, Math.min(9, count));
   const some = all.length * each > MOST ? all.filter((_, i) => Math.floor((i * MOST) / (all.length * each)) !== Math.floor(((i - 1) * MOST) / (all.length * each))) : all;
   const wanted = some.flatMap(({ n, a, b }) => moments(a, b, each).map((t) => ({ n, t })));
-  const { width, height, frames } = await api('/api/project/frames', { path: path.resolve(file), times: wanted.map((w) => w.t), height: 960 });
   fs.mkdirSync(opt.out, { recursive: true });
-  const pictures = frames.map(({ t, jpeg }, i) => {
-    const picture = path.join(opt.out, `${crypto.createHash('md5').update(jpeg).digest('hex').slice(0, 12)}.jpg`);
-    fs.writeFileSync(picture, Buffer.from(jpeg, 'base64'));
-    return { file: picture, width, height, label: each > 1 ? `${wanted[i].n}  ${t}s` : String(wanted[i].n), n: wanted[i].n };
-  });
+  const pictures = [];
+  for (let i = 0; i < wanted.length; i += AT_ONCE) {
+    const part = wanted.slice(i, i + AT_ONCE);
+    const { width, height, frames } = await api('/api/project/frames', { path: path.resolve(file), times: part.map((w) => w.t), height: 960 });
+    frames.forEach(({ t, jpeg }, k) => {
+      const picture = path.join(opt.out, `${crypto.createHash('md5').update(jpeg).digest('hex').slice(0, 12)}.jpg`);
+      fs.writeFileSync(picture, Buffer.from(jpeg, 'base64'));
+      const name = nameAt?.(t) ?? String(part[k].n);
+      pictures.push({ file: picture, width, height, label: each > 1 ? `${name}  ${t}s` : name, n: part[k].n });
+    });
+  }
   if (opt.json && file === target) return console.log(JSON.stringify(pictures));
   if (some.length < all.length) console.log(`ไทม์ไลน์มี ${all.length} ช็อต เอามาให้ดู ${some.length} ช็อต ใส่ช่วงเวลาเพื่อดูให้ครบ`);
   if (file === target) for (const { n, a, b } of some) console.log(`${n}. ${a}–${b} วิ`);
-  for (const s of await sheets(pictures, { side: each > 1 ? 436 : 560, tall: 1340, pairs: each })) console.log(`ช็อต ${ranges([...new Set(s.labels.map((l) => l.split(' ')[0]))])}: ${s.file}`);
+  const [{ width, height }] = pictures;
+  const flat = width > height;
+  const side = each > 1 ? 436 : flat && pictures.length > 12 ? 370 : 560; // คลิปยาวมีหลายสิบช็อต ภาพเล็กลงหน่อย
+  // ป้ายเวลาของคลิปยาวอยู่มุมซ้ายบน ชื่อช็อตจึงอยู่ข้างล่าง
+  for (const s of await sheets(pictures, { side, tall: 1340, pairs: each, below: flat })) {
+    const names = [...new Set(s.labels.map((l) => l.split(' ')[0]))];
+    console.log(`ช็อต ${nameAt ? `${names[0]} ถึง ${names.at(-1)}` : ranges(names)}: ${s.file}`);
+  }
 }
 
-// ---------- ร่างคลิปสั้น ----------
+// ---------- ร่างคลิป ----------
 
 const stamp = (text) => crypto.createHash('md5').update(text).digest('hex');
-/** ร่างที่คำสั่งนี้เขียน จดลายนิ้วมือของเนื้อไฟล์ไว้ไฟล์ละใบ จะได้รู้ว่ามีใครแก้หรือยัง */
+/** ไฟล์ที่คำสั่งนี้เขียน จดลายนิ้วมือของเนื้อไฟล์ไว้ไฟล์ละใบ จะได้รู้ว่ามีใครแก้หรือยัง */
 const slip = (file) => path.join(CACHE, 'drafts', stamp(file));
-const untouched = (file) => fs.existsSync(slip(file)) && fs.readFileSync(slip(file), 'utf8') === stamp(readProjectText(file));
+/** ทับได้: ยังไม่มีไฟล์นี้ หรือคำสั่งนี้เขียนไว้เองและยังไม่มีใครแก้ */
+const mayWrite = (file) => !fs.existsSync(file) || (fs.existsSync(slip(file)) && fs.readFileSync(slip(file), 'utf8') === stamp(readProjectText(file)));
+
+function write(file, text) {
+  if (fs.existsSync(file)) writeFileAtomic(file, text);
+  else if (!createProjectFile(file, text)) stop(`มีไฟล์นี้อยู่แล้ว: ${file}`);
+  fs.mkdirSync(path.dirname(slip(file)), { recursive: true });
+  fs.writeFileSync(slip(file), stamp(text));
+}
+
+/** คลิปยาวต้องดูและฟังหลายสิบช็อต แอปจึงตอบเป็นระยะว่าเหลืออีกเท่าไร และจำที่ทำแล้วไว้ */
+async function askDraft(plan, file) {
+  const started = Date.now();
+  for (;;) {
+    const answer = await api('/api/draft', { plan, file });
+    if (!answer.left) return answer;
+    if (Date.now() - started > PATIENCE - 25000) stop(`ยัง${answer.doing}ไม่ครบ เหลืออีก ${answer.left} รายการ แอปจำที่ทำแล้วไว้ สั่งคำสั่งเดิมอีกครั้งเพื่อทำต่อ`, 3);
+    console.error(`กำลัง${answer.doing} เหลืออีก ${answer.left} รายการ …`);
+  }
+}
+
+/** 83.4 → "1:23.4" */
+const clock = (t) => `${Math.floor(r1(t) / 60)}:${(r1(t) % 60).toFixed(1).padStart(4, '0')}`;
+const brief = (text, most) => (text.length > most ? `${text.slice(0, most)}…` : text).replace(/\s+/g, ' ');
+
+const printShort = ({ song, shots }) => {
+  console.log(song ? `เพลง ${song.name} เริ่มที่ ${r1(song.start)} วิของเพลง · ${song.clear ? `${song.bpm} จังหวะต่อนาที ภาพตัดตรงจังหวะ` : 'จังหวะไม่ชัด จึงตัดตามเวลาที่ขอ'}` : 'ไม่มีเพลง');
+  for (const s of shots) console.log(`${s.n}. ${r2(s.start)}–${r2(s.end)} วิ · ${s.file} ${r1(s.from)}–${r1(s.to)}${s.text ? ` · ${brief(s.text, 200)}` : ''}`);
+};
+const HEARD = { talk: 'พูดว่า', loud: 'เสียงจริงเด่น', soft: 'เสียงบรรยากาศ' };
+const printLong = ({ chapters, songs, shots }) => {
+  console.log(`ยาว ${clock(chapters.at(-1).end)} นาที · ${chapters.length} บท · ${shots.length} ช็อต`);
+  for (const s of songs) console.log(`เพลง ${clock(s.start)}–${clock(s.end)} · ${s.name}`);
+  if (!songs.length) console.log('ไม่มีเพลง');
+  chapters.forEach((c, i) => {
+    console.log(`\n${clock(c.start)}–${clock(c.end)} · ${c.label}`);
+    for (const s of shots.filter((x) => x.id.split('.')[0] === String(i + 1))) {
+      const more = [HEARD[s.sound] && `${HEARD[s.sound]}${s.words ? ` "${brief(s.words, 70)}"` : ''}`, brief(s.text, 80)].filter(Boolean);
+      console.log(`  ${s.id} · ${clock(s.start)}–${clock(s.end)} · ${s.file} ${r1(s.from)}–${r1(s.to)}${more.map((m) => ` · ${m}`).join('')}`);
+    }
+  });
+};
 
 async function draft() {
   let plan;
@@ -414,30 +524,37 @@ async function draft() {
   }
   const file = path.resolve(String(plan?.save ?? ''));
   if (!plan?.save?.startsWith?.('/') || !file.endsWith('.cutpro.json')) stop('แผนต้องมี save เป็นที่อยู่เต็มของไฟล์ที่จะสร้าง ลงท้ายด้วย .cutpro.json');
-  // ร่างซ้ำทับได้เฉพาะไฟล์ที่คำสั่งนี้เขียนเองและยังไม่มีใครแก้
   const exists = fs.existsSync(file);
-  if (exists && !untouched(file)) stop(`มีไฟล์นี้อยู่แล้ว และไม่ใช่ร่างที่ยังไม่มีใครแก้ ตั้งชื่อเป็นเวอร์ชันถัดไป: ${file}`);
+  if (!mayWrite(file)) stop(`มีไฟล์นี้อยู่แล้ว และไม่ใช่ร่างที่ยังไม่มีใครแก้ ตั้งชื่อเป็นเวอร์ชันถัดไป: ${file}`);
 
-  const { project, shots, song, notes } = await api('/api/draft', { plan, file });
-  const text = JSON.stringify(project, null, 1);
+  const started = Date.now();
+  const { project, script, ...made } = await askDraft(plan, file);
   const newFolder = fs.mkdirSync(path.dirname(file), { recursive: true }); // บอกให้รู้ เผื่อพิมพ์ชื่อทริปผิด
-  if (exists) writeFileAtomic(file, text);
-  else if (!createProjectFile(file, text)) stop(`มีไฟล์นี้อยู่แล้ว: ${file}`);
-  fs.mkdirSync(path.dirname(slip(file)), { recursive: true });
-  fs.writeFileSync(slip(file), stamp(text));
-  if (opt.json) return console.log(JSON.stringify({ file, newFolder, shots, song, notes }));
+  write(file, JSON.stringify(project, null, 1));
+  // บทพากย์อยู่ข้างโปรเจกต์: ชื่อคลิป_v2 → ชื่อคลิป_Voice_Script_v2.md
+  const scriptFile = script ? file.replace(/(_v\d+)?\.cutpro\.json$/i, (_, version = '') => `_Voice_Script${version}.md`) : null;
+  const keptScript = scriptFile && !mayWrite(scriptFile);
+  if (scriptFile && !keptScript) write(scriptFile, script);
+  if (opt.json) return console.log(JSON.stringify({ file, newFolder, script: scriptFile, ...made }));
 
   console.log(`${exists ? 'ร่างใหม่ทับร่างเดิม' : 'ร่างแล้ว'}: ${file}`);
   if (newFolder) console.log(`สร้างโฟลเดอร์ใหม่: ${newFolder}`);
-  console.log(song ? `เพลง ${song.name} เริ่มที่ ${r1(song.start)} วิของเพลง · ${song.clear ? `${song.bpm} จังหวะต่อนาที ภาพตัดตรงจังหวะ` : 'จังหวะไม่ชัด จึงตัดตามเวลาที่ขอ'}` : 'ไม่มีเพลง');
-  for (const s of shots) console.log(`${s.n}. ${r2(s.start)}–${r2(s.end)} วิ · ${s.file} ${r1(s.from)}–${r1(s.to)}${s.text ? ` · ${s.text.replace(/\s+/g, ' ')}` : ''}`);
+  if (scriptFile) console.log(keptScript ? `บทพากย์ไม่ได้เขียนใหม่ เพราะมีคนแก้ไว้แล้ว: ${scriptFile}` : `บทพากย์: ${scriptFile}`);
+  const { chapters, shots, notes } = made;
+  (chapters ? printLong : printShort)(made);
   if (notes.length) console.log(`\nดูอีกที\n${notes.map((n) => `- ${n}`).join('\n')}`);
   console.log('');
-  await show(file, 3); // กลางช็อตด้วย ของที่โผล่มาแวบเดียวไม่อยู่ในภาพต้นกับท้าย
+  if (!chapters) await show(file, 3); // กลางช็อตด้วย ของที่โผล่มาแวบเดียวไม่อยู่ในภาพต้นกับท้าย
+  else if (Date.now() - started > PATIENCE / 2) console.log(`ดูภาพทุกช็อต: cutpro show "${file}"`); // แชตรอไม่ได้นาน แยกเป็นอีกคำสั่ง
+  else await show(file, 1, (t) => shots.findLast((s) => s.start <= t && s.end > t)?.id);
   console.log('');
   await check(file);
 }
 
 const commands = { find, trip, look, words, draft, show, check };
 if (opt.help || !commands[command]) stop(HELP, opt.help ? 0 : 2);
+// บอกแอปเป็นระยะว่าแชตกำลังใช้งานอยู่ งานเบื้องหลังจะได้ไม่แย่งอ่าน NAS · แอปไม่ได้เปิดก็ไม่เป็นไร
+const here = () => void fetch(`${APP}/api/shots/chat`, { method: 'POST', signal: AbortSignal.timeout(2000) }).catch(() => {});
+here();
+setInterval(here, 30000).unref();
 await commands[command]();

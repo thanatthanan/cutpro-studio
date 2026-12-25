@@ -3,6 +3,7 @@
 //   1. สำรวจโฟลเดอร์ว่ามีคลิปอะไรบ้าง
 //   2. อ่านคลิปละไม่กี่ภาพด้วยตัวช่วยของ macOS (shots.swift) — หยุดรอระหว่างเล่นวิดีโอหรือ Export
 //   3. ให้ AI ในเครื่องบรรยายฉากละภาพ — ทำเฉพาะตอนไม่มีใครแตะเครื่อง
+//   4. ถอดเสียงคลิปของทริปรอไว้ ทริปใหม่ก่อน — ทำเฉพาะตอนไม่มีใครแตะเครื่อง เพราะต้องอ่านทั้งไฟล์จาก NAS
 // วิธีให้คะแนนอยู่ใน shotSearch.mjs · เก็บตามชื่อไฟล์ + ขนาด ย้ายโฟลเดอร์บน NAS แล้วไม่ต้องอ่านใหม่
 // ไม่เขียนอะไรลง NAS และไม่ส่งภาพออกนอกเครื่อง
 // ============================================================
@@ -20,11 +21,12 @@ const execFileAsync = promisify(execFile);
 const VIDEO = /\.(mp4|mov|m4v)$/i;
 // ถังขยะของ NAS · วิดีโอ 360 ที่ยังไม่ได้เลือกมุม ภาพบิดเบี้ยวใช้แทรกไม่ได้
 const SKIP = /^[.#@]|^02_Stitched_360$/;
-const QUIET_AFTER_PLAY = 8000; // เพิ่งเล่นวิดีโอ รอให้เลิกก่อน จะได้ไม่แย่งอ่าน NAS
+const REST = { play: 8000, chat: 120000 }; // เพิ่งเล่นวิดีโอ หรือแชตกำลังสั่งงาน: งานเบื้องหลังพักเท่านี้ (ms) จะได้ไม่แย่งอ่าน NAS
 const AWAY = 180; // ไม่มีใครแตะเครื่องนานเท่านี้ (วินาที) จึงให้ AI ทำงาน
 const COPYING = 3 * 60000; // ไฟล์ที่เพิ่งถูกเขียน อาจยังคัดลอกไม่เสร็จ
 const RESCAN = 20 * 60000;
 const RETRY = 60000; // NAS หลุดอยู่ ลองใหม่บ่อยกว่า
+const LONGEST = 3600; // คลิปที่ยาวกว่านี้คือกล้องที่ตั้งทิ้งไว้ ไม่ถอดเสียงรอไว้
 
 const DESCRIBE =
   'Describe this video frame for a footage search engine. One sentence of at most 25 words: place, main objects, what people are doing, time of day, weather. ' +
@@ -138,16 +140,17 @@ function createHelper(program) {
 
 /**
  * busy() = มีงานหนักของผู้ใช้อยู่ (Export ถอดเสียง ฯลฯ) · away() = วินาทีที่ไม่มีใครแตะเครื่อง
- * ai = { status(), describe(prompt, image, signal), json(prompt, options), unload() }
+ * ai = { status(), describe(prompt, image, signal), json(prompt, options), unload() } · speech = { light(), prepare(file, signal) } ดู transcripts.mjs
  * startAfter = เริ่มทำงานเบื้องหลังหลังเปิดแอปกี่มิลลิวินาที
  */
-export function createShots({ cacheDir, rawDir, phoneDir, busy, ai, away = secondsAway, startAfter = 15000 }) {
+export function createShots({ cacheDir, rawDir, phoneDir, busy, ai, speech = null, away = secondsAway, startAfter = 15000 }) {
   const dir = path.join(cacheDir, 'shots');
   const clipDir = path.join(dir, 'clips');
   const thumbDir = path.join(dir, 'thumbs');
   const catalogFile = path.join(dir, 'catalog.json');
   const settingsFile = path.join(dir, 'settings.json');
   const wordsFile = path.join(dir, 'words.json');
+  const heardFile = path.join(dir, 'heard.json');
   for (const d of [clipDir, thumbDir]) fs.mkdirSync(d, { recursive: true });
 
   const program = helperProgram(cacheDir);
@@ -158,6 +161,7 @@ export function createShots({ cacheDir, rawDir, phoneDir, busy, ai, away = secon
   let folders = new Map(Object.entries(saved.folders ?? {}));
   const extra = new Map((saved.extra ?? []).map(([file, size, mtimeMs]) => [file, [size, mtimeMs]])); // คลิปนอกโฟลเดอร์ดิบที่เคยนำเข้าโปรเจกต์
   const learned = readJson(wordsFile, { words: {}, lines: {} });
+  const heard = new Set(readJson(heardFile, [])); // คลิปที่ถอดเสียงแล้ว
 
   const saveSettings = () => writeFileAtomic(settingsFile, JSON.stringify(settings));
   const saveCatalog = () => writeFileAtomic(catalogFile, JSON.stringify({ folders: Object.fromEntries(folders), extra: [...extra].map(([file, stat]) => [file, ...stat]) }));
@@ -168,7 +172,8 @@ export function createShots({ cacheDir, rawDir, phoneDir, busy, ai, away = secon
   let loading = null;
   let index = null;
   let offline = false;
-  let lastPlay = 0;
+  let restUntil = 0;
+  const inUse = () => busy() || Date.now() < restUntil;
   let lastScan = 0;
   let current = null; // { kind, name }
   let problem = null;
@@ -287,7 +292,7 @@ export function createShots({ cacheDir, rawDir, phoneDir, busy, ai, away = secon
     return index;
   }
 
-  // ---------- 2–3. อ่านคลิปและบรรยายภาพ ----------
+  // ---------- 2–4. อ่านคลิป บรรยายภาพ และถอดเสียง ----------
 
   const clipFile = (key) => path.join(clipDir, `${key}.json`);
   const store = (key, data) => {
@@ -343,6 +348,15 @@ export function createShots({ cacheDir, rawDir, phoneDir, busy, ai, away = secon
     return aiCheck.ready;
   }
 
+  /** signal หยุดงานทันทีที่ผู้ใช้กลับมา หรือมีงานอื่นต้องใช้เครื่อง · เรียก end() เมื่อเลิกเฝ้า */
+  function whileAway() {
+    const stopper = new AbortController();
+    const watch = setInterval(async () => {
+      if (inUse() || (await away()) < 5) stopper.abort();
+    }, 1500);
+    return { signal: stopper.signal, end: () => clearInterval(watch) };
+  }
+
   /** บรรยายฉากของคลิปหนึ่ง · ผู้ใช้กลับมาหรือเริ่มงานหนักกลางคัน = เลิกทันที เก็บเท่าที่เสร็จ → false */
   async function describe({ clip, todo }) {
     const data = readJson(clipFile(clip.key), null);
@@ -351,19 +365,16 @@ export function createShots({ cacheDir, rawDir, phoneDir, busy, ai, away = secon
       failed(`${clip.key}+`);
       throw err;
     });
-    const stopper = new AbortController();
-    const watch = setInterval(async () => {
-      if (busy() || (await away()) < 5) stopper.abort();
-    }, 1500);
+    const quiet = whileAway();
     let changed = false;
     try {
       for (const [k, image] of pictures.entries()) {
         const frame = data.frames[todo[k]];
         const picture = `${clip.key}-${todo[k]}`;
         try {
-          frame.says = image ? (await ai.describe(DESCRIBE, image, stopper.signal)).replace(/\s+/g, ' ').trim() : '';
+          frame.says = image ? (await ai.describe(DESCRIBE, image, quiet.signal)).replace(/\s+/g, ' ').trim() : '';
         } catch (err) {
-          if (stopper.signal.aborted) return false;
+          if (quiet.signal.aborted) return false;
           if (failed(picture) < 2) throw err;
           frame.says = ''; // ลองสองครั้งแล้วไม่สำเร็จ ข้ามภาพนี้
         }
@@ -371,25 +382,56 @@ export function createShots({ cacheDir, rawDir, phoneDir, busy, ai, away = secon
       }
       return true;
     } finally {
-      clearInterval(watch);
+      quiet.end();
       if (changed) store(clip.key, data);
     }
   }
 
+  /** คลิปในโฟลเดอร์ทริป (ชื่อขึ้นต้นด้วยปี) */
+  const isTrip = (c) => c.path.startsWith(`${rawDir}/`) && /^20\d\d-/.test(c.trip) && seen.get(c.key)?.frames.length > 0 && seen.get(c.key).duration <= LONGEST;
+  const unheard = () => [...clips.values()].filter((c) => !heard.has(c.key) && isTrip(c) && !givenUp(`${c.key}~`)).sort(newestFirst);
+
+  /** ถอดเสียงทั้งคลิปรอไว้ · เลิกกลางคัน → false แล้วเริ่มคลิปนี้ใหม่รอบหน้า */
+  async function listen(clip) {
+    const quiet = whileAway();
+    const result = await speech.prepare(clip.path, quiet.signal).finally(quiet.end);
+    if (result === 'later') return false;
+    if (result === 'failed') failures.set(`${clip.key}~`, 2); // ข้ามไปก่อน ลองใหม่เมื่อเปิดแอปครั้งหน้า
+    else {
+      heard.add(clip.key);
+      writeFileAtomic(heardFile, JSON.stringify([...heard]));
+    }
+    return true;
+  }
+
   let aiLoaded = false;
+  /** คืนหน่วยความจำให้คนที่กลับมาใช้เครื่อง */
+  async function unloadAi() {
+    if (!aiLoaded) return;
+    aiLoaded = false;
+    await ai.unload();
+  }
+
   async function step() {
-    if (busy() || Date.now() - lastPlay < QUIET_AFTER_PLAY) return false;
+    if (inUse()) return false;
     if (Date.now() - lastScan > (offline ? RETRY : RESCAN)) await scan();
     if (settings.paused || offline) return false;
     for (const clip of unread()) {
       current = { kind: 'read', name: clip.name };
       if (await read(clip)) return true;
     }
+    if ((await away()) < AWAY) return false;
     const [next] = undescribed();
-    if (!next || (await away()) < AWAY || !(await aiReady())) return false;
-    current = { kind: 'describe', name: next.clip.name };
-    aiLoaded = true;
-    return describe(next);
+    if (next && (await aiReady())) {
+      current = { kind: 'describe', name: next.clip.name };
+      aiLoaded = true;
+      return describe(next);
+    }
+    const [clip] = (await speech?.light()) ? unheard() : [];
+    if (!clip) return false;
+    await unloadAi();
+    current = { kind: 'listen', name: clip.name };
+    return listen(clip);
   }
 
   async function work() {
@@ -405,10 +447,7 @@ export function createShots({ cacheDir, rawDir, phoneDir, busy, ai, away = secon
         await sleep(RETRY / 2);
       }
       current = null;
-      if (!more && aiLoaded) {
-        aiLoaded = false;
-        await ai.unload(); // คืนหน่วยความจำให้คนที่กลับมาใช้เครื่อง
-      }
+      if (!more) await unloadAi();
       await sleep(more ? 50 : 5000);
     }
   }
@@ -466,9 +505,9 @@ export function createShots({ cacheDir, rawDir, phoneDir, busy, ai, away = secon
   };
 
   return {
-    /** เพิ่งมีการเล่นวิดีโอ */
-    touch: () => {
-      lastPlay = Date.now();
+    /** by = "play" มีการเล่นวิดีโอ · "chat" แชตกำลังสั่งงาน */
+    touch: (by) => {
+      restUntil = Math.max(restUntil, Date.now() + REST[by]);
     },
 
     /** คลิปนอกโฟลเดอร์ดิบที่ผู้ใช้นำเข้าโปรเจกต์ (เช่นวิดีโอมือถือ) ให้ค้นเจอด้วย */
@@ -494,7 +533,12 @@ export function createShots({ cacheDir, rawDir, phoneDir, busy, ai, away = secon
       const read = all.filter((c) => seen.has(c.key));
       const usable = read.filter((c) => seen.get(c.key).frames.length);
       const described = usable.filter((c) => seen.get(c.key).frames.some((f) => f.own !== undefined));
-      return { total: all.length, read: read.length, usable: usable.length, described: described.length, current, offline, problem, ...settings };
+      const trips = (await speech?.light()) ? usable.filter(isTrip) : [];
+      return {
+        total: all.length, read: read.length, usable: usable.length, described: described.length,
+        trips: trips.length, heard: trips.filter((c) => heard.has(c.key)).length, // คลิปในทริป และที่ถอดเสียงแล้ว
+        current, offline, problem, ...settings,
+      };
     },
 
     async settings({ paused, phone }) {

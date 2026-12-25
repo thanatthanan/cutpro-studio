@@ -912,6 +912,18 @@ button:disabled {
   cursor: pointer;
 }
 
+.marker-name {
+  position: absolute;
+  bottom: -1px;
+  font-size: 9.5px;
+  line-height: 14px;
+  color: #cfcfcf;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
 .timeline-track-lane {
   height: 52px;
   border-bottom: 1px solid #222;

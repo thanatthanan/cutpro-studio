@@ -17,6 +17,7 @@ const squash = (s) => String(s).replace(/\s+/g, '').toLowerCase();
 const SAMPLE_RATE = 16000;
 // เสียงแบบที่ตัวถอดเสียงอ่าน · first_pts=0: กล้องบางตัวเสียงเริ่มช้ากว่าภาพเล็กน้อย เติมช่วงนั้นไว้ให้เวลาของคำตรงกับเวลาในไฟล์
 const speechSound = ['-map', '0:a:0', '-vn', '-ac', '1', '-af', `aresample=${SAMPLE_RATE}:async=1:first_pts=0`, '-c:a', 'pcm_s16le'];
+const NO_SOUND = 'ไฟล์นี้ไม่มีเสียง';
 const LEVEL_STEP = SAMPLE_RATE / 100; // เก็บความดังทุก 10 ms ใช้หาจุดตัดที่ไม่โดนเสียงพูด
 
 const BEFORE_YEAR = /(ปี|พ\.?ศ\.?|ค\.?ศ\.?|คม|ยน|พันธ์|รุ่น|โฉม|โมเดล|model)$/i;
@@ -66,6 +67,15 @@ export function wordsFromSegments(segments) {
   return words;
 }
 
+/**
+ * ที่ที่เสียงรอบข้างดัง (น้ำตก ลม ในรถ) ตัวถอดเสียงให้คำหนึ่งเริ่มตั้งแต่คำก่อนหน้าจบ บางคำจึงยาวเป็นนาที · เสียงจริงอยู่ตรงท้าย
+ * คำที่ยาวเกินคนพูดได้เหลือเฉพาะท้ายคำ ช่วงที่ไม่มีใครพูดจะได้เห็นเป็นช่วงว่าง
+ */
+export const settleWord = ([text, a, b]) => {
+  const size = text.replace(/\p{M}/gu, '').length;
+  return b - a > Math.max(2.2, size * 0.35) ? [text, r2(b - Math.max(0.5, Math.min(1.5, size * 0.15))), b] : [text, a, b];
+};
+
 const inside = ([, a, b], range) => (a + b) / 2 >= range.a && (a + b) / 2 < range.b;
 
 /**
@@ -111,6 +121,18 @@ function loudness(wav) {
     levels[i] = Math.max(0, Math.min(100, Math.round(100 + 10 * Math.log10(sum / LEVEL_STEP / 32768 ** 2 + 1e-10))));
   }
   return { levels, duration: samples.length / SAMPLE_RATE };
+}
+
+/** ความดังเฉลี่ยแบบ LUFS โดยประมาณ จากความดังทุก 10 ms: เฉลี่ยทีละ 0.4 วิ ไม่นับช่วงที่เบากว่าส่วนใหญ่มาก */
+function roughLufs(levels) {
+  const energy = Array.from(levels, (v) => 10 ** (v / 10 - 10));
+  const mean = (list) => list.reduce((a, b) => a + b, 0) / list.length;
+  const blocks = [];
+  for (let i = 0; i < energy.length; i += 10) blocks.push(mean(energy.slice(i, i + 40)));
+  const heard = blocks.filter((b) => b > 1e-7);
+  if (!heard.length) return null;
+  const usual = mean(heard) / 10;
+  return 10 * Math.log10(mean(heard.filter((b) => b > usual))) + 3.5; // ต่างจากค่าที่วัดจริงเท่านี้โดยเฉลี่ย (วัดจากฟุตเทจของช่อง 29 ช่วง)
 }
 
 /**
@@ -170,12 +192,12 @@ export function createTranscripts({ cacheDir, whisper }) {
       }
     })());
 
-  const lowPriority = (bin, args, seconds) =>
-    execFileAsync('nice', ['-n', '10', bin, ...args], { timeout: Math.ceil(seconds) * 1000, maxBuffer: 256 * 1024 * 1024 });
+  const lowPriority = (bin, args, seconds, signal) =>
+    execFileAsync('nice', ['-n', '10', bin, ...args], { timeout: Math.ceil(seconds) * 1000, maxBuffer: 256 * 1024 * 1024, signal });
 
-  async function recognise(wavPath, duration) {
+  async function recognise(wavPath, duration, signal) {
     if (await hasMacos()) {
-      const { stdout } = await lowPriority(helperBin, [wavPath], 120 + duration);
+      const { stdout } = await lowPriority(helperBin, [wavPath], 120 + duration, signal);
       return { engine: 'macos', words: joinNumbers(JSON.parse(stdout)) };
     }
     const { bin, model } = whisper();
@@ -194,13 +216,14 @@ export function createTranscripts({ cacheDir, whisper }) {
   const queue = []; // { key, path }
   const failed = new Map(); // key → ข้อความ
   let running = null;
+  let ahead = null; // ไฟล์ที่กำลังถอดรอไว้ตอนไม่มีใครใช้เครื่อง: { key, stop(), done }
 
-  async function transcribe({ key, path: source }) {
+  async function transcribe({ key, path: source }, signal) {
     const wavPath = path.join(dir, `${key}.wav`);
     try {
-      await lowPriority('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-i', source, ...speechSound, wavPath], 900);
+      await lowPriority('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-i', source, ...speechSound, wavPath], 900, signal);
       const { levels, duration } = loudness(await fs.promises.readFile(wavPath));
-      const { engine, words } = await recognise(wavPath, duration);
+      const { engine, words } = await recognise(wavPath, duration, signal);
       writeFileAtomic(
         fileOf(key),
         JSON.stringify({ name: path.basename(source), engine, duration: r2(duration), words, edits: [], level: levels.toString('base64') })
@@ -210,21 +233,23 @@ export function createTranscripts({ cacheDir, whisper }) {
     }
   }
 
+  function giveUp({ key, path: source }, err) {
+    const detail = String(err.stderr || err.message).trim();
+    failed.set(
+      key,
+      /matches no streams/i.test(detail) ? NO_SOUND
+      : err.cmd?.includes('ffmpeg') ? 'อ่านเสียงจากไฟล์นี้ไม่ได้ ไฟล์อาจเสียหรือ NAS หลุด'
+      : detail.split('\n').pop().slice(0, 200)
+    );
+    console.warn('transcribe failed:', source, detail.split('\n').slice(0, 2).join(' '));
+  }
+
   async function pump() {
     if (running) return;
     while ((running = queue.shift() || null)) {
-      try {
-        await transcribe(running);
-      } catch (err) {
-        const detail = String(err.stderr || err.message).trim();
-        failed.set(
-          running.key,
-          /matches no streams/i.test(detail) ? 'ไฟล์นี้ไม่มีเสียง'
-          : err.cmd?.includes('ffmpeg') ? 'อ่านเสียงจากไฟล์นี้ไม่ได้ ไฟล์อาจเสียหรือ NAS หลุด'
-          : detail.split('\n').pop().slice(0, 200)
-        );
-        console.warn('transcribe failed:', running.path, detail.split('\n').slice(0, 2).join(' '));
-      }
+      if (ahead?.key !== running.key) ahead?.stop(); // มีคนรออยู่ งานที่ถอดรอไว้หลีกให้ ยกเว้นเป็นไฟล์เดียวกันพอดี
+      await ahead?.done;
+      if (!fs.existsSync(fileOf(running.key)) && !failed.has(running.key)) await transcribe(running).catch((err) => giveUp(running, err));
     }
   }
 
@@ -266,18 +291,57 @@ export function createTranscripts({ cacheDir, whisper }) {
     return items;
   }
 
-  function load(key) {
+  /** ที่ถอดไว้ เวลาของคำที่ถูกยืดแก้แล้ว (คำที่ผู้ใช้เคยแก้ทับคำแบบนั้นขยับตาม) */
+  function read(key) {
     const saved = readJson(fileOf(key), null);
+    if (!saved) return null;
+    const words = saved.words.map(settleWord);
+    const starts = new Map(words.map((w, i) => [saved.words[i][1], w[1]]));
+    return { ...saved, words, edits: saved.edits.map((e) => ({ ...e, a: starts.get(e.a) ?? e.a })) };
+  }
+
+  function load(key) {
+    const saved = read(key);
     if (!saved) return null;
     const { words, edits, ...rest } = saved;
     return { ...rest, key, rev: rev(key), words: correctedWords(words, edits, rules()) };
   }
 
   return {
-    /** กำลังถอดเสียงอยู่ */
+    /** กำลังถอดเสียงที่มีคนรออยู่ */
     running: () => running !== null,
+    /** เครื่องนี้ถอดเสียงได้โดยไม่กินแรงเครื่องนาน จึงถอดรอไว้ก่อนได้ */
+    light: hasMacos,
     status,
     load,
+
+    /**
+     * ถอดไฟล์นี้รอไว้ตอนเครื่องว่าง → 'done' = มีบทพูดแล้ว หรือไฟล์ไม่มีเสียง · 'failed' = อ่านไม่ได้
+     * 'later' = ยังไม่ได้ทำ หรือเลิกกลางคันเพราะ signal หรือมีงานที่คนรอเข้ามา
+     */
+    async prepare(source, signal) {
+      if (running || ahead) return 'later';
+      const key = await fingerprint(source);
+      const result = () => (fs.existsSync(fileOf(key)) || failed.get(key) === NO_SOUND ? 'done' : failed.has(key) ? 'failed' : 'later');
+      if (result() !== 'later') return result();
+      const stopper = new AbortController();
+      const stopped = AbortSignal.any([stopper.signal, signal]);
+      const done = transcribe({ key, path: source }, stopped).catch((err) => stopped.aborted || giveUp({ key, path: source }, err));
+      ahead = { key, stop: () => stopper.abort(), done };
+      await done;
+      ahead = null;
+      return result();
+    },
+
+    /**
+     * บทพูดและความดังของช่วงหนึ่ง จากที่ถอดเก็บไว้แล้ว ไม่ต้องอ่านไฟล์ → { words, lufs } · null = ยังไม่เคยถอด
+     * lufs เป็นค่าประมาณ (คลาดเคลื่อนราว 2 dB) null = เงียบ
+     */
+    async about(source, from, to) {
+      const saved = load(await fingerprint(source));
+      if (!saved) return null;
+      return { words: saved.words.filter(([, a, b]) => b > from && a < to), lufs: roughLufs(Buffer.from(saved.level, 'base64').subarray(Math.round(from * 100), Math.round(to * 100))) };
+    },
 
     /**
      * คำพูดในช่วงสั้น ๆ ของไฟล์ ฟังเดี๋ยวนั้น ไม่เข้าคิวและไม่เก็บไว้ (ไฟล์ที่ถอดไว้แล้วใช้ของเดิม) → [[คำ, เริ่ม, จบ], …]
@@ -302,12 +366,13 @@ export function createTranscripts({ cacheDir, whisper }) {
      * everywhere = จำไว้แก้คำที่ถอดได้แบบเดียวกันนี้ให้ทุกคลิป
      */
     fix(key, { a, b, text, everywhere = false }) {
-      const saved = readJson(fileOf(key), null);
-      if (!saved) return null;
+      const shown = read(key);
+      if (!shown) return null;
       const range = { a: Number(a), b: Number(b), t: String(text).trim() };
       if (!(range.b > range.a)) throw new Error('ช่วงเวลาไม่ถูกต้อง');
-      saved.edits = saved.edits.filter((e) => !inside([e.t, e.a, e.b], range));
-      const heard = saved.words.filter((w) => inside(w, range)).map((w) => w[0]).join('');
+      const saved = readJson(fileOf(key)); // คำที่ถอดได้เก็บไว้ตามเดิมเสมอ
+      saved.edits = shown.edits.filter((e) => !inside([e.t, e.a, e.b], range));
+      const heard = shown.words.filter((w) => inside(w, range)).map((w) => w[0]).join('');
       if (everywhere && heard) saveRules([...otherRules(heard), { from: heard, to: range.t }]);
       else saved.edits.push(range);
       writeFileAtomic(fileOf(key), JSON.stringify(saved));
