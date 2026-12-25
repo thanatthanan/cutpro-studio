@@ -284,14 +284,25 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
 
   // เลื่อนไปจุดใหม่ครั้งล่าสุดใช้กี่วินาที: ครั้งต่อไปเล็งล่วงหน้าเท่านั้น ภาพจึงตามเสียงทันแม้ไฟล์โหลดช้า
   const jumpsRef = useRef(new WeakMap<HTMLMediaElement, { from: number; took: number }>());
+  // หยุดอยู่แล้วลากหาภาพ: รอภาพก่อนหน้าขึ้นก่อนค่อยไปจุดล่าสุด (to) สั่งใหม่ทุกครั้งที่เมาส์ขยับ ภาพจะขึ้นแค่ 3-5 ครั้งต่อวินาที
+  const restsRef = useRef(new WeakMap<HTMLMediaElement, { to: number; asked?: number }>());
+  const rest = (el: HTMLMediaElement, to: number) => {
+    const go = !el.seeking && Math.abs(el.currentTime - to) > 0.0005;
+    restsRef.current.set(el, { to, asked: go ? to : restsRef.current.get(el)?.asked });
+    if (go) el.currentTime = to;
+  };
   const jump = (el: HTMLMediaElement, to: number, rate: number) => {
     const took = jumpsRef.current.get(el)?.took ?? 0;
     jumpsRef.current.set(el, { from: performance.now(), took });
     el.currentTime = to + took * rate;
   };
   const onJumped = (e: React.SyntheticEvent<HTMLMediaElement>) => {
-    const last = jumpsRef.current.get(e.currentTarget);
-    if (last) last.took = Math.min(2, (performance.now() - last.from) / 1000);
+    const el = e.currentTarget;
+    const last = jumpsRef.current.get(el);
+    if (last?.from) last.took = Math.min(2, (performance.now() - last.from) / 1000);
+    if (last) last.from = 0;
+    const resting = restsRef.current.get(el);
+    if (resting && resting.to !== resting.asked) rest(el, resting.to);
   };
   /** รู้ความยาวไฟล์แล้ว: ไปที่จุดที่ต้องเล่น คลิปที่ยังไม่ถึงคิวหยุดรอที่ภาพแรกของช็อต */
   const placeMedia = (el: HTMLMediaElement, clip: TimelineClip) => {
@@ -357,9 +368,10 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
 
       // Drift correction
       const drift = Math.abs(el.currentTime - desiredTime);
+      if (isPlaying && playbackRate > 0) restsRef.current.delete(el);
       if (!isPlaying || playbackRate < 0) {
         try {
-          if (Number.isFinite(desiredTime)) el.currentTime = desiredTime;
+          if (Number.isFinite(desiredTime)) rest(el, desiredTime);
         } catch {}
       } else if (drift > 0.28 && !el.seeking && el.readyState > 0) {
         // รอให้เลื่อนครั้งก่อนเสร็จก่อนเสมอ สั่งซ้ำทุกเฟรมแล้วภาพจะไม่ขึ้นเลย

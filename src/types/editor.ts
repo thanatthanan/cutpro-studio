@@ -1,7 +1,7 @@
 export type MediaType = 'video' | 'audio' | 'image';
 export type ClipType = 'video' | 'audio' | 'image' | 'text';
 export type TrackType = 'video' | 'audio';
-export type EditorTool = 'select' | 'razor' | 'track-forward' | 'text';
+export type EditorTool = 'select' | 'razor' | 'slip' | 'track-forward' | 'text';
 
 export type TransitionType =
   | 'none'

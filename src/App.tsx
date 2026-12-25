@@ -8,6 +8,7 @@ import { ProjectBin } from './components/ProjectBin';
 import { EffectControls } from './components/EffectControls';
 import { NasAssetsLibrary, NasAssetItem } from './components/NasAssetsLibrary';
 import { ProgramMonitor } from './components/ProgramMonitor';
+import { SlipPreview } from './components/SlipPreview';
 import { SourceMonitor } from './components/SourceMonitor';
 import { Timeline } from './components/Timeline';
 import { ExportModal, ExportJobState, ExportRequestSettings, INITIAL_EXPORT_JOB } from './components/ExportModal';
@@ -35,6 +36,7 @@ import { getAutosaveId, getTabProjectPath, getTabProjectVersion, openAutosaveIds
 import { RelinkResult, relinkMessage, withNewPaths } from './utils/relink';
 import { projectName, versionLabel } from './utils/projectName';
 import { shortcutKey } from './utils/shortcutKey';
+import { slipBy, slipGroup, slipRoom } from './utils/slip';
 import { tracksUp } from './utils/tracks';
 import { placeShots, replaceShot, restoreClips, type Placement } from './utils/shots';
 import { uid } from './utils/timecode';
@@ -138,6 +140,8 @@ export default function App() {
   // งานที่บันทึกอัตโนมัติไว้แต่ยังไม่ได้เซฟ (ไม่รวมงานที่เปิดอยู่ในแท็บไหนก็ตาม)
   const [unsavedWork, setUnsavedWork] = useState<UnsavedWork[]>([]);
   const [recoverView, setRecoverView] = useState<RecoverView | null>(null);
+  // ช็อตที่กำลังลากเลื่อนช่วงภาพ · still = คลิปที่จอ Program ค้างไว้ตอนภาพคู่บังอยู่ เครื่องจะได้ถอดภาพให้ภาพคู่อย่างเดียว
+  const [slipping, setSlipping] = useState<{ id: string; still?: TimelineClip[]; over?: boolean } | null>(null);
   const refreshUnsavedWork = async () => {
     try {
       const res = await fetch(`/api/autosave?own=${getAutosaveId()}`);
@@ -628,6 +632,41 @@ export default function App() {
       : linkedPairPrimary;
   const effectiveSelectedCount = linkedPairPrimary ? 1 : store.selectedClipIds.length;
   const selectedShot = selectedClip?.type === 'video' ? selectedClip : null;
+
+  const chooseSlipTool = () => {
+    store.setTool('slip');
+    store.showToast('Slip Tool (Y) — ลากในช็อตเพื่อเลือกช่วงภาพใหม่ กด V เมื่อเสร็จ', 4000);
+  };
+  /** ให้เส้นเวลาอยู่ในช็อตที่กำลังเลื่อน จอพรีวิวจะได้แสดงภาพของช็อตนั้น */
+  const lookAt = (clip: TimelineClip) => {
+    store.setIsPlaying(false);
+    if (store.playhead < clip.startTime || store.playhead >= clip.startTime + clip.duration) store.setPlayhead(clip.startTime);
+  };
+  /** เริ่มลากเลื่อนช่วงภาพ: จอพรีวิวแสดงภาพแรกคู่กับภาพสุดท้ายจนกว่าจะปล่อยเมาส์ */
+  const startSlip = (clip: TimelineClip, alone = false) => {
+    const group = slipGroup(clip, store.clips, store.tracks, alone);
+    const { min, max } = slipRoom(group);
+    if (max - min < 1 / store.sequence.fps) {
+      store.showToast(group.length ? 'คลิปนี้ใช้ทั้งไฟล์แล้ว ไม่มีช่วงอื่นให้เลื่อน' : 'เลื่อนช่วงได้เฉพาะวิดีโอกับเสียง');
+      return null;
+    }
+    store.showToast(''); // คำแนะนำมุมจอบังเวลาใต้ภาพคู่
+    lookAt(clip);
+    const shot = clip.type === 'video' ? clip : group.find((c) => c.type === 'video');
+    if (shot) {
+      setSlipping({ id: shot.id });
+      const end = () => {
+        // จอ Program ตามมาที่ภาพใหม่ก่อน แล้วค่อยเอาภาพคู่ออก
+        setSlipping({ id: shot.id, over: true });
+        window.setTimeout(() => setSlipping((now) => (now?.over ? null : now)), 150);
+      };
+      window.addEventListener('pointerup', end, { once: true });
+    }
+    return group;
+  };
+  const slippingClip = store.clips.find((c) => c.id === slipping?.id);
+  const selectedSlipGroup = selectedClip ? slipGroup(selectedClip, store.clips, store.tracks) : [];
+  const selectedSlipRoom = slipRoom(selectedSlipGroup);
 
   // Master playback animation loop (supports J/K/L forward & reverse speeds)
   const lastFrameRef = useRef<number | null>(null);
@@ -1274,6 +1313,8 @@ export default function App() {
       } else if (key === 'c') {
         store.setTool('razor');
         store.showToast('Razor Tool (C)');
+      } else if (key === 'y') {
+        chooseSlipTool();
       } else if (key === 't') {
         store.addTextClip(store.playhead);
         setLeftTab('effects');
@@ -1396,7 +1437,7 @@ export default function App() {
           <ProgramMonitor
             sequence={store.sequence}
             tracks={store.tracks}
-            clips={store.clips}
+            clips={slipping?.still ?? store.clips}
             assets={store.assets}
             playhead={store.playhead}
             timelineDuration={store.timelineDuration}
@@ -1438,6 +1479,16 @@ export default function App() {
             onUpdateClipText={store.updateClipText}
             onCaptureHistory={() => store.pushHistory(store.captureSnapshot())}
           />
+          {slippingClip && (
+            <SlipPreview
+              clip={slippingClip}
+              sequence={store.sequence}
+              assets={store.assets}
+              proxyEnabled={store.proxyEnabled}
+              stacked={layoutPreset === 'vertical-right' && store.sequence.width > store.sequence.height}
+              onReady={() => setSlipping((now) => (now && !now.over ? { ...now, still: store.clips } : now))}
+            />
+          )}
         </section>
   );
 
@@ -1690,6 +1741,20 @@ export default function App() {
               onPasteAttributes={store.pasteClipAttributes}
               onPasteColor={store.pasteClipColor}
               onFreezeFrame={handleFreezeFrame}
+              startRange={
+                selectedClip && selectedSlipGroup.length > 0
+                  ? {
+                      min: selectedClip.sourceStart + selectedSlipRoom.min,
+                      max: selectedClip.sourceStart + selectedSlipRoom.max,
+                      step: Number((1 / store.sequence.fps).toFixed(3)),
+                    }
+                  : null
+              }
+              onSlipStart={startSlip}
+              onSlipTo={(clip, sourceStart) => {
+                lookAt(clip);
+                store.updateClipsBatch(slipBy(selectedSlipGroup, sourceStart - clip.sourceStart));
+              }}
               otherSubtitles={
                 selectedClip?.type === 'text'
                   ? existingSubtitles(store.clips, store.sequence).filter((c) => c.trackId === selectedClip.trackId && c.id !== selectedClip.id)
@@ -1789,7 +1854,7 @@ export default function App() {
         zoom={store.zoom}
         fps={store.sequence.fps}
         timelineHeight={timelineHeight}
-        onSetTool={store.setTool}
+        onSetTool={(tool) => (tool === 'slip' ? chooseSlipTool() : store.setTool(tool))}
         onToggleSnap={() => store.setSnapEnabled((v) => !v)}
         onSetZoom={store.setZoom}
         onSeek={(t) => {
@@ -1842,6 +1907,7 @@ export default function App() {
         onDeleteLinkedAudio={store.deleteLinkedAudio}
         onOpenSubtitles={() => setShowSubtitles(true)}
         onCaptureHistory={() => store.pushHistory(store.captureSnapshot())}
+        onSlipStart={startSlip}
       />
       </div>
 

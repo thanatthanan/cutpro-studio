@@ -66,6 +66,10 @@ interface EffectControlsProps {
   onPasteAttributes: () => void;
   onPasteColor: () => void;
   onFreezeFrame?: () => void;
+  /** จุดเริ่มในไฟล์เลื่อนได้ตั้งแต่วินาทีไหนถึงไหน · null = คลิปนี้เลื่อนไม่ได้ */
+  startRange: { min: number; max: number; step: number } | null;
+  onSlipStart: (clip: TimelineClip) => void;
+  onSlipTo: (clip: TimelineClip, sourceStart: number) => void;
   /** คลิปเสียงที่ลิงก์กับคลิปวิดีโอที่เลือก — ใช้ตั้ง Denoise จากหน้าวิดีโอได้เลย */
   linkedAudioClip?: TimelineClip;
   /** ซับบรรทัดอื่นบนแทร็กเดียวกับข้อความที่เลือก */
@@ -88,6 +92,9 @@ export const EffectControls: React.FC<EffectControlsProps> = ({
   onPasteAttributes,
   onPasteColor,
   onFreezeFrame,
+  startRange,
+  onSlipStart,
+  onSlipTo,
   linkedAudioClip,
   otherSubtitles,
   onMatchSubtitles,
@@ -626,6 +633,24 @@ export const EffectControls: React.FC<EffectControlsProps> = ({
           </div>
           {open.time && (
             <div className="fx-section-body">
+              {startRange &&
+                (startRange.max - startRange.min < startRange.step ? (
+                  <span className="fx-label">ใช้ทั้งไฟล์แล้ว ไม่มีช่วงอื่นให้เลื่อน</span>
+                ) : (
+                  <div
+                    title="เลือกว่าจะใช้ช่วงไหนของไฟล์ ตำแหน่งและความยาวบนไทม์ไลน์ไม่ขยับ (ลากในช็อตบนไทม์ไลน์ก็ได้ กด Y)"
+                    onPointerDown={(e) => (e.target as HTMLInputElement).type !== 'number' && onSlipStart(clip)}
+                  >
+                    <SliderRow
+                      label="เริ่มในไฟล์ (วิ)"
+                      value={clip.sourceStart}
+                      min={startRange.min}
+                      max={startRange.max}
+                      step={startRange.step}
+                      onChange={(v) => onSlipTo(clip, v)}
+                    />
+                  </div>
+                ))}
               <SliderRow
                 label="Speed (x)"
                 value={ef.speed}

@@ -1313,6 +1313,8 @@ button:disabled {
   border: 1px solid #444;
   border-radius: 6px;
   padding: 4px;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.72);
 }
 .context-menu-item {
@@ -1469,6 +1471,9 @@ button:disabled {
 }
 .clip-block.forward-mode {
   cursor: e-resize;
+}
+.clip-block.slip-mode {
+  cursor: ew-resize;
 }
 .clip-transition-badge {
   position: absolute;
@@ -1906,6 +1911,69 @@ button:disabled {
   gap: 6px;
   flex-wrap: nowrap;
   overflow: hidden;
+}
+
+/* ระหว่างเลื่อนช่วงภาพ: ภาพแรกกับภาพสุดท้ายของช็อต บังจอ Program ไว้ */
+.monitor-panel {
+  position: relative;
+}
+.slip-preview {
+  position: absolute;
+  inset: 30px 0 0;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  background: #0c0c0c;
+}
+.slip-ends {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.slip-ends.stacked {
+  flex-direction: column;
+}
+.slip-ends figure {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.slip-ends .monitor-stage {
+  overflow: hidden;
+}
+.slip-ends figcaption {
+  padding: 0 0 8px;
+  text-align: center;
+  font-size: 12px;
+}
+.slip-ends figcaption span,
+.slip-file {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.slip-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px 12px;
+  font-size: 11px;
+}
+.slip-file div {
+  position: relative;
+  flex: 1;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--bg-input);
+}
+.slip-file i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  min-width: 4px;
+  border-radius: 4px;
+  background: var(--clip-video-border);
 }
 
 /* Source Monitor */

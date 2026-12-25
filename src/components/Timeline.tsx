@@ -32,6 +32,7 @@ import {
 import { EditorTool, Marker, MediaAsset, TimelineClip, TimelineGap, Track, TrackType } from '../types/editor';
 import { formatShortTime, snapTime } from '../utils/timecode';
 import { computeTrackGaps, isSameGap } from '../utils/timelineGaps';
+import { fileTime, slipBy, slipRoom } from '../utils/slip';
 import {
   evaluateKeyframeTrack,
   hasKeyframeNear,
@@ -138,6 +139,8 @@ interface TimelineProps {
   onDeleteLinkedAudio: (clipIds?: string[]) => void;
   onOpenSubtitles: () => void;
   onCaptureHistory: () => void;
+  /** เริ่มเลื่อนช่วงภาพ คืนคลิปที่ต้องเลื่อนไปด้วยกัน · alone = เฉพาะคลิปที่จับ · null = เลื่อนไม่ได้ */
+  onSlipStart: (clip: TimelineClip, alone: boolean) => TimelineClip[] | null;
 }
 
 export const Timeline: React.FC<TimelineProps> = ({
@@ -154,6 +157,7 @@ export const Timeline: React.FC<TimelineProps> = ({
   tool,
   snapEnabled,
   zoom,
+  fps,
   timelineHeight,
   onSetTool,
   onToggleSnap,
@@ -199,6 +203,7 @@ export const Timeline: React.FC<TimelineProps> = ({
   copiedTransformLabel,
   onAiSubtitles,
   onCaptureHistory,
+  onSlipStart,
 }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const trackHeadersColRef = useRef<HTMLDivElement>(null);
@@ -563,6 +568,11 @@ export const Timeline: React.FC<TimelineProps> = ({
       return;
     }
 
+    if (tool === 'slip') {
+      startSlip(e, clip);
+      return;
+    }
+
     if (tool === 'track-forward') {
       const forwardIds = onSelectTrackForward(clip.trackId, clip.startTime, e.shiftKey);
       if (forwardIds.length === 0) return;
@@ -752,6 +762,46 @@ export const Timeline: React.FC<TimelineProps> = ({
       setSnapGuideTime(null);
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  // เลื่อนช่วงภาพในช็อต: ภาพวิ่งตามเมาส์อยู่หลังกรอบที่อยู่กับที่ ลากซ้ายจึงได้ช่วงถัดไปของไฟล์
+  const startSlip = (e: React.MouseEvent, clip: TimelineClip) => {
+    const alone = e.altKey;
+    onSelectClips(clips.filter((c) => c.id === clip.id || (!alone && clip.linkId && c.linkId === clip.linkId)).map((c) => c.id));
+    const startMouseX = e.clientX;
+    const startScrollLeft = scrollRef.current?.scrollLeft ?? 0;
+    let group: TimelineClip[] | null = null;
+
+    const onMove = (ev: MouseEvent) => {
+      const dx = ev.clientX - startMouseX + (scrollRef.current?.scrollLeft ?? 0) - startScrollLeft;
+      if (!group) {
+        if (Math.abs(dx) <= 3) return;
+        group = onSlipStart(clip, alone);
+        if (!group) return onUp();
+        onCaptureHistory();
+      }
+      const { min, max } = slipRoom(group);
+      const by = (-Math.round((dx / zoom) * fps) / fps) * (clip.effects.speed || 1);
+      onUpdateClipsBatch(slipBy(group, by));
+      const at = clip.sourceStart + Math.max(min, Math.min(max, by));
+      setRubberReadout({
+        x: ev.clientX,
+        y: ev.clientY - 26,
+        label: `เริ่มที่ ${fileTime(at)} ${by <= min ? '· ต้นไฟล์แล้ว' : by >= max ? '· ท้ายไฟล์แล้ว' : `(${by < 0 ? '−' : '+'}${Math.abs(by).toFixed(2)} วิ)`}`,
+      });
+    };
+    const onUp = () => {
+      setRubberReadout(null);
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      // ช็อตไม่ได้ขยับตามเมาส์ จึงมักปล่อยเมาส์นอกช็อต: อย่าให้คลิกนั้นยกเลิกการเลือก
+      didMarqueeRef.current = true;
+      window.setTimeout(() => {
+        didMarqueeRef.current = false;
+      }, 0);
     };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
@@ -1307,7 +1357,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                   }}
                 >
                   <span className="kbd">V</span> Select · <span className="kbd">A</span> เลือกไปหน้า ·{' '}
-                  <span className="kbd">C</span> Razor · <span className="kbd">⌘C/V</span> ก๊อปปี้ ·{' '}
+                  <span className="kbd">C</span> Razor · <span className="kbd">Y</span> เลื่อนช่วงภาพ · <span className="kbd">⌘C/V</span> ก๊อปปี้ ·{' '}
                   <span className="kbd">⌥+ลาก</span> ทำสำเนา · <span className="kbd">คลิกช่องว่าง+Del</span> ปิดช่องว่าง
                 </span>
               );
@@ -1388,6 +1438,15 @@ export const Timeline: React.FC<TimelineProps> = ({
             title="Razor Tool (C)"
           >
             <Scissors size={15} />
+          </button>
+          <button
+            className={`btn-icon ${tool === 'slip' ? 'active' : ''}`}
+            onClick={() => onSetTool('slip')}
+            title="Slip Tool (Y) — ลากในช็อตเพื่อเลือกช่วงภาพใหม่ ตำแหน่งและความยาวไม่ขยับ (กด ⌥ ค้าง = เฉพาะภาพหรือเสียงที่จับ)"
+          >
+            <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3 4v16M21 4v16M7 12h10M10 9l-3 3 3 3M14 9l3 3-3 3" />
+            </svg>
           </button>
           <button
             className={`btn-icon ${tool === 'text' ? 'active' : ''}`}
@@ -1757,7 +1816,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                           !clip.enabled ? 'disabled' : ''
                         } ${tool === 'razor' ? 'razor-mode' : ''} ${
                           tool === 'track-forward' ? 'forward-mode' : ''
-                        }`}
+                        } ${tool === 'slip' && (clip.type === 'video' || clip.type === 'audio') ? 'slip-mode' : ''}`}
                         style={{
                           left: clip.startTime * zoom,
                           width: widthPx,
@@ -1876,7 +1935,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                                 stroke="transparent"
                                 strokeWidth={10}
                                 points={ptsStr}
-                                style={{ pointerEvents: tr.locked ? 'none' : 'stroke', cursor: 'ns-resize' }}
+                                style={{ pointerEvents: tr.locked || tool === 'slip' ? 'none' : 'stroke', cursor: 'ns-resize' }}
                                 onMouseDown={(e) => handleRubberLineMouseDown(e, clip, rProp)}
                                 onDoubleClick={(e) => handleRubberLineDoubleClick(e, clip, rProp)}
                               >
@@ -1896,7 +1955,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                                     fill="#ffffff"
                                     stroke={rProp === 'volume' ? '#16a34a' : '#ca8a04'}
                                     strokeWidth={1.8}
-                                    style={{ pointerEvents: tr.locked ? 'none' : 'auto', cursor: 'move' }}
+                                    style={{ pointerEvents: tr.locked || tool === 'slip' ? 'none' : 'auto', cursor: 'move' }}
                                     onMouseDown={(e) => startDragRubberPoint(e, clip, rProp, kIdx)}
                                     onContextMenu={(e) => {
                                       e.preventDefault();
@@ -1966,17 +2025,19 @@ export const Timeline: React.FC<TimelineProps> = ({
         const canAdjustSpeed = menuClip.type === 'video' || menuClip.type === 'audio';
         const curSpeed = menuClip.effects.speed || 1;
         const speedPresets = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 4];
-        const menuHeightEst = (canAdjustSpeed ? 320 : 185) + (menuClip.type === 'video' ? 262 : 40);
         const aiIds = (selectedClipIds.includes(menuClip.id) ? clips.filter((c) => selectedClipIds.includes(c.id)) : [menuClip])
           .filter((c) => c.type === 'video')
           .map((c) => c.id);
         return (
           <div
             className="context-menu"
+            // วัดความสูงจริงก่อนวาง รายการล่างสุดจะไม่หลุดขอบจอ
+            ref={(el) => {
+              if (el) el.style.top = `${Math.max(8, Math.min(clipMenu.y, window.innerHeight - el.offsetHeight - 8))}px`;
+            }}
             style={{
               width: 270,
               left: Math.max(8, Math.min(clipMenu.x, window.innerWidth - 280)),
-              top: Math.max(8, Math.min(clipMenu.y, window.innerHeight - menuHeightEst)),
             }}
             onMouseDown={(e) => e.stopPropagation()}
             onContextMenu={(e) => e.preventDefault()}
@@ -2047,6 +2108,18 @@ export const Timeline: React.FC<TimelineProps> = ({
               </>
             )}
 
+            {canAdjustSpeed && (
+              <button
+                className="context-menu-item"
+                onClick={() => {
+                  setClipMenu(null);
+                  onSetTool('slip');
+                }}
+              >
+                <span>เลื่อนช่วง{menuClip.type === 'video' ? 'ภาพ' : 'เสียง'}ในไฟล์ (Slip)</span>
+                <span className="kbd">Y</span>
+              </button>
+            )}
             {menuClip.type === 'video' && onFindShot && (
               <button
                 className="context-menu-item"
