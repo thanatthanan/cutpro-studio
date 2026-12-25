@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { joinWords, speechLines } from './transcripts.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -195,40 +196,43 @@ export async function aiGenerateJson(prompt, { temperature = 0.6, numPredict = 9
 }
 
 // ------------------------------------------------------------
-// Speech → Hook (Whisper ถอดเสียง แล้วให้ AI เลือกประโยคเด็ด)
+// Speech → Hook (ถอดเสียง แล้วให้ AI เลือกประโยคเด็ด)
 // ------------------------------------------------------------
-const MAX_SPEECH_SECONDS = 480;
+const MAX_WHISPER_SECONDS = 480; // เครื่องที่ต้องใช้ Whisper ถอดช้ากว่ามาก ฟังแค่นี้พอ
+const MAX_HOOK_LINES = 60; // มากกว่านี้ AI ในเครื่องอ่านไม่หมด
 
-export async function transcribeAsset(asset, workDir, whisperBin, whisperModel) {
-  const cachePath = path.join(workDir, `${asset.id}.transcript.json`);
-  if (fs.existsSync(cachePath)) {
-    try { return JSON.parse(fs.readFileSync(cachePath, 'utf8')); } catch {}
-  }
-  const wav = path.join(workDir, `${asset.id}.wav`);
-  const outBase = path.join(workDir, `${asset.id}_whisper`);
-  try {
-    await execFileAsync('ffmpeg', ['-v', 'error', '-y', '-i', asset.path, '-vn', '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', wav]);
-    await execFileAsync(whisperBin, ['-m', whisperModel, '-l', 'th', '-oj', '-of', outBase, wav], {
-      maxBuffer: 64 * 1024 * 1024,
-    });
-    const j = JSON.parse(fs.readFileSync(`${outBase}.json`, 'utf8'));
-    const segs = (j.transcription || [])
-      .map((s) => ({
-        from: r3((s.offsets?.from || 0) / 1000),
-        to: r3((s.offsets?.to || 0) / 1000),
-        text: String(s.text || '').trim(),
-      }))
-      .filter((s) => s.text.replace(/[\s\[\]()♪*.…-]/g, '').length >= 4 && !/^[\[(].*[\])]$/.test(s.text));
-    fs.writeFileSync(cachePath, JSON.stringify(segs));
-    return segs;
-  } finally {
-    for (const f of [wav, `${outBase}.json`]) {
-      try { fs.unlinkSync(f); } catch {}
+/**
+ * ประโยคที่พูดในช่วงเหล่านี้ของฟุตเทจ [{ asset, from, to }] → [{ assetId, from, to, text }] · ไฟล์ที่ถอดไม่ได้เขียนบอกไว้ใน notes
+ * speech = บทพูดของแอป (transcripts.mjs) ไฟล์ที่เคยถอดแล้วไม่ต้องฟังใหม่ และใช้คำที่ผู้ใช้แก้ไว้
+ */
+export async function spokenLines(parts, speech, notes, report) {
+  const lines = [];
+  const heard = new Set();
+  const failed = new Set();
+  let budget = (await speech.light()) ? Infinity : MAX_WHISPER_SECONDS;
+  for (const [i, { asset, from = 0, to = Infinity }] of parts.entries()) {
+    if (budget <= 0) break;
+    if (failed.has(asset)) continue; // ไฟล์เดียวที่ตัดไว้หลายชิ้น ลองครั้งเดียวพอ
+    report(i, parts.length);
+    if (!heard.has(asset.id)) budget -= asset.duration;
+    heard.add(asset.id);
+    try {
+      const { words } = await speech.wait(asset.path);
+      for (const line of speechLines(words.filter(([, a, b]) => a >= from && b <= to))) {
+        const text = joinWords(line);
+        if (text.replace(/[^\p{L}\p{N}]/gu, '').length >= 8) lines.push({ assetId: asset.id, from: line[0][1], to: line.at(-1)[2], text }); // สั้นกว่านี้มักเป็นคำตอบรับ
+      }
+    } catch {
+      failed.add(asset);
     }
   }
+  for (const { name } of failed) notes.push(`ถอดเสียงไม่สำเร็จ: ${name}`);
+  return lines;
 }
 
-export async function aiPickHookLine(candidates, productName) {
+export async function aiPickHookLine(lines, productName) {
+  const shown = Math.min(MAX_HOOK_LINES, lines.length);
+  const candidates = Array.from({ length: shown }, (_, i) => lines[Math.floor((i * lines.length) / shown)]); // เกินจำนวนก็หยิบกระจายทั้งเรื่อง
   const list = candidates
     .map((c, i) => `[${i}] ${c.text.slice(0, 90)}`)
     .join('\n');
@@ -388,7 +392,7 @@ export async function buildAutoDraft(opts, ctx, report = () => {}) {
     autoCrop = true,
     pace = 'normal',
   } = opts;
-  const { probeMedia, cacheDir, nasAssetsDir, whisperBin, whisperModel } = ctx;
+  const { probeMedia, cacheDir, nasAssetsDir, speech } = ctx;
   const notesOut = [];
 
   const workDir = path.join(cacheDir, 'autodraft');
@@ -447,31 +451,17 @@ export async function buildAutoDraft(opts, ctx, report = () => {}) {
   let speechHook = null;
   if (useSpeech) {
     const aiReady = status.ollama && status.modelInstalled;
-    if (!whisperBin || !whisperModel) {
-      notesOut.push('ข้ามการหา Hook จากเสียงพูด: ไม่พบ whisper-cli หรือโมเดล Whisper');
-    } else if (!aiReady) {
+    if (!aiReady) {
       notesOut.push('ข้ามการหา Hook จากเสียงพูด: ต้องใช้ Local AI (Ollama)');
     } else {
-      const candidates = [];
-      let budget = MAX_SPEECH_SECONDS;
-      const withAudio = videoAssets.filter((a) => a.hasAudio);
-      for (let i = 0; i < withAudio.length && budget > 0; i++) {
-        const a = withAudio[i];
-        report(76 + Math.round((i / withAudio.length) * 6), `ถอดเสียงหา Hook ${i + 1}/${withAudio.length}`);
-        try {
-          const segs = await transcribeAsset(a, workDir, whisperBin, whisperModel);
-          for (const sg of segs) candidates.push({ assetId: a.id, ...sg });
-        } catch {
-          notesOut.push(`ถอดเสียงไม่สำเร็จ: ${a.name}`);
-        }
-        budget -= a.duration;
-      }
-      if (candidates.length === 0) {
+      const parts = videoAssets.filter((a) => a.hasAudio).map((asset) => ({ asset }));
+      const lines = await spokenLines(parts, speech, notesOut, (i, n) => report(76 + Math.round((i / n) * 6), `ถอดเสียงหา Hook ${i + 1}/${n}`));
+      if (lines.length === 0) {
         notesOut.push('ไม่พบเสียงพูดในฟุตเทจ — เลือก Hook จากภาพแทน');
       } else {
         report(83, 'AI เลือกประโยคเด็ดสำหรับ Hook...');
         try {
-          speechHook = await aiPickHookLine(candidates.slice(0, 60), productName);
+          speechHook = await aiPickHookLine(lines, productName);
         } catch {}
         if (speechHook) notesOut.push(`Hook จากเสียงพูด: "${speechHook.text.slice(0, 60)}"`);
         else notesOut.push('AI เลือกประโยค Hook ไม่สำเร็จ — ใช้ภาพแทน');

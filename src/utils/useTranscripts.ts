@@ -33,6 +33,17 @@ export async function request(url: string, body?: unknown, method = 'POST') {
   return data;
 }
 
+/** บทพูดของไฟล์เดียว รอจนถอดเสร็จ */
+export async function fetchTranscript(path: string): Promise<Transcript> {
+  for (let retry = true; ; retry = false) {
+    const { items }: { items: Record<string, FileStatus> } = await request('/api/transcripts/status', { files: [{ id: 'file', path, urgent: true }], retry });
+    const { state, key, error } = items.file;
+    if (state === 'ready') return parse(await request(`/api/transcripts/${key}`));
+    if (state === 'error' || state === 'missing') throw new Error(error ?? 'ไม่พบไฟล์นี้แล้ว อาจถูกย้ายหรือ NAS หลุด');
+    await new Promise((r) => setTimeout(r, 500));
+  }
+}
+
 /** บทพูดของไฟล์บนไทม์ไลน์ — ไฟล์ที่ยังไม่เคยถอดเสียงจะเข้าคิวให้เอง แล้วคอยถามจนเสร็จ */
 export function useTranscripts(files: TranscriptFile[]) {
   const [transcripts, setTranscripts] = useState<Transcripts>({});

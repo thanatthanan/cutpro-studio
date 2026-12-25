@@ -1,7 +1,10 @@
 import React, { useRef, useState } from 'react';
 import { X, Upload, Download, Sparkles, Subtitles } from 'lucide-react';
-import { DEFAULT_TEXT_STYLE, MediaAsset, SequenceSettings, TextStyle, TimelineClip, Track } from '../types/editor';
-import { cuesToSrt, exportClipsToSrt, mapCuesToClip, parseSrt, SrtCue } from '../utils/srt';
+import { DEFAULT_EFFECTS, DEFAULT_TEXT_STYLE, MediaAsset, SequenceSettings, TextStyle, TimelineClip, Track } from '../types/editor';
+import { cuesToSrt, exportClipsToSrt, parseSrt, SrtCue } from '../utils/srt';
+import { buildCues } from '../utils/subtitles';
+import { markFillers, spokenItems } from '../utils/transcript';
+import { fetchTranscript } from '../utils/useTranscripts';
 
 interface SubtitlesModalProps {
   sequence: SequenceSettings;
@@ -12,6 +15,21 @@ interface SubtitlesModalProps {
   onClose: () => void;
   forClip?: TimelineClip; // ถอดเสียงเฉพาะคลิปนี้ แล้ววางซับตรงตำแหน่งคลิปบนไทม์ไลน์
 }
+
+/** ทั้งไฟล์ วางไว้ที่ต้นไทม์ไลน์ */
+const wholeFile = ({ id, name, duration }: MediaAsset): TimelineClip => ({
+  id: 'file',
+  assetId: id,
+  type: 'audio',
+  name,
+  trackId: 'file',
+  startTime: 0,
+  duration,
+  sourceStart: 0,
+  sourceDuration: duration,
+  enabled: true,
+  effects: DEFAULT_EFFECTS,
+});
 
 export const SubtitlesModal: React.FC<SubtitlesModalProps> = ({
   sequence,
@@ -44,6 +62,7 @@ export const SubtitlesModal: React.FC<SubtitlesModalProps> = ({
   );
 
   const parsedPreview = parseSrt(srtText);
+  const style: TextStyle = { ...DEFAULT_TEXT_STYLE, fontSize };
 
   const handleFileImport = (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
@@ -62,14 +81,6 @@ export const SubtitlesModal: React.FC<SubtitlesModalProps> = ({
       setStatusMsg('ไม่พบบรรทัดซับไตเติลที่ถูกต้อง (รูปแบบ .srt)');
       return;
     }
-    const style: TextStyle = {
-      ...DEFAULT_TEXT_STYLE,
-      fontSize,
-      color: '#ffffff',
-      bgEnabled: true,
-      bgColor: '#000000',
-      fontWeight: 'bold',
-    };
     onAddSubtitles(parsedPreview, targetTrackId, style, posY);
     onClose();
   };
@@ -97,32 +108,17 @@ export const SubtitlesModal: React.FC<SubtitlesModalProps> = ({
       return;
     }
     setAutoRunning(true);
-    setStatusMsg('กำลังถอดเสียงภาษาไทยด้วย whisper-cli (อาจใช้เวลาสักครู่)...');
+    setStatusMsg('กำลังถอดเสียงภาษาไทย...');
     try {
-      const res = await fetch('/api/subtitles/auto', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ filePath: asset.path, language: 'th' }),
-      });
-      const data = await res.json();
-      if (data.ok && data.srt) {
-        if (forClip && forClip.assetId === selectedAssetId) {
-          const mapped = mapCuesToClip(parseSrt(data.srt), {
-            startTime: forClip.startTime,
-            sourceStart: forClip.sourceStart,
-            duration: forClip.duration,
-            speed: forClip.effects.speed || 1,
-          });
-          setSrtText(cuesToSrt(mapped));
-        } else {
-          setSrtText(data.srt);
-        }
-        setStatusMsg('ถอดเสียงสร้างซับไตเติลสำเร็จ! ตรวจสอบข้อความแล้วกดเพิ่มลง Timeline ได้เลย');
-      } else {
-        setStatusMsg(data.error || 'ไม่สามารถถอดเสียงอัตโนมัติได้');
-      }
-    } catch {
-      setStatusMsg('เชื่อมต่อเซิร์ฟเวอร์ CutPro ไม่ได้');
+      const transcript = await fetchTranscript(asset.path);
+      const clip = forClip?.assetId === asset.id ? forClip : wholeFile(asset);
+      const said = markFillers(spokenItems([clip], { [asset.id]: transcript }));
+      const cues = buildCues(said, sequence, { textStyle: style, effects: { posY } });
+      if (cues.length) setSrtText(cuesToSrt(cues));
+      setStatusMsg(cues.length ? 'ถอดเสียงสร้างซับไตเติลสำเร็จ! ตรวจสอบข้อความแล้วกดเพิ่มลง Timeline ได้เลย' : `ไม่พบคำพูดใน${clip === forClip ? 'ช่วงที่ตัดไว้ของ' : ''} ${asset.name}`);
+    } catch (err) {
+      const { name, message } = err as Error; // ชนิดอื่น (TypeError, SyntaxError) คือเซิร์ฟเวอร์ไม่ตอบ
+      setStatusMsg(name === 'Error' ? message : 'เชื่อมต่อเซิร์ฟเวอร์ CutPro ไม่ได้');
     } finally {
       setAutoRunning(false);
     }
@@ -155,7 +151,7 @@ export const SubtitlesModal: React.FC<SubtitlesModalProps> = ({
             }}
           >
             <div style={{ fontSize: 11.5, fontWeight: 600, color: '#9cc8ff' }}>
-              ถอดเสียงอัตโนมัติ (Offline Whisper ภาษาไทย)
+              ถอดเสียงภาษาไทยอัตโนมัติ (ทำในเครื่อง)
             </div>
             <div style={{ display: 'flex', gap: 6 }}>
               <select

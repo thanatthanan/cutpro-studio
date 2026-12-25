@@ -1,7 +1,7 @@
 #!/bin/zsh
 # ติดตั้ง Local AI สำหรับ CutPro Studio (ดับเบิลคลิกเพื่อรัน)
-# - whisper-cpp + โมเดล large-v3-turbo  → ซับอัตโนมัติภาษาไทยแบบ offline
-# - Ollama + gemma3:4b                   → Auto Draft (ให้คะแนนช็อต + ร่างข้อความ)
+# - whisper-cpp + โมเดล large-v3-turbo  → ตัวถอดเสียงสำรอง ใช้เมื่อเครื่องไม่มีตัวถอดเสียงภาษาไทยของ macOS (มีตั้งแต่ macOS 26)
+# - Ollama + gemma3:4b                   → ดูและบรรยายภาพ ให้คะแนนช็อต และร่างข้อความ
 cd "$(dirname "$0")"
 
 echo "=== CutPro Studio: ติดตั้ง Local AI ==="

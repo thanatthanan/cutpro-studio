@@ -76,6 +76,22 @@ export const settleWord = ([text, a, b]) => {
   return b - a > Math.max(2.2, size * 0.35) ? [text, r2(b - Math.max(0.5, Math.min(1.5, size * 0.15))), b] : [text, a, b];
 };
 
+/** แบ่งบรรทัดตามจังหวะพูด [[คำ, เริ่ม, จบ], …] */
+export function speechLines(words) {
+  const out = [];
+  for (const w of words) {
+    const line = out.at(-1);
+    const pause = line ? w[1] - line.at(-1)[2] : 0;
+    const length = line ? line.reduce((n, x) => n + x[0].length, 0) : 0;
+    if (!line || pause > 0.7 || (length > 50 && (pause > 0.2 || /(ครับ|ค่ะ|คะ)$/.test(line.at(-1)[0]))) || length > 90) out.push([w]);
+    else line.push(w);
+  }
+  return out;
+}
+
+export const joinWords = (words) =>
+  words.reduce((s, [t, a], i) => s + (i && (a - words[i - 1][2] > 0.25 || (/[a-z0-9]$/i.test(s) && /^[a-z0-9]/i.test(t))) ? ' ' : '') + t, '');
+
 const inside = ([, a, b], range) => (a + b) / 2 >= range.a && (a + b) / 2 < range.b;
 
 /**
@@ -314,6 +330,16 @@ export function createTranscripts({ cacheDir, whisper }) {
     light: hasMacos,
     status,
     load,
+
+    /** บทพูดของไฟล์เดียว รอจนถอดเสร็จ (เหมือน load) · อ่านเสียงไม่ได้จะ throw */
+    async wait(source) {
+      for (let retry = true; ; retry = false) {
+        const { file } = await status([{ id: 'file', path: source, urgent: true }], { retry });
+        if (file.state === 'ready') return load(file.key);
+        if (file.state === 'error' || file.state === 'missing') throw new Error(file.error ?? 'ไม่พบไฟล์');
+        await new Promise((r) => setTimeout(r, 200));
+      }
+    },
 
     /**
      * ถอดไฟล์นี้รอไว้ตอนเครื่องว่าง → 'done' = มีบทพูดแล้ว หรือไฟล์ไม่มีเสียง · 'failed' = อ่านไม่ได้

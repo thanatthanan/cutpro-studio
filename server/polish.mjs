@@ -11,7 +11,7 @@ import {
   aiStatus,
   aiWriteTexts,
   aiPickHookLine,
-  transcribeAsset,
+  spokenLines,
   ollamaUnload,
   sanitizeText,
   indexAssets,
@@ -22,7 +22,6 @@ import {
 import { tracksUp } from './projectFile.mjs';
 
 const r3 = (n) => Math.round(n * 1000) / 1000;
-const MAX_SPEECH_SECONDS = 480;
 const AI_MARKER_LABELS = new Set(['Hook 3 วิแรก', 'ภาพรวม + ใช้งานจริง', 'แกะกล่อง + วัสดุ', 'Hero + CTA', 'Hero ปิดท้าย', 'Hook', 'CTA', 'ปิดท้าย']);
 
 let uidN = 0;
@@ -81,7 +80,7 @@ export async function runPolish(opts, ctx, report = () => {}) {
     cta = '',
     bannedWords = [],
   } = opts;
-  const { probeMedia, cacheDir, nasAssetsDir, whisperBin, whisperModel } = ctx;
+  const { probeMedia, cacheDir, nasAssetsDir, speech } = ctx;
   const notesOut = [];
   if (!project || !Array.isArray(project.clips)) throw new Error('ไม่มีข้อมูลโปรเจกต์');
 
@@ -242,36 +241,16 @@ export async function runPolish(opts, ctx, report = () => {}) {
     const aiReady = useAI && st.ollama && st.modelInstalled;
     let aiUsed = false;
 
-    if (!headlineText && aiReady && useSpeech && whisperBin && whisperModel) {
-      // ถอดเสียงเฉพาะช่วงที่ผู้ใช้ตัดเก็บไว้บน V1
-      const candidates = [];
-      let budget = MAX_SPEECH_SECONDS;
-      const seen = new Set();
-      const vids = v1Now.filter((c) => c.type === 'video' && assets[c.assetId]?.hasAudio);
-      for (let i = 0; i < vids.length && budget > 0; i++) {
-        const c = vids[i];
-        const a = assets[c.assetId];
-        report(25 + Math.round((i / vids.length) * 40), `ถอดเสียงช่วงที่ตัดไว้ ${i + 1}/${vids.length}`);
-        let segs = [];
-        try {
-          segs = await transcribeAsset(a, workDir, whisperBin, whisperModel);
-        } catch {
-          continue;
-        }
-        if (!seen.has(a.id)) {
-          budget -= a.duration;
-          seen.add(a.id);
-        }
-        const speed = c.effects?.speed || 1;
-        const srcEnd = c.sourceStart + c.duration * speed;
-        for (const sg of segs) {
-          if (sg.from >= c.sourceStart - 0.2 && sg.to <= srcEnd + 0.5) candidates.push({ ...sg, assetId: a.id });
-        }
-      }
-      if (candidates.length) {
+    if (!headlineText && aiReady && useSpeech) {
+      // เฉพาะช่วงที่ผู้ใช้ตัดเก็บไว้บน V1
+      const parts = v1Now
+        .filter((c) => c.type === 'video' && assets[c.assetId]?.hasAudio)
+        .map((c) => ({ asset: assets[c.assetId], from: c.sourceStart - 0.2, to: c.sourceStart + c.duration * (c.effects?.speed || 1) + 0.2 }));
+      const lines = await spokenLines(parts, speech, notesOut, (i, n) => report(25 + Math.round((i / n) * 40), `ถอดเสียงช่วงที่ตัดไว้ ${i + 1}/${n}`));
+      if (lines.length) {
         report(70, 'AI เลือกประโยคเด็ดเป็นพาดหัว...');
         try {
-          const pickd = await aiPickHookLine(candidates.slice(0, 60), productName);
+          const pickd = await aiPickHookLine(lines, productName);
           if (pickd?.headline) {
             headlineText = pickd.headline;
             aiUsed = true;

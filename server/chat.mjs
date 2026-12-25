@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs, promisify } from 'node:util';
 import { createProjectFile, parseProject, readProjectText, writeFileAtomic } from './projectFile.mjs';
+import { joinWords, speechLines } from './transcripts.mjs';
 
 const execFileAsync = promisify(execFile);
 const APP = process.env.CUTPRO_API ?? 'http://localhost:3001';
@@ -278,22 +279,6 @@ async function transcriptsOf(files, lengthOf = () => 0) {
   }
 }
 
-const joined = (words) =>
-  words.reduce((s, [t, a], i) => s + (i && (a - words[i - 1][2] > 0.25 || (/[a-z0-9]$/i.test(s) && /^[a-z0-9]/i.test(t))) ? ' ' : '') + t, '');
-
-/** แบ่งบรรทัดตามจังหวะพูด [[คำ, เริ่ม, จบ], …] */
-function lines(words) {
-  const out = [];
-  for (const w of words) {
-    const line = out.at(-1);
-    const pause = line ? w[1] - line.at(-1)[2] : 0;
-    const length = line ? line.reduce((n, x) => n + x[0].length, 0) : 0;
-    if (!line || pause > 0.7 || (length > 50 && (pause > 0.2 || /(ครับ|ค่ะ|คะ)$/.test(line.at(-1)[0]))) || length > 90) out.push([w]);
-    else line.push(w);
-  }
-  return out;
-}
-
 /** เวลาเริ่มอัดจากชื่อไฟล์ของกล้อง → { day: "2026-01-31", at: ms } · null = ชื่อไม่ได้บอก */
 function recordedAt(name) {
   const [, y, mo, d, h, mi, s] = /(20\d\d)(\d\d)(\d\d)_?(\d\d)(\d\d)(\d\d)/.exec(name) ?? [];
@@ -328,10 +313,10 @@ async function wordsOfTrip() {
     else if (rec && rec.at - before > 20 * 60000) console.log(`\n— เว้นไป ${Math.round((rec.at - before) / 60000)} นาที —`);
     if (rec) before = rec.at + c.duration * 1000;
     console.log(`\n${rec ? `${timeOfDay(rec.at)} น. · ` : ''}${c.name} · ยาว ${r1(c.duration)} วิ · ${c.says || '(ยังไม่มีคำบรรยาย)'}`);
-    for (const line of lines(c.words)) console.log(`  ${r1(line[0][1])}–${r1(line.at(-1)[2])}  ${joined(line)}`);
+    for (const line of speechLines(c.words)) console.log(`  ${r1(line[0][1])}–${r1(line.at(-1)[2])}  ${joinWords(line)}`);
   }
   const few = all.filter((c) => c.words.length && c.words.length < 4);
-  if (few.length) console.log(`\nพูดแค่คำสองคำ (อาจเป็นเสียงรอบข้าง): ${few.map((c) => `${c.name} ${r1(c.words[0][1])} วิ "${joined(c.words)}"`).join(' · ')}`);
+  if (few.length) console.log(`\nพูดแค่คำสองคำ (อาจเป็นเสียงรอบข้าง): ${few.map((c) => `${c.name} ${r1(c.words[0][1])} วิ "${joinWords(c.words)}"`).join(' · ')}`);
   const failed = all.filter((c) => c.error && !c.error.includes('ไม่มีเสียง'));
   if (failed.length) console.log(`\nถอดเสียงไม่ได้: ${failed.map((c) => `${c.name} (${c.error})`).join(' · ')}`);
   await warnOffline();
@@ -343,7 +328,7 @@ async function words() {
   const inside = ([, a, b]) => b > from && a < to;
   const show = (list, note = '') => {
     if (opt.each) return console.log(list.map(([t, a, b]) => `${t}[${r2(a)}–${r2(b)}]`).join(' '));
-    for (const line of lines(list)) console.log(`${r2(line[0][1])}–${r2(line.at(-1)[2])}  ${joined(line)}${note}`);
+    for (const line of speechLines(list)) console.log(`${r2(line[0][1])}–${r2(line.at(-1)[2])}  ${joinWords(line)}${note}`);
   };
   if (!target.endsWith('.json')) {
     const { words: said, error, engine } = (await transcriptsOf([path.resolve(target)])).values().next().value;

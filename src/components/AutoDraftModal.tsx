@@ -214,7 +214,7 @@ export const AutoDraftModal: React.FC<AutoDraftModalProps> = ({ assets, hasClips
 
           <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 11.5, color: useAI ? '#ddd' : '#777' }}>
             <input type="checkbox" checked={useSpeech} disabled={!useAI} onChange={(e) => setUseSpeech(e.target.checked)} />
-            หา Hook จากเสียงพูดในคลิป (Whisper ถอดเสียง → AI เลือกประโยคเด็ดเป็นช็อตเปิด + พาดหัว)
+            หา Hook จากเสียงพูดในคลิป (AI เลือกประโยคเด็ดเป็นช็อตเปิด + พาดหัว)
           </label>
 
           <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 11.5, color: '#ddd' }}>

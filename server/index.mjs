@@ -1280,7 +1280,7 @@ app.get('/api/proxy/status/:jobId', (req, res) => {
 });
 
 // ============================================================
-// Auto-Subtitles (Local whisper-cli if GGML model is present)
+// Whisper: ตัวถอดเสียงสำรอง ใช้เมื่อเครื่องไม่มีตัวถอดเสียงของ macOS (ดู transcripts.mjs)
 // ============================================================
 function findWhisperModel() {
   const searchDirs = [
@@ -1319,55 +1319,6 @@ function findWhisperBin() {
   }
   return null;
 }
-
-app.post('/api/subtitles/auto', async (req, res) => {
-  try {
-    const { filePath, language = 'th' } = req.body || {};
-    if (!filePath || !fs.existsSync(filePath)) {
-      return res.status(400).json({ ok: false, error: 'ไม่พบไฟล์สื่อที่เลือก' });
-    }
-    const modelPath = findWhisperModel();
-    if (!modelPath) {
-      return res.json({
-        ok: false,
-        needsModel: true,
-        whisperDir: WHISPER_DIR,
-        error:
-          'ยังไม่พบไฟล์โมเดล Whisper (ggml-*.bin) ในเครื่อง — สามารถนำเข้าหรือวางไฟล์ .srt ได้ทันที หรือดาวน์โหลดโมเดล ggml-small.bin ใส่โฟลเดอร์ ~/.cache/whisper/ เพื่อใช้งาน Auto-Subtitle ภาษาไทยแบบออฟไลน์',
-      });
-    }
-    const jobKey = hashId(`sub:${Date.now()}:${filePath}`);
-    const wavPath = path.join(WHISPER_DIR, `${jobKey}.wav`);
-    const outBase = path.join(WHISPER_DIR, `${jobKey}_out`);
-    const srtPath = `${outBase}.srt`;
-
-    await execFileAsync('ffmpeg', [
-      '-y', '-i', filePath, '-vn', '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', wavPath,
-    ]);
-    const whisperBin = findWhisperBin();
-    if (!whisperBin) {
-      try { fs.unlinkSync(wavPath); } catch {}
-      return res.json({
-        ok: false,
-        error:
-          'ไม่พบโปรแกรม whisper-cli ในเครื่อง — เปิด Terminal แล้วรัน: brew install whisper-cpp จากนั้นปิด/เปิด CutPro Studio ใหม่',
-      });
-    }
-    await execFileAsync(whisperBin, [
-      '-m', modelPath,
-      '-l', language,
-      '-osrt',
-      '-of', outBase,
-      wavPath,
-    ]);
-    const srt = fs.existsSync(srtPath) ? fs.readFileSync(srtPath, 'utf8') : '';
-    try { fs.unlinkSync(wavPath); } catch {}
-    try { fs.unlinkSync(srtPath); } catch {}
-    res.json({ ok: true, srt });
-  } catch (err) {
-    res.status(500).json({ ok: false, error: err.message || 'สร้างซับไตเติลไม่สำเร็จ' });
-  }
-});
 
 // ============================================================
 // บทพูด: คำพร้อมเวลาของแต่ละไฟล์ (ดู transcripts.mjs)
@@ -2323,8 +2274,7 @@ app.post('/api/auto-draft', (req, res) => {
       probeMedia,
       cacheDir: CACHE_DIR,
       nasAssetsDir: NAS_ASSETS_DIR,
-      whisperBin: findWhisperBin(),
-      whisperModel: findWhisperModel(),
+      speech: transcripts,
     },
     (progress, message) => Object.assign(job, { progress, message })
   )
@@ -2410,6 +2360,7 @@ app.get('/api/finish-job/:jobId', (req, res) => {
 app.get('/api/local-ai/status', async (_req, res) => {
   const ai = await aiStatus();
   res.json({
+    macosSpeech: await transcripts.light(),
     whisper: { bin: !!findWhisperBin(), model: findWhisperModel() ? path.basename(findWhisperModel()) : null },
     ollama: { running: ai.ollama, model: ai.model, modelInstalled: ai.modelInstalled },
     sheet: { configured: sheetStatus().configured },
@@ -2437,8 +2388,7 @@ app.post('/api/polish', (req, res) => {
       probeMedia,
       cacheDir: CACHE_DIR,
       nasAssetsDir: NAS_ASSETS_DIR,
-      whisperBin: findWhisperBin(),
-      whisperModel: findWhisperModel(),
+      speech: transcripts,
     },
     (progress, message) => Object.assign(job, { progress, message })
   )

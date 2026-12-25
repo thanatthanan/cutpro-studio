@@ -73,19 +73,3 @@ export function cuesToSrt(cues: SrtCue[]): string {
     .map((c, idx) => `${idx + 1}\n${formatSrtTime(c.start)} --> ${formatSrtTime(c.end)}\n${c.text}`)
     .join('\n\n');
 }
-
-// แปลงเวลาซับจากเวลาในไฟล์ → เวลาบนไทม์ไลน์ของคลิปที่ตัดไว้ (เก็บเฉพาะช่วงที่อยู่ในคลิป)
-export function mapCuesToClip(
-  cues: SrtCue[],
-  clip: { startTime: number; sourceStart: number; duration: number; speed: number }
-): SrtCue[] {
-  const srcEnd = clip.sourceStart + clip.duration * clip.speed;
-  return cues
-    .filter((c) => c.end > clip.sourceStart && c.start < srcEnd)
-    .map((c) => ({
-      text: c.text,
-      start: clip.startTime + (Math.max(c.start, clip.sourceStart) - clip.sourceStart) / clip.speed,
-      end: clip.startTime + (Math.min(c.end, srcEnd) - clip.sourceStart) / clip.speed,
-    }))
-    .filter((c) => c.end - c.start > 0.05);
-}

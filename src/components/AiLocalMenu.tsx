@@ -21,7 +21,8 @@ interface AiLocalMenuProps {
 }
 
 interface LocalAiStatus {
-  whisper: { bin: boolean; model: string | null };
+  macosSpeech: boolean;
+  whisper: { bin: boolean; model: string | null }; // ตัวสำรอง ใช้เมื่อไม่มีตัวถอดเสียงของ macOS
   ollama: { running: boolean; model: string; modelInstalled: boolean };
   sheet: { configured: boolean };
 }
@@ -104,7 +105,7 @@ export const AiLocalMenu: React.FC<AiLocalMenuProps> = ({
     fn();
   };
 
-  const whisperOk = status ? status.whisper.bin && !!status.whisper.model : null;
+  const speechOk = status ? status.macosSpeech || (status.whisper.bin && !!status.whisper.model) : null;
   const ollamaOk = status ? status.ollama.running && status.ollama.modelInstalled : null;
   const sheetOk = status ? status.sheet.configured : null;
 
@@ -181,7 +182,7 @@ export const AiLocalMenu: React.FC<AiLocalMenuProps> = ({
               borderBottom: '1px solid #2c3240',
             }}
           >
-            <span style={{ display: 'inline-flex', gap: 4 }}><Dot ok={whisperOk} /> Whisper</span>
+            <span style={{ display: 'inline-flex', gap: 4 }}><Dot ok={speechOk} /> ถอดเสียง{speechOk ? (status?.macosSpeech ? ' macOS' : ' Whisper') : ''}</span>
             <span style={{ display: 'inline-flex', gap: 4 }}>
               <Dot ok={ollamaOk} /> {status?.ollama.model || 'Ollama'}
             </span>
@@ -234,7 +235,7 @@ export const AiLocalMenu: React.FC<AiLocalMenuProps> = ({
           <Item
             icon={<Subtitles size={15} />}
             title="ซับทีละคลิป / ไฟล์ .srt"
-            desc="Whisper ถอดเสียงทีละไฟล์ นำเข้า-ส่งออก .srt (ทั้งไทม์ไลน์ใช้แท็บบทพูด)"
+            desc="ถอดเสียงทีละไฟล์ นำเข้า-ส่งออก .srt (ทั้งไทม์ไลน์ใช้แท็บบทพูด)"
             onClick={run(onSubtitles)}
           />
 
