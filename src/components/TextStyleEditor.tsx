@@ -1,7 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { AlignCenter, AlignLeft, AlignRight, Bold, ChevronDown, ChevronRight, Italic, RefreshCw, Strikethrough, Trash2 } from 'lucide-react';
-import { TextStyle, TextStylePreset } from '../types/editor';
-import { StyledText, SystemFont, buildFontGroups, fetchSystemFonts, resolveTextStyle, textBoxCss } from '../utils/textStyle';
+import { AlignCenter, AlignLeft, AlignRight, ChevronDown, ChevronRight, Italic, LayoutTemplate, RefreshCw, Strikethrough } from 'lucide-react';
+import { LOOPS, MOVES, PIECES, SHAPES, resolveTitle, weightOf, type Frame } from '../../shared/titleScene.mjs';
+import type { LineStyle, TextStyle } from '../types/editor';
+import { SystemFont, buildFontGroups, fetchSystemFonts } from '../utils/textStyle';
+import { forgetMeasures } from '../utils/titlePaint';
+import { TitleThumb } from './TitleView';
 
 type SliderProps = {
   label: string;
@@ -15,35 +18,41 @@ type SliderProps = {
 interface Props {
   clipId: string;
   txt: TextStyle;
-  presets: TextStylePreset[];
-  onApplyPreset: (p: TextStylePreset) => void;
-  onDeletePreset: (id: string) => void;
+  /** ขนาดของโปรเจกต์ */
+  frame: Frame;
+  onOpenTitles: () => void;
   onUpdateText: (clipId: string, patch: Partial<TextStyle>) => void;
   onCaptureHistory?: () => void;
   SliderRow: React.ComponentType<SliderProps>;
 }
 
-const labelCss: React.CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: 6,
-  fontSize: 11,
-  color: 'var(--text-muted)',
-};
+type NumberKey = { [K in keyof TextStyle]-?: Required<TextStyle>[K] extends number ? K : never }[keyof TextStyle];
+type ColorKey = 'color' | 'gradientColor' | 'gradientMiddle' | 'strokeColor' | 'stroke2Color' | 'strikeColor' | 'depthColor' | 'shadowColor' | 'glowColor' | 'bgColor' | 'bgGradientColor' | 'boxBorderColor' | 'boxAccent' | 'boxShadowColor' | 'accentColor';
+type SwitchKey = { [K in keyof TextStyle]-?: Required<TextStyle>[K] extends boolean ? K : never }[keyof TextStyle];
 
-const swatchCss: React.CSSProperties = { width: 28, height: 22, padding: 0, border: 'none', background: 'none' };
+const WEIGHTS: Record<number, string> = { 100: 'บางมาก', 200: 'บาง', 300: 'บาง', 400: 'ปกติ', 500: 'กลาง', 600: 'กึ่งหนา', 700: 'หนา', 800: 'หนามาก', 900: 'หนาที่สุด' };
+/** คลิปเก่าเก็บตัวหนาและตัวปกติเป็นคำ เก็บแบบเดิมไว้ เวอร์ชันก่อนจึงเปิดไฟล์ได้เหมือนเดิม */
+const saveWeight = (w: number): TextStyle['fontWeight'] => (w === 700 ? 'bold' : w === 400 ? 'normal' : w);
 
-export const TextStyleEditor: React.FC<Props> = ({
-  clipId,
-  txt,
-  presets,
-  onApplyPreset,
-  onDeletePreset,
-  onUpdateText,
-  onCaptureHistory,
-  SliderRow,
-}) => {
-  const t = resolveTextStyle(txt);
+/** ภาพตัวอย่างของกรอบแต่ละแบบ สีคงที่ จึงวาดครั้งเดียว */
+const SHAPE_SAMPLES = Object.entries(SHAPES).map(([id, { label, lines = false }]) => {
+  const sample: Partial<TextStyle> = {
+    content: 'กขค', fontSize: 60, shadowEnabled: false, boxShape: id, boxFit: 'text', bgPadding: 30, bgRadius: 12,
+    bgEnabled: !lines, bgColor: '#3b7fc4', bgOpacity: 100, boxBorderEnabled: true, boxBorderColor: '#ffffff', boxBorderWidth: 5,
+  };
+  return { id, label, lines, text: () => sample };
+});
+const SAMPLE_FRAME = { width: 340, height: 340 };
+
+const options = (list: Record<string, { label: string; out?: string }>, leaving = false) =>
+  Object.entries(list).map(([id, { label, out }]) => (
+    <option key={id} value={id}>
+      {(leaving && out) || label}
+    </option>
+  ));
+
+export const TextStyleEditor: React.FC<Props> = ({ clipId, txt, frame, onOpenTitles, onUpdateText, onCaptureHistory, SliderRow }) => {
+  const t = resolveTitle(txt, frame);
   const set = (patch: Partial<TextStyle>) => onUpdateText(clipId, patch);
   const setNow = (patch: Partial<TextStyle>) => {
     onCaptureHistory?.();
@@ -53,6 +62,7 @@ export const TextStyleEditor: React.FC<Props> = ({
   const [fontsLoading, setFontsLoading] = useState(false);
   const loadFonts = (refresh = false) => {
     setFontsLoading(true);
+    if (refresh) forgetMeasures();
     fetchSystemFonts(refresh)
       .then(setSysFonts)
       .catch(() => {}) // อ่านไม่ได้ → ใช้รายการสำรองที่ฝังไว้
@@ -63,109 +73,105 @@ export const TextStyleEditor: React.FC<Props> = ({
   }, []);
   const fontGroups = buildFontGroups(sysFonts, t.fontFamily);
 
-  const [openSub, setOpenSub] = useState({ fill: true, stroke: false, shadow: false, box: false });
+  const [open, setOpen] = useState<Record<string, boolean>>({ fill: true, motion: true });
 
-  const color = (value: string, onChange: (v: string) => void, title?: string) => (
-    <input
-      type="color"
-      value={value}
-      title={title}
-      onPointerDown={() => onCaptureHistory?.()}
-      onChange={(e) => onChange(e.target.value)}
-      style={swatchCss}
-    />
+  // ---------- ชิ้นส่วนของฟอร์ม · on = ค่าที่เปิดไปพร้อมกันเมื่อขยับ ----------
+  const big = Math.max(1, Math.min(frame.width, frame.height) / 1080); // จอใหญ่กว่า 1080 ตัวเลขเป็น px ก็ใหญ่ตาม
+  const slide = (label: string, key: NumberKey, min: number, max: number, step = 1, on: Partial<TextStyle> = {}) => (
+    <SliderRow label={label} value={Number(t[key])} min={min} max={max} step={step} onChange={(v) => set({ [key]: v, ...on })} />
   );
-
-  const sub = (
-    id: keyof typeof openSub,
-    label: string,
-    enabled: boolean | undefined,
-    onToggle: ((v: boolean) => void) | undefined,
-    children: React.ReactNode
-  ) => (
-    <div style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: 5, marginTop: 2 }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-        <button
-          onClick={() => setOpenSub((p) => ({ ...p, [id]: !p[id] }))}
-          style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, fontWeight: 600, color: '#ddd', background: 'none' }}
-        >
-          {openSub[id] ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+  const size = (label: string, key: NumberKey, min: number, max: number, on?: Partial<TextStyle>) => slide(label, key, Math.round(min * big), Math.round(max * big), 1, on);
+  const swatch = (value: string, onChange: (v: string) => void, title?: string) => (
+    <input type="color" className="text-swatch" value={value} title={title} onPointerDown={() => onCaptureHistory?.()} onChange={(e) => onChange(e.target.value)} />
+  );
+  const color = (label: string, key: ColorKey, on: Partial<TextStyle> = {}) => (
+    <label className="text-field">
+      {label}
+      {swatch(String(t[key]), (v) => set({ [key]: v, ...on }))}
+    </label>
+  );
+  const check = (label: string, key: SwitchKey) => (
+    <label className="text-field">
+      <input type="checkbox" checked={Boolean(t[key])} onChange={(e) => setNow({ [key]: e.target.checked })} />
+      {label}
+    </label>
+  );
+  const button = (active: boolean, onClick: () => void, title: string, icon: React.ReactNode) => (
+    <button className={`btn-icon text-toggle ${active ? 'active' : ''}`} aria-pressed={active} onClick={onClick} title={title}>
+      {icon}
+    </button>
+  );
+  const section = (id: string, label: string, children: React.ReactNode, key?: SwitchKey) => (
+    <div className="text-section">
+      <div>
+        <button onClick={() => setOpen((p) => ({ ...p, [id]: !p[id] }))} aria-expanded={Boolean(open[id])}>
+          {open[id] ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
           {label}
         </button>
-        {onToggle && (
-          <label style={labelCss}>
-            <input type="checkbox" checked={!!enabled} onChange={(e) => onToggle(e.target.checked)} />
+        {key && (
+          <label className="text-field">
+            <input
+              type="checkbox"
+              checked={Boolean(t[key])}
+              onChange={(e) => {
+                setNow({ [key]: e.target.checked });
+                if (e.target.checked) setOpen((p) => ({ ...p, [id]: true }));
+              }}
+            />
             เปิด
           </label>
         )}
       </div>
-      {openSub[id] && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, paddingTop: 4, opacity: onToggle && !enabled ? 0.5 : 1 }}>
-          {children}
-        </div>
-      )}
+      {open[id] && <div style={{ opacity: key && !t[key] ? 0.5 : 1 }}>{children}</div>}
     </div>
   );
 
-  const toggleBtn = (active: boolean, onClick: () => void, title: string, icon: React.ReactNode) => (
-    <button
-      className={`btn-icon ${active ? 'active' : ''}`}
-      style={{ width: 24, height: 22, background: active ? 'var(--accent)' : undefined, color: active ? '#fff' : undefined }}
-      onClick={onClick}
-      title={title}
-    >
-      {icon}
-    </button>
-  );
+  const typed = t.content.split('\n');
+  const setLine = (i: number, patch: LineStyle) => set({ lines: typed.map((_, n) => ({ ...t.lines[n], ...(n === i ? patch : null) })) });
+
+  const has = sysFonts?.find((f) => f.family === t.fontFamily)?.weights ?? [400, 700];
+  const weight = weightOf(t.fontWeight);
+  const weights = [...new Set([...has, ...(has.some((w) => w >= 600) ? [] : [700]), weight])].sort((a, b) => a - b); // ไม่มีตัวหนาก็หนาได้ แอปเติมเส้นให้
+
+  const pickShape = (id: string, lines: boolean) =>
+    setNow({
+      boxShape: id,
+      ...(lines ? { boxBorderEnabled: true } : id === 'marker' || !(t.bgEnabled || t.boxBorderEnabled) ? { bgEnabled: true } : null),
+    });
+
+  const motion = (label: string, name: 'animIn' | 'animOut') => {
+    const move = MOVES[t[name]] ?? MOVES.none;
+    return (
+      <>
+        <div className="text-motion">
+          <span>{label}</span>
+          <select
+            value={t[name]}
+            onChange={(e) => {
+              const next = MOVES[e.target.value];
+              setNow({ [name]: e.target.value, [`${name}By`]: next.by ?? 'all', [`${name}Dur`]: next.seconds ?? (name === 'animIn' ? 0.5 : 0.3) });
+            }}
+          >
+            {options(MOVES, name === 'animOut')}
+          </select>
+          <select value={move.whole ? 'all' : t[`${name}By`]} disabled={t[name] === 'none' || move.whole} onChange={(e) => setNow({ [`${name}By`]: e.target.value })} title="ขยับพร้อมกันทั้งก้อน หรือไล่ทีละส่วน">
+            {Object.entries(PIECES).map(([id, piece]) => (
+              <option key={id} value={id}>
+                {piece}
+              </option>
+            ))}
+          </select>
+        </div>
+        {t[name] !== 'none' && slide('นาน (วินาที)', `${name}Dur`, 0.1, 3, 0.05)}
+      </>
+    );
+  };
 
   return (
     <>
-      {/* Preset gallery — แต่ละปุ่มแสดงหน้าตาจริงของสไตล์ */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(92px, 1fr))', gap: 4 }}>
-        {presets.map((p) => {
-          const ps = resolveTextStyle(p.textStyle);
-          const scale = 22 / ps.fontSize; // ย่อทั้งสไตล์ตามสัดส่วน ให้เส้นขอบ/เงาดูเหมือนของจริง
-          return (
-            <div key={p.id} style={{ position: 'relative' }}>
-              <button
-                onClick={() => onApplyPreset(p)}
-                title={`ใช้ Preset: ${p.name}`}
-                style={{
-                  width: '100%',
-                  height: 54,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 2,
-                  background: 'repeating-conic-gradient(#2a2f38 0% 25%, #232830 0% 50%) 50% / 12px 12px',
-                  border: '1px solid var(--border-subtle)',
-                  borderRadius: 4,
-                  overflow: 'hidden',
-                  padding: 2,
-                }}
-              >
-                <div style={{ ...textBoxCss(ps, scale), lineHeight: 1 }}>
-                  <StyledText style={{ ...ps, lineHeight: 1.1 }} scale={scale} text="Aa ก" />
-                </div>
-                <span style={{ fontSize: 9.5, color: '#cfd3da', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '100%' }}>
-                  {p.name}
-                </span>
-              </button>
-              {!p.builtIn && (
-                <button
-                  className="btn-icon"
-                  style={{ position: 'absolute', top: 1, right: 1, width: 16, height: 16 }}
-                  onClick={() => onDeletePreset(p.id)}
-                  title="ลบ Preset นี้"
-                >
-                  <Trash2 size={9} />
-                </button>
-              )}
-            </div>
-          );
-        })}
-      </div>
+      <button className="btn" onClick={onOpenTitles} title="แบบสำเร็จรูป ฟอนต์ไทย กรอบ และลูกเล่น เห็นตัวอย่างเป็นข้อความนี้">
+        <LayoutTemplate size={12} /> เลือกแบบสำเร็จรูป
+      </button>
 
       <textarea
         rows={3}
@@ -176,12 +182,12 @@ export const TextStyleEditor: React.FC<Props> = ({
         style={{ width: '100%', padding: 6, fontSize: 12, resize: 'vertical', fontFamily: t.fontFamily ? `'${t.fontFamily}', sans-serif` : undefined }}
       />
 
-      {/* Font */}
+      {/* ฟอนต์ */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
         <select
           value={t.fontFamily}
           onChange={(e) => setNow({ fontFamily: e.target.value })}
-          style={{ flex: 1, minWidth: 0, fontSize: 11.5, padding: '3px 4px', fontFamily: t.fontFamily ? `'${t.fontFamily}', sans-serif` : undefined }}
+          style={{ flex: 2, minWidth: 0, fontSize: 11.5, padding: '3px 4px', fontFamily: t.fontFamily ? `'${t.fontFamily}', sans-serif` : undefined }}
           title="ฟอนต์"
         >
           {fontGroups.map((g) => (
@@ -194,6 +200,18 @@ export const TextStyleEditor: React.FC<Props> = ({
             </optgroup>
           ))}
         </select>
+        <select
+          value={weight}
+          onChange={(e) => setNow({ fontWeight: saveWeight(Number(e.target.value)) })}
+          style={{ flex: 1, minWidth: 0, fontSize: 11.5, padding: '3px 4px' }}
+          title="ความหนาที่ฟอนต์นี้มี"
+        >
+          {weights.map((w) => (
+            <option key={w} value={w}>
+              {WEIGHTS[w]} ({w})
+            </option>
+          ))}
+        </select>
         <button
           className="btn-icon"
           style={{ width: 22, height: 22 }}
@@ -203,110 +221,185 @@ export const TextStyleEditor: React.FC<Props> = ({
         >
           <RefreshCw size={11} className={fontsLoading ? 'spin' : undefined} />
         </button>
-        {toggleBtn(t.fontWeight === 'bold', () => setNow({ fontWeight: t.fontWeight === 'bold' ? 'normal' : 'bold' }), 'ตัวหนา', <Bold size={12} />)}
-        {toggleBtn(t.italic, () => setNow({ italic: !t.italic }), 'ตัวเอียง', <Italic size={12} />)}
-        {toggleBtn(t.strike, () => setNow({ strike: !t.strike }), 'ขีดฆ่า (เช่นราคาเดิม)', <Strikethrough size={12} />)}
-        {t.strike && (
-          <input
-            type="color"
-            value={t.strikeColor}
-            onChange={(e) => setNow({ strikeColor: e.target.value })}
-            title="สีเส้นขีดฆ่า"
-            style={{ width: 22, height: 22, padding: 0, border: 'none', background: 'none' }}
-          />
-        )}
-        <span style={{ width: 4 }} />
-        {toggleBtn(t.align === 'left', () => setNow({ align: 'left' }), 'ชิดซ้าย', <AlignLeft size={12} />)}
-        {toggleBtn(t.align === 'center', () => setNow({ align: 'center' }), 'กึ่งกลาง', <AlignCenter size={12} />)}
-        {toggleBtn(t.align === 'right', () => setNow({ align: 'right' }), 'ชิดขวา', <AlignRight size={12} />)}
       </div>
-      <SliderRow label="Font Size" value={t.fontSize} min={16} max={240} onChange={(v) => set({ fontSize: v })} />
-      <SliderRow label="ระยะตัวอักษร" value={t.letterSpacing} min={-10} max={40} onChange={(v) => set({ letterSpacing: v })} />
-      <SliderRow label="ระยะบรรทัด" value={t.lineHeight} min={0.8} max={2.5} step={0.05} onChange={(v) => set({ lineHeight: v })} />
+      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+        {button(t.italic, () => setNow({ italic: !t.italic }), 'ตัวเอียง', <Italic size={12} />)}
+        {button(t.strike, () => setNow({ strike: !t.strike }), 'ขีดฆ่า (เช่นราคาเดิม)', <Strikethrough size={12} />)}
+        {t.strike && swatch(t.strikeColor, (v) => set({ strikeColor: v }), 'สีเส้นขีดฆ่า')}
+        <span style={{ width: 4 }} />
+        {button(t.align === 'left', () => setNow({ align: 'left' }), 'ชิดซ้าย', <AlignLeft size={12} />)}
+        {button(t.align === 'center', () => setNow({ align: 'center' }), 'กึ่งกลาง', <AlignCenter size={12} />)}
+        {button(t.align === 'right', () => setNow({ align: 'right' }), 'ชิดขวา', <AlignRight size={12} />)}
+        <span style={{ flex: 1 }} />
+        {check('เฉลี่ยความกว้างบรรทัด', 'balance')}
+      </div>
+      {size('ขนาดตัวอักษร', 'fontSize', 16, 320)}
+      {size('ระยะตัวอักษร', 'letterSpacing', -10, 40)}
+      {slide('ระยะบรรทัด', 'lineHeight', 0.8, 2.5, 0.05)}
 
-      {/* Fill */}
-      {sub(
+      {typed.length > 1 &&
+        section(
+          'lines',
+          `แต่ละบรรทัด (${typed.length})`,
+          typed.map((text, i) => (
+            <div key={i} className="text-line">
+              {swatch(t.lines[i]?.color ?? t.color, (v) => setLine(i, { color: v }), `สีของบรรทัดที่ ${i + 1}`)}
+              <div>
+                <span title={text}>{text.trim() || '(ว่าง)'}</span>
+                <SliderRow label="ขนาด %" value={t.lines[i]?.size ?? 100} min={30} max={200} onChange={(v) => setLine(i, { size: v })} />
+              </div>
+            </div>
+          ))
+        )}
+
+      {section(
         'fill',
         'สีตัวอักษร / ไล่สี',
-        undefined,
-        undefined,
         <>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <label style={labelCss}>
-            {t.gradientEnabled ? 'สีบน' : 'สี'}
-            {color(t.color, (v) => set({ color: v }))}
-          </label>
-          <label style={labelCss}>
-            <input type="checkbox" checked={t.gradientEnabled} onChange={(e) => setNow({ gradientEnabled: e.target.checked })} />
-            ไล่สี
-          </label>
+          <div className="text-fields">
+            {color(t.gradientEnabled ? 'สีเริ่ม' : 'สี', 'color')}
+            {check('ไล่สี', 'gradientEnabled')}
+            {t.gradientEnabled && (
+              <>
+                <label className="text-field">
+                  <input type="checkbox" checked={Boolean(t.gradientMiddle)} onChange={(e) => setNow({ gradientMiddle: e.target.checked ? '#ffffff' : '' })} />
+                  สีกลาง
+                  {t.gradientMiddle && swatch(t.gradientMiddle, (v) => set({ gradientMiddle: v }))}
+                </label>
+                {color('สีจบ', 'gradientColor')}
+              </>
+            )}
+          </div>
           {t.gradientEnabled && (
-            <label style={labelCss}>
-              สีล่าง
-              {color(t.gradientColor, (v) => set({ gradientColor: v }))}
-            </label>
+            <>
+              {slide('มุมไล่สี', 'gradientAngle', 0, 360, 5)}
+              {typed.length > 1 && check('ไล่สีใหม่ทุกบรรทัด', 'gradientByLine')}
+            </>
           )}
-        </div>
-      </>
+          {check('ตัวโปร่ง เหลือแต่เส้นขอบ', 'hollow')}
+          {t.hollow && !t.strokeEnabled && !t.stroke2Enabled && <small className="text-note">เปิดเส้นขอบตัวอักษรด้วย จึงจะเห็นข้อความ</small>}
+        </>
       )}
 
-      {/* Stroke */}
-      {sub(
+      {section(
         'stroke',
         'เส้นขอบตัวอักษร',
-        t.strokeEnabled,
-        (v) => setNow({ strokeEnabled: v }),
         <>
-        <label style={labelCss}>
-          สีเส้นขอบ
-          {color(t.strokeColor, (v) => set({ strokeColor: v, strokeEnabled: true }))}
-        </label>
-        <SliderRow label="ความหนา" value={t.strokeWidth} min={1} max={30} onChange={(v) => set({ strokeWidth: v, strokeEnabled: true })} />
-      </>
+          {color('สีเส้นขอบ', 'strokeColor', { strokeEnabled: true })}
+          {size('ความหนา', 'strokeWidth', 1, 30, { strokeEnabled: true })}
+        </>,
+        'strokeEnabled'
       )}
-
-      {/* Shadow */}
-      {sub(
+      {section(
+        'stroke2',
+        'เส้นขอบชั้นนอก',
+        <>
+          {color('สีเส้นขอบ', 'stroke2Color', { stroke2Enabled: true })}
+          {size('ความหนา', 'stroke2Width', 1, 40, { stroke2Enabled: true })}
+        </>,
+        'stroke2Enabled'
+      )}
+      {section(
+        'depth',
+        'ตัวหนา 3 มิติ',
+        <>
+          {color('สีด้านข้าง', 'depthColor', { depthEnabled: true })}
+          {size('ความลึก', 'depthSize', 1, 60, { depthEnabled: true })}
+          {slide('ทิศ (องศา)', 'depthAngle', 0, 360, 5, { depthEnabled: true })}
+        </>,
+        'depthEnabled'
+      )}
+      {section(
         'shadow',
-        'เงา / เรืองแสง',
-        t.shadowEnabled,
-        (v) => setNow({ shadowEnabled: v }),
+        'เงา',
         <>
-        <label style={labelCss}>
-          สีเงา
-          {color(t.shadowColor, (v) => set({ shadowColor: v, shadowEnabled: true }))}
-        </label>
-        <SliderRow label="ความทึบ %" value={t.shadowOpacity} min={0} max={100} onChange={(v) => set({ shadowOpacity: v, shadowEnabled: true })} />
-        <SliderRow label="ความฟุ้ง" value={t.shadowBlur} min={0} max={60} onChange={(v) => set({ shadowBlur: v, shadowEnabled: true })} />
-        <SliderRow label="เลื่อน X" value={t.shadowOffsetX} min={-30} max={30} onChange={(v) => set({ shadowOffsetX: v, shadowEnabled: true })} />
-        <SliderRow label="เลื่อน Y" value={t.shadowOffsetY} min={-30} max={30} onChange={(v) => set({ shadowOffsetY: v, shadowEnabled: true })} />
-      </>
+          {color('สีเงา', 'shadowColor', { shadowEnabled: true })}
+          {slide('ความทึบ %', 'shadowOpacity', 0, 100, 1, { shadowEnabled: true })}
+          {size('ความฟุ้ง', 'shadowBlur', 0, 60, { shadowEnabled: true })}
+          {size('เลื่อน X', 'shadowOffsetX', -30, 30, { shadowEnabled: true })}
+          {size('เลื่อน Y', 'shadowOffsetY', -30, 30, { shadowEnabled: true })}
+        </>,
+        'shadowEnabled'
+      )}
+      {section(
+        'glow',
+        'แสงเรือง',
+        <>
+          {color('สีแสง', 'glowColor', { glowEnabled: true })}
+          {size('ความกว้างของแสง', 'glowSize', 2, 80, { glowEnabled: true })}
+        </>,
+        'glowEnabled'
       )}
 
-      {/* Background box */}
-      {sub(
+      {section(
         'box',
-        'กล่องพื้นหลัง / กรอบ',
-        t.bgEnabled || t.boxBorderEnabled,
-        undefined,
+        `กรอบ / พื้นหลัง (${SHAPE_SAMPLES.length} แบบ)`,
         <>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-          <label style={labelCss}>
-            <input type="checkbox" checked={t.bgEnabled} onChange={(e) => setNow({ bgEnabled: e.target.checked })} />
-            พื้นหลัง
-            {color(t.bgColor, (v) => set({ bgColor: v, bgEnabled: true }))}
+          <div className="text-fields">
+            <label className="text-field">
+              <input type="checkbox" checked={t.bgEnabled} onChange={(e) => setNow({ bgEnabled: e.target.checked })} />
+              พื้นหลัง
+              {swatch(t.bgColor, (v) => set({ bgColor: v, bgEnabled: true }))}
+            </label>
+            <label className="text-field">
+              <input type="checkbox" checked={t.boxBorderEnabled} onChange={(e) => setNow({ boxBorderEnabled: e.target.checked })} />
+              เส้นกรอบ
+              {swatch(t.boxBorderColor, (v) => set({ boxBorderColor: v, boxBorderEnabled: true }))}
+            </label>
+            <label className="text-field">
+              <input type="checkbox" checked={t.bgGradientEnabled} onChange={(e) => setNow({ bgGradientEnabled: e.target.checked })} />
+              ไล่สีพื้น
+              {t.bgGradientEnabled && swatch(t.bgGradientColor, (v) => set({ bgGradientColor: v }))}
+            </label>
+            {SHAPES[t.boxShape]?.accent && color('สีรอง', 'boxAccent')}
+          </div>
+          <div className="text-shapes">
+            {SHAPE_SAMPLES.map(({ id, label, lines, text }) => (
+              <button key={id} className={t.boxShape === id && (t.bgEnabled || t.boxBorderEnabled) ? 'active' : ''} onClick={() => pickShape(id, lines)} title={label}>
+                <TitleThumb text={text} frame={SAMPLE_FRAME} />
+              </button>
+            ))}
+          </div>
+          {slide('ความทึบพื้น %', 'bgOpacity', 0, 100)}
+          {t.bgGradientEnabled && slide('มุมไล่สีพื้น', 'bgGradientAngle', 0, 360, 5)}
+          {size('ระยะขอบใน', 'bgPadding', 0, 100)}
+          {size('มุมโค้ง', 'bgRadius', 0, 100)}
+          {size('ความหนาเส้นกรอบ', 'boxBorderWidth', 1, 24, { boxBorderEnabled: true })}
+          <label className="text-field">
+            <input type="checkbox" checked={t.boxFit === 'text'} onChange={(e) => setNow({ boxFit: e.target.checked ? 'text' : 'line' })} />
+            กรอบชิดตัวอักษร (ขอบบนล่างเท่ากันทุกฟอนต์)
           </label>
-          <label style={labelCss}>
-            <input type="checkbox" checked={t.boxBorderEnabled} onChange={(e) => setNow({ boxBorderEnabled: e.target.checked })} />
-            เส้นกรอบ
-            {color(t.boxBorderColor, (v) => set({ boxBorderColor: v, boxBorderEnabled: true }))}
-          </label>
-        </div>
-        <SliderRow label="ความทึบพื้น %" value={t.bgOpacity} min={0} max={100} onChange={(v) => set({ bgOpacity: v })} />
-        <SliderRow label="มุมโค้ง" value={t.bgRadius} min={0} max={80} onChange={(v) => set({ bgRadius: v })} />
-        <SliderRow label="ระยะขอบใน" value={t.bgPadding} min={0} max={80} onChange={(v) => set({ bgPadding: v })} />
-        <SliderRow label="ความหนากรอบ" value={t.boxBorderWidth} min={1} max={20} onChange={(v) => set({ boxBorderWidth: v, boxBorderEnabled: true })} />
-      </>
+        </>
+      )}
+      {(t.bgEnabled || t.boxBorderEnabled) &&
+        section(
+          'boxShadow',
+          'เงาของกรอบ',
+          <>
+            {color('สีเงา', 'boxShadowColor', { boxShadowEnabled: true })}
+            {slide('ความทึบ %', 'boxShadowOpacity', 0, 100, 1, { boxShadowEnabled: true })}
+            {size('ความฟุ้ง', 'boxShadowBlur', 0, 80, { boxShadowEnabled: true })}
+            {size('เลื่อน X', 'boxShadowOffsetX', -40, 40, { boxShadowEnabled: true })}
+            {size('เลื่อน Y', 'boxShadowOffsetY', -40, 40, { boxShadowEnabled: true })}
+          </>,
+          'boxShadowEnabled'
+        )}
+
+      {section(
+        'motion',
+        'ลูกเล่น',
+        <>
+          {motion('ตอนเข้า', 'animIn')}
+          <div className="text-motion">
+            <span>ระหว่างอยู่</span>
+            <select value={t.animLoop} onChange={(e) => setNow({ animLoop: e.target.value })}>
+              {options(LOOPS)}
+            </select>
+            {LOOPS[t.animLoop]?.words && color('สีเน้น', 'accentColor')}
+          </div>
+          {t.animLoop !== 'none' && slide('ความเร็ว %', 'animLoopSpeed', 25, 300, 5)}
+          {motion('ตอนออก', 'animOut')}
+        </>
       )}
     </>
   );

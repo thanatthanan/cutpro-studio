@@ -96,33 +96,82 @@ export interface TextStyle {
   color: string;
   bgEnabled: boolean;
   bgColor: string;
-  fontWeight: 'normal' | 'bold';
-  // สไตล์เพิ่มเติม (ไม่บังคับ — คลิปเก่าไม่มีก็ได้ ค่าเริ่มต้นอยู่ใน utils/textStyle.ts)
+  fontWeight: 'normal' | 'bold' | number; // ตัวเลข 100–900 สำหรับฟอนต์ที่มีหลายความหนา
+  // ที่เหลือไม่บังคับ คลิปเก่าไม่มีก็ได้ ค่าตั้งต้นอยู่ใน TITLE_DEFAULTS (shared/titleScene.mjs) · ขนาดเป็น px ของ sequence
   fontFamily?: string; // '' = ฟอนต์ระบบ
   italic?: boolean;
   align?: 'left' | 'center' | 'right';
-  letterSpacing?: number; // px ที่ขนาด sequence
+  letterSpacing?: number;
   lineHeight?: number; // เท่าของขนาดฟอนต์
-  gradientEnabled?: boolean; // ไล่สีจาก color → gradientColor (บนลงล่าง)
+  balance?: boolean; // ข้อความยาวตัดให้ทุกบรรทัดกว้างใกล้กัน
+  lines?: LineStyle[]; // หน้าตาเฉพาะบรรทัดที่ 1, 2, 3 … ที่พิมพ์
+  gradientEnabled?: boolean; // ไล่สีจาก color → gradientMiddle (ถ้ามี) → gradientColor
   gradientColor?: string;
+  gradientMiddle?: string;
+  gradientAngle?: number; // 180 = บนลงล่าง, 90 = ซ้ายไปขวา
+  gradientByLine?: boolean;
   strokeEnabled?: boolean;
   strokeColor?: string;
-  strokeWidth?: number; // px ที่ขนาด sequence
+  strokeWidth?: number;
+  stroke2Enabled?: boolean; // เส้นขอบอีกชั้น อยู่นอกชั้นแรก
+  stroke2Color?: string;
+  stroke2Width?: number;
+  hollow?: boolean; // เหลือแต่เส้นขอบ
+  depthEnabled?: boolean; // ความหนาแบบ 3 มิติ
+  depthColor?: string;
+  depthSize?: number;
+  depthAngle?: number; // 90 = ลงล่าง, 0 = ไปทางขวา
   shadowEnabled?: boolean;
   shadowColor?: string;
   shadowBlur?: number;
   shadowOffsetX?: number;
   shadowOffsetY?: number;
   shadowOpacity?: number; // 0..100
+  glowEnabled?: boolean;
+  glowColor?: string;
+  glowSize?: number;
+  strike?: boolean; // ขีดฆ่า (เช่นราคาเดิม)
+  strikeColor?: string;
+  boxShape?: string; // ชื่อใน SHAPES (shared/titleShapes.mjs)
+  boxFit?: 'line' | 'text'; // ความสูงกล่อง: ตามความสูงบรรทัด หรือตามตัวอักษรที่เห็นจริง
   bgOpacity?: number; // 0..100
   bgRadius?: number;
   bgPadding?: number; // ระยะขอบซ้าย/ขวา (บน/ล่าง = 45%)
-  boxBorderEnabled?: boolean; // เส้นกรอบรอบกล่องพื้นหลัง
+  bgGradientEnabled?: boolean;
+  bgGradientColor?: string;
+  bgGradientAngle?: number;
+  boxAccent?: string; // สีรองของกรอบบางแบบ เช่น แถบข้าง หัวตั๋ว
+  boxBorderEnabled?: boolean;
   boxBorderColor?: string;
   boxBorderWidth?: number;
-  strike?: boolean; // ขีดฆ่า (เช่นราคาเดิม)
-  strikeColor?: string;
+  boxShadowEnabled?: boolean;
+  boxShadowColor?: string;
+  boxShadowBlur?: number;
+  boxShadowOffsetX?: number;
+  boxShadowOffsetY?: number;
+  boxShadowOpacity?: number;
+  // ลูกเล่น (shared/titleMotion.mjs): In/Out = ชื่อใน MOVES, By = ชื่อใน PIECES, Dur = วินาที, Loop = ชื่อใน LOOPS
+  animIn?: string;
+  animInBy?: string;
+  animInDur?: number;
+  animOut?: string;
+  animOutBy?: string;
+  animOutDur?: number;
+  animLoop?: string;
+  animLoopSpeed?: number; // % (100 = ปกติ)
+  accentColor?: string; // สีของคำที่ถูกเน้น
+  template?: string; // เติมทุกค่าที่ไม่ได้ระบุจากเทมเพลตนี้ (แชตเขียนไว้ในไฟล์ แอปเติมให้ตอนเปิด)
+  fromTemplate?: string; // เลือกมาจากเทมเพลตไหน ไว้บอกในแท็บข้อความเท่านั้น
 }
+
+/** size = % ของขนาดฟอนต์ · ค่าอื่นที่ไม่ใส่ใช้ของทั้งข้อความ */
+export type LineStyle = { size?: number } & Partial<
+  Pick<
+    TextStyle,
+    | 'color' | 'fontFamily' | 'fontWeight' | 'italic' | 'letterSpacing' | 'lineHeight' | 'gradientEnabled' | 'gradientColor' | 'gradientMiddle' | 'gradientAngle'
+    | 'strokeEnabled' | 'strokeColor' | 'strokeWidth' | 'stroke2Enabled' | 'stroke2Color' | 'stroke2Width' | 'strike' | 'strikeColor'
+  >
+>;
 
 export interface TimelineClip {
   id: string;

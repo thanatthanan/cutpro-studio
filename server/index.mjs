@@ -26,7 +26,7 @@ import { createShorts } from './shorts.mjs';
 import { createShots } from './shots.mjs';
 import { checkProject } from './projectCheck.mjs';
 import { checkVideo } from './exportCheck.mjs';
-import { measureTitles, titleStyle } from './titleStyle.mjs';
+import { createTitles } from './titles.mjs';
 import { createMusic } from './music.mjs';
 import { clipOf, isOldVersion, NO_FOLDER, OLD_VERSIONS, planNextVersion, saveNextVersion } from './versions.mjs';
 import { createCopies } from './copies.mjs';
@@ -75,6 +75,7 @@ for (const d of [
 const autosave = createAutosaveStore(path.join(CACHE_DIR, 'autosave'));
 const copies = createCopies(path.join(CACHE_DIR, 'copies'));
 const lastFolders = createLastFolders(path.join(CACHE_DIR, 'last-folders.json'));
+const titles = createTitles({ renderer: path.join(CACHE_DIR, 'render-title') });
 const music = createMusic({ projectsDir: NAS_PROJECTS_DIR, file: path.join(CACHE_DIR, 'known-songs.json') });
 /** โฟลเดอร์ที่หน้าต่างเลือกไฟล์แต่ละแบบเปิดขึ้นมา: ตัวแรกในรายการที่ยังมีอยู่จริง */
 const startFolder = {
@@ -395,8 +396,7 @@ app.post('/api/project/check', async (req, res) => {
     try {
       fonts = new Set(installedFonts().map((f) => f.family));
     } catch {}
-    const measure = (styles, width, height) => measureTitles(path.join(CACHE_DIR, 'render-title'), styles, width, height);
-    res.json(await checkProject(project ?? parseProject(readProjectText(file)), { file, uploadDir: UPLOAD_DIR, roots: MEDIA_ROOTS, fonts, measure, music, forExport }));
+    res.json(await checkProject(project ?? parseProject(readProjectText(file)), { file, uploadDir: UPLOAD_DIR, roots: MEDIA_ROOTS, fonts, measure: titles.measure, music, forExport }));
   } catch (err) {
     res.status(err.code === 'ENOENT' ? 404 : 400).json({ error: err instanceof SyntaxError ? `ไฟล์ไม่ใช่ JSON ที่ครบถ้วน: ${err.message}` : err.message });
   }
@@ -411,7 +411,7 @@ app.post('/api/project/frames', async (req, res) => {
     const [width, height] = [seqWidth, seqHeight].map((v) => 2 * Math.round((v * tall) / seqHeight / 2));
     const frames = await inParallel(times.slice(0, 80), 4, async (t) => {
       const rangeStart = Math.floor(Number(t) * fps + 1e-6) / fps;
-      const { ffmpegArgs, tempFiles } = buildRangeExportArgs({
+      const { ffmpegArgs, tempFiles } = await buildRangeExportArgs({
         tracks, clips, assets,
         settings: { width, height, seqWidth, seqHeight, fps },
         rangeStart, rangeEnd: rangeStart + 1 / fps, outputPath: 'pipe:1', jobId: crypto.randomUUID(), still: true,
@@ -420,7 +420,7 @@ app.post('/api/project/frames', async (req, res) => {
         const { stdout } = await execFileAsync('ffmpeg', ffmpegArgs, { encoding: 'buffer', maxBuffer: 1 << 26 });
         return { t: Number(t), jpeg: stdout.toString('base64') };
       } finally {
-        for (const f of tempFiles) fs.rmSync(f, { force: true });
+        dropTemp(tempFiles);
       }
     });
     res.json({ width, height, frames });
@@ -1413,7 +1413,7 @@ for (const action of ['settings', 'search', 'browse', 'plan', 'instead']) {
 // ============================================================
 // ร่างคลิปจากเรื่องที่แชตเขียน (คำสั่ง ./cutpro draft ดู draft.mjs) · ส่งโปรเจกต์กลับไป ไม่เขียนไฟล์
 // ============================================================
-const draft = createDraft({ importMedia, shots, shorts, music, transcripts, renderer: path.join(CACHE_DIR, 'render-title') });
+const draft = createDraft({ importMedia, shots, shorts, music, transcripts, titles });
 
 app.post('/api/draft', async (req, res) => {
   try {
@@ -1537,7 +1537,22 @@ function denoiseFilters(level) {
   return nr ? [`afftdn=nr=${nr}:nf=-40:tn=1`] : [];
 }
 
-function buildRangeExportArgs({
+/** ลบไฟล์ชั่วคราวของงาน Export (โฟลเดอร์ก็ได้) */
+function dropTemp(files) {
+  for (const f of files) {
+    try { fs.rmSync(f, { recursive: true, force: true }); } catch {}
+  }
+}
+
+/** ลบภาพข้อความที่ค้างเกินหนึ่งวัน จาก Export ที่ถูกตัดกลางทางเพราะแอปหรือเครื่องปิดไป */
+function dropOldWords() {
+  for (const { name } of fs.readdirSync(TEMP_TEXT_DIR, { withFileTypes: true }).filter((d) => d.isDirectory())) {
+    const dir = path.join(TEMP_TEXT_DIR, name);
+    if (Date.now() - fs.statSync(dir).mtimeMs > 24 * 3600 * 1000) dropTemp([dir]);
+  }
+}
+
+async function buildRangeExportArgs({
   tracks,
   clips,
   assets,
@@ -1547,6 +1562,7 @@ function buildRangeExportArgs({
   outputPath,
   jobId,
   still = false, // ภาพนิ่งภาพเดียวที่ rangeStart (JPEG) ไม่มีเสียง
+  onProcess, // รับโปรเซสที่กำลังวาดข้อความ ไว้หยุดเมื่อผู้ใช้ยกเลิก
 }) {
   const width = Number(settings.width) || 1920;
   const height = Number(settings.height) || 1080;
@@ -1599,6 +1615,46 @@ function buildRangeExportArgs({
   let overlayIdx = 0;
   let inputIndex = 0;
 
+  // วางขอบคลิปเป็นเลขเฟรมเต็ม — เวลาที่ปัดเหลือ 4 ตำแหน่งทำให้เฟรมแรก/เฟรมสุดท้ายหลุดเป็นสีดำตรงจุดตัด
+  // เผื่อขอบด้านละ 5 ms: ช่องว่างไม่เกิน 10 ms ที่ Timeline ไม่ถือเป็นช่องว่าง (GAP_EPSILON) จะปิดสนิท
+  const framesOf = (c) => {
+    const from = Math.max(0, c.startTime - rangeStart);
+    const to = Math.min(totalDuration, c.startTime + c.duration - rangeStart);
+    const snap = Math.min(0.005 * fps, 0.3);
+    const startFrame = Math.max(0, Math.round(from * fps - snap));
+    const endFrame = to > totalDuration - 0.9 / fps ? totalFrames : Math.round(to * fps + snap);
+    return { startFrame, endFrame, frameCount: endFrame - startFrame };
+  };
+  /** วางภาพของคลิปทับภาพที่ซ้อนไว้แล้ว · ถอยขอบทั้งสองด้านครึ่งเฟรม: รวมเฟรมแรก ไม่รวมเฟรมแรกของคลิปถัดไป */
+  const lay = (idx, chain, x, y, { startFrame, endFrame }) => {
+    const [label, next] = [`vc${overlayIdx}`, `vcomp${++overlayIdx}`];
+    // round(): setpts ตัดเศษทิ้ง 7.033333/TB จึงเคยได้เฟรม 210 แทน 211
+    filterParts.push(`[${idx}:v]${[...chain, `setpts=round(PTS+${(startFrame / fps).toFixed(6)}/TB)`].join(',')}[${label}]`);
+    const shown = `enable='between(t,${((startFrame - 0.5) / fps).toFixed(4)},${((endFrame - 0.5) / fps).toFixed(4)})'`;
+    filterParts.push(`[${currentVideoLabel}][${label}]overlay=x='${x}':y='${y}':eof_action=pass:${shown}[${next}]`);
+    currentVideoLabel = next;
+  };
+
+  // ข้อความทุกคลิปในช่วงนี้วาดไว้ก่อนเป็นภาพพื้นใส ข้อความที่ขยับได้เฟรมละภาพ
+  const words = activeVisualClips.filter((c) => c.type === 'text' && framesOf(c).frameCount > 0);
+  const wordsDir = path.join(TEMP_TEXT_DIR, jobId);
+  if (words.length) tempFiles.push(wordsDir);
+  const drawn = await titles
+    .draw(
+      words.map((clip) => {
+        const { startFrame, frameCount } = framesOf(clip);
+        const at = (i) => Math.max(0, Math.min(clip.duration, rangeStart + (startFrame + i) / fps - clip.startTime));
+        return { clip, times: Array.from({ length: frameCount }, (_, i) => at(i)) };
+      }),
+      { width, height, seqWidth, seqHeight, fps },
+      wordsDir,
+      onProcess
+    )
+    .catch((err) => {
+      dropTemp(tempFiles);
+      throw err;
+    });
+
     // 1. Visual clips (video, image, text)
     for (const c of activeVisualClips) {
       const clipRelStart = Math.max(0, c.startTime - rangeStart);
@@ -1616,39 +1672,17 @@ function buildRangeExportArgs({
       const opacity = Math.max(0, Math.min(100, ef.opacity ?? 100)) / 100;
 
       if (c.type === 'text') {
-        const styleFilePath = path.join(TEMP_TEXT_DIR, `${jobId}_${overlayIdx}.json`);
-        const pngFilePath = path.join(TEMP_TEXT_DIR, `${jobId}_${overlayIdx}.png`);
-        tempFiles.push(styleFilePath, pngFilePath);
-        fs.writeFileSync(styleFilePath, JSON.stringify(titleStyle(c, { width, height, seqWidth, seqHeight })), 'utf8');
-
-        const rendererBin = path.join(CACHE_DIR, 'render-title');
-        execFileSync(rendererBin, [pngFilePath, String(width), String(height), styleFilePath]);
-
-        const idx = inputIndex++;
-        inputArgs.push('-loop', '1', '-t', clipVisibleDur.toFixed(4), '-i', pngFilePath);
-
-        const txtLabel = `tc${overlayIdx}`;
-        const nextLabel = `vcomp${++overlayIdx}`;
-        const txtChain = ['format=rgba'];
-        appendVideoTransitionFilters(txtChain, c, clipVisibleDur, Math.max(0, rangeStart - c.startTime));
-        txtChain.push(`setpts=PTS-STARTPTS+${clipRelStart.toFixed(4)}/TB`);
-        filterParts.push(`[${idx}:v]${txtChain.join(',')}[${txtLabel}]`);
-        filterParts.push(
-          `[${currentVideoLabel}][${txtLabel}]overlay=0:0:eof_action=pass:enable='between(t,${clipRelStart.toFixed(4)},${clipRelEnd.toFixed(4)})'[${nextLabel}]`
-        );
-        currentVideoLabel = nextLabel;
+        const picture = drawn[words.indexOf(c)];
+        if (!picture) continue;
+        inputArgs.push(...picture.input);
+        lay(inputIndex++, picture.filters, picture.x, picture.y, framesOf(c));
         continue;
       }
 
       const asset = assets[c.assetId];
       if (!asset || !fs.existsSync(asset.path)) continue;
 
-      // วางขอบคลิปเป็นเลขเฟรมเต็ม — เวลาที่ปัดเหลือ 4 ตำแหน่งทำให้เฟรมแรก/เฟรมสุดท้ายหลุดเป็นสีดำตรงจุดตัด
-      // เผื่อขอบด้านละ 5 ms: ช่องว่างไม่เกิน 10 ms ที่ Timeline ไม่ถือเป็นช่องว่าง (GAP_EPSILON) จะปิดสนิท
-      const snap = Math.min(0.005 * fps, 0.3);
-      const startFrame = Math.max(0, Math.round(clipRelStart * fps - snap));
-      const endFrame = clipRelEnd > totalDuration - 0.9 / fps ? totalFrames : Math.round(clipRelEnd * fps + snap);
-      const frameCount = endFrame - startFrame;
+      const { startFrame, endFrame, frameCount } = framesOf(c);
       if (frameCount <= 0) continue;
 
       const idx = inputIndex++;
@@ -1731,14 +1765,6 @@ function buildRangeExportArgs({
       }
       appendVideoTransitionFilters(vChain, c, clipVisibleDur, trimOffset);
 
-      // Shift clip PTS to its timeline start time!
-      // round(): setpts ตัดเศษทิ้ง 7.033333/TB จึงเคยได้เฟรม 210 แทน 211
-      vChain.push(`setpts=round(PTS+${(startFrame / fps).toFixed(6)}/TB)`);
-
-      const clipLabel = `vc${overlayIdx}`;
-      const nextLabel = `vcomp${++overlayIdx}`;
-      filterParts.push(`[${idx}:v]${vChain.join(',')}[${clipLabel}]`);
-
       let ox = `(W-w)/2+(${Math.round(posX * (width / seqWidth))})`;
       const tInSlide = c.transitionIn;
       if (tInSlide && (tInSlide.type === 'slide-left' || tInSlide.type === 'slide-right') && tInSlide.duration > 0.01) {
@@ -1747,13 +1773,7 @@ function buildRangeExportArgs({
         ox = `${ox}${sign}if(lt(t-${clipRelStart.toFixed(3)},${d}),W*(1-(t-${clipRelStart.toFixed(3)})/${d}),0)`;
       }
       const oy = `(H-h)/2+(${Math.round(posY * (height / seqHeight))})`;
-      // ถอยขอบทั้งสองด้านครึ่งเฟรม: รวมเฟรมแรก ไม่รวมเฟรมแรกของคลิปถัดไป
-      const showFrom = ((startFrame - 0.5) / fps).toFixed(4);
-      const showTo = ((endFrame - 0.5) / fps).toFixed(4);
-      filterParts.push(
-        `[${currentVideoLabel}][${clipLabel}]overlay=x='${ox}':y='${oy}':eof_action=pass:enable='between(t,${showFrom},${showTo})'[${nextLabel}]`
-      );
-      currentVideoLabel = nextLabel;
+      lay(idx, vChain, ox, oy, { startFrame, endFrame });
     }
 
   if (still) {
@@ -1894,29 +1914,21 @@ function buildRangeExportArgs({
   };
 }
 
-function runFfmpegJob(ffmpegArgs, totalDuration, onProgress) {
-  return new Promise((resolve) => {
-    const proc = spawn('ffmpeg', ffmpegArgs);
-    let stderrLog = '';
+/** รัน FFmpeg จนจบ → { code, log } · onSeconds ได้จำนวนวินาทีของวิดีโอที่เขียนไปแล้ว */
+function runFfmpeg(args, { onProcess, onSeconds }) {
+  return new Promise((resolve, reject) => {
+    const proc = spawn('ffmpeg', args);
+    onProcess(proc);
+    let log = '';
     proc.stdout.on('data', (chunk) => {
-      const text = chunk.toString();
-      for (const line of text.split('\n')) {
-        if (line.startsWith('out_time_us=')) {
-          const us = parseInt(line.split('=')[1], 10);
-          if (!Number.isNaN(us) && totalDuration > 0 && onProgress) {
-            onProgress(us / 1_000_000);
-          }
-        }
+      for (const line of chunk.toString().split('\n')) {
+        const us = line.startsWith('out_time_us=') ? parseInt(line.split('=')[1], 10) : NaN;
+        if (!Number.isNaN(us)) onSeconds?.(us / 1_000_000);
       }
     });
-    proc.stderr.on('data', (chunk) => {
-      stderrLog += chunk.toString();
-      if (stderrLog.length > 8000) stderrLog = stderrLog.slice(-8000);
-    });
-    proc.on('close', (code) => {
-      resolve({ code, stderrLog });
-    });
-    return proc;
+    proc.stderr.on('data', (chunk) => (log = (log + chunk).slice(-8000)));
+    proc.on('error', reject);
+    proc.on('close', (code) => resolve({ code, log }));
   });
 }
 
@@ -2047,183 +2059,74 @@ app.post('/api/export', (req, res) => {
     };
     exportJobs.set(jobId, job);
 
-    // If <= 50 clips in range, run fast single-pass export
-    if (activeInRange.length <= 50) {
-      const { ffmpegArgs, tempFiles } = buildRangeExportArgs({
-        tracks,
-        clips,
-        assets,
-        settings,
-        rangeStart,
-        rangeEnd,
-        outputPath: workPath,
-        jobId,
-      });
+    res.json({ jobId, outputPath });
 
-      const proc = spawn('ffmpeg', ffmpegArgs);
+    const cancelled = () => job.status === 'cancelled';
+    const onProcess = (proc) => {
       job.proc = proc;
-      let stderrLog = '';
+      if (cancelled()) proc.kill();
+    };
+    const temp = [];
+    let rendered = false;
+    /** รัน FFmpeg หนึ่งครั้ง ไม่สำเร็จให้หยุดทั้งงาน */
+    const run = async (args, what, onSeconds) => {
+      const { code, log } = await runFfmpeg(args, { onProcess, onSeconds });
+      if (code !== 0) throw new Error(log.slice(-600) || `${what} exited with code ${code}`);
+    };
+    /** เรนเดอร์ช่วง from–to ลง file */
+    const render = async (from, to, file, id, onSeconds) => {
+      const { ffmpegArgs, tempFiles } = await buildRangeExportArgs({ tracks, clips, assets, settings, rangeStart: from, rangeEnd: to, outputPath: file, jobId: id, onProcess });
+      temp.push(...tempFiles);
+      if (cancelled()) return;
+      await run(ffmpegArgs, 'FFmpeg', onSeconds);
+      dropTemp(tempFiles);
+    };
 
-      proc.stdout.on('data', (chunk) => {
-        const text = chunk.toString();
-        for (const line of text.split('\n')) {
-          if (line.startsWith('out_time_us=')) {
-            const us = parseInt(line.split('=')[1], 10);
-            if (!Number.isNaN(us) && totalDuration > 0) {
-              const sec = us / 1_000_000;
-              job.progress = Math.min(99, Math.max(0, Math.round((sec / totalDuration) * 100)));
-            }
-          }
-        }
-      });
-
-      proc.stderr.on('data', (chunk) => {
-        stderrLog += chunk.toString();
-        if (stderrLog.length > 8000) stderrLog = stderrLog.slice(-8000);
-      });
-
-      proc.on('close', async (code) => {
-        for (const tf of tempFiles) {
-          try { fs.unlinkSync(tf); } catch {}
-        }
-        if (code === 0 && job.status !== 'cancelled') {
-          await finishExport(job, settings);
-        } else if (job.status !== 'cancelled') {
-          job.status = 'error';
-          job.error = stderrLog.slice(-600) || `FFmpeg exited with code ${code}`;
-        }
-        if (code !== 0 || job.status === 'cancelled') {
-          try { fs.unlinkSync(workPath); } catch {}
-        }
-      });
-
-      return res.json({ jobId, outputPath });
-    }
-
-    // Chunked export for large timelines (> 50 clips)
-    // Split along V1 clip boundaries in groups of ~20 clips
-    const v1 = tracksUp(tracks, 'video')[0]?.id;
-    const v1Clips = activeInRange
-      .filter((c) => c.trackId === v1)
-      .sort((a, b) => a.startTime - b.startTime);
-
-    const chunkBounds = [];
-    let curStart = rangeStart;
-    const CHUNK_CLIP_LIMIT = 20;
-    if (v1Clips.length > CHUNK_CLIP_LIMIT) {
-      for (let i = CHUNK_CLIP_LIMIT - 1; i < v1Clips.length - 1; i += CHUNK_CLIP_LIMIT) {
+    // เกิน 50 คลิปแบ่งเรนเดอร์ทีละช่วง ช่วงละราว 20 คลิปบน V1 แล้วต่อกันโดยไม่เข้ารหัสใหม่
+    const renderInParts = async () => {
+      const v1 = tracksUp(tracks, 'video')[0]?.id;
+      const v1Clips = activeInRange.filter((c) => c.trackId === v1).sort((a, b) => a.startTime - b.startTime);
+      const PART = 20;
+      const parts = [];
+      let from = rangeStart;
+      for (let i = PART - 1; i < v1Clips.length - 1; i += PART) {
         const boundary = Math.min(rangeEnd, v1Clips[i].startTime + v1Clips[i].duration);
-        if (boundary > curStart + 0.1 && boundary < rangeEnd - 0.1) {
-          chunkBounds.push([curStart, boundary]);
-          curStart = boundary;
+        if (boundary > from + 0.1 && boundary < rangeEnd - 0.1) {
+          parts.push([from, boundary]);
+          from = boundary;
         }
       }
-    }
-    chunkBounds.push([curStart, rangeEnd]);
+      parts.push([from, rangeEnd]);
 
-    const chunkDir = path.join(CACHE_DIR, 'exports_tmp');
-    fs.mkdirSync(chunkDir, { recursive: true });
-    const chunkFiles = [];
-    const allTempFiles = [];
+      const partDir = path.join(CACHE_DIR, 'exports_tmp');
+      fs.mkdirSync(partDir, { recursive: true });
+      const files = parts.map((_, i) => path.join(partDir, `${jobId}_chunk_${i}.mp4`));
+      const list = path.join(partDir, `${jobId}_concat.txt`);
+      temp.push(...files, list);
+      let done = 0;
+      for (const [i, [start, end]] of parts.entries()) {
+        await render(start, end, files[i], `${jobId}_c${i}`, (sec) => (job.progress = Math.min(95, Math.max(0, Math.round(((done + sec) / totalDuration) * 95)))));
+        if (cancelled()) return;
+        done += Math.max(0.1, end - start);
+      }
+      fs.writeFileSync(list, files.map((f) => `file '${f.replace(/'/g, "'\\''")}'`).join('\n'), 'utf8');
+      await run(['-y', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', '-movflags', '+faststart', workPath], 'Concat');
+    };
 
     (async () => {
       try {
-        let completedDur = 0;
-        for (let i = 0; i < chunkBounds.length; i++) {
-          if (job.status === 'cancelled') return;
-          const [cStart, cEnd] = chunkBounds[i];
-          const chunkPath = path.join(chunkDir, `${jobId}_chunk_${i}.mp4`);
-          chunkFiles.push(chunkPath);
-
-          const { ffmpegArgs, tempFiles, totalDuration: chunkDur } = buildRangeExportArgs({
-            tracks,
-            clips,
-            assets,
-            settings: { ...settings, _chunked: true },
-            rangeStart: cStart,
-            rangeEnd: cEnd,
-            outputPath: chunkPath,
-            jobId: `${jobId}_c${i}`,
-          });
-          allTempFiles.push(...tempFiles);
-
-          const resChunk = await new Promise((resolve) => {
-            const proc = spawn('ffmpeg', ffmpegArgs);
-            job.proc = proc;
-            let stderrLog = '';
-            proc.stdout.on('data', (chunk) => {
-              const text = chunk.toString();
-              for (const line of text.split('\n')) {
-                if (line.startsWith('out_time_us=')) {
-                  const us = parseInt(line.split('=')[1], 10);
-                  if (!Number.isNaN(us) && totalDuration > 0) {
-                    const sec = us / 1_000_000;
-                    job.progress = Math.min(95, Math.max(0, Math.round(((completedDur + sec) / totalDuration) * 95)));
-                  }
-                }
-              }
-            });
-            proc.stderr.on('data', (chunk) => {
-              stderrLog += chunk.toString();
-              if (stderrLog.length > 8000) stderrLog = stderrLog.slice(-8000);
-            });
-            proc.on('close', (code) => resolve({ code, stderrLog }));
-          });
-
-          if (job.status === 'cancelled') return;
-          if (resChunk.code !== 0) {
-            job.status = 'error';
-            job.error = resChunk.stderrLog.slice(-600) || `Chunk ${i + 1} failed with code ${resChunk.code}`;
-            return;
-          }
-          completedDur += chunkDur;
-        }
-
-        // Lossless concat of all chunks
-        const concatListPath = path.join(chunkDir, `${jobId}_concat.txt`);
-        allTempFiles.push(concatListPath);
-        fs.writeFileSync(
-          concatListPath,
-          chunkFiles.map((f) => `file '${f.replace(/'/g, "'\\''")}'`).join('\n'),
-          'utf8'
-        );
-
-        const concatRes = await new Promise((resolve) => {
-          const proc = spawn('ffmpeg', [
-            '-y',
-            '-f', 'concat',
-            '-safe', '0',
-            '-i', concatListPath,
-            '-c', 'copy',
-            '-movflags', '+faststart',
-            workPath,
-          ]);
-          job.proc = proc;
-          let stderrLog = '';
-          proc.stderr.on('data', (chunk) => {
-            stderrLog += chunk.toString();
-            if (stderrLog.length > 8000) stderrLog = stderrLog.slice(-8000);
-          });
-          proc.on('close', (code) => resolve({ code, stderrLog }));
-        });
-
-        if (concatRes.code !== 0) allTempFiles.push(workPath);
-        if (job.status === 'cancelled') return;
-        if (concatRes.code === 0) {
-          await finishExport(job, settings);
-        } else {
-          job.status = 'error';
-          job.error = concatRes.stderrLog.slice(-600) || `Concat exited with code ${concatRes.code}`;
-        }
+        dropOldWords();
+        if (activeInRange.length > 50) await renderInParts();
+        else await render(rangeStart, rangeEnd, workPath, jobId, (sec) => (job.progress = Math.min(99, Math.max(0, Math.round((sec / totalDuration) * 100)))));
+        rendered = true;
+        if (!cancelled()) await finishExport(job, settings);
+      } catch (err) {
+        if (!cancelled()) Object.assign(job, { status: 'error', error: err.message });
       } finally {
-        if (job.status === 'cancelled') allTempFiles.push(workPath);
-        for (const f of [...chunkFiles, ...allTempFiles]) {
-          try { fs.unlinkSync(f); } catch {}
-        }
+        if (cancelled() || !rendered) temp.push(workPath);
+        dropTemp(temp);
       }
     })();
-
-    res.json({ jobId, outputPath });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -2514,7 +2417,9 @@ function installedFonts(refresh = false) {
 }
 app.get('/api/fonts', (req, res) => {
   try {
-    res.json({ fonts: installedFonts(req.query.refresh === '1') });
+    const refresh = req.query.refresh === '1';
+    if (refresh) titles.forget();
+    res.json({ fonts: installedFonts(refresh) });
   } catch (err) {
     res.status(500).json({ error: `อ่านรายชื่อฟอนต์ไม่ได้: ${err.message}` });
   }

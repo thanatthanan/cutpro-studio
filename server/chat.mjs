@@ -8,6 +8,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs, promisify } from 'node:util';
+import { LOOPS, MOVES } from '../shared/titleScene.mjs';
+import { TITLE_GROUPS, TITLE_TEMPLATES } from '../shared/titleTemplates.mjs';
 import { createProjectFile, parseProject, readProjectText, writeFileAtomic } from './projectFile.mjs';
 import { joinWords, speechLines } from './transcripts.mjs';
 
@@ -27,6 +29,7 @@ const HELP = `วิธีใช้ (แอปต้องเปิดอยู�
   cutpro words "<ชื่อทริปหรือวันที่>"   อ่านทุกคำพูดในทริปเรียงตามเวลาจริง
   cutpro draft "<แผน.json>"   ร่างคลิปจากแผนที่เขียนไว้ แล้วตรวจและทำแผ่นภาพให้เลย (รูปแบบของแผนอยู่ใน CLAUDE.md)
       แผนที่มี shots = คลิปสั้น 9:16    แผนที่มี chapters = คลิปยาว 16:9
+  cutpro titles ["<หมวดหรือชื่อแบบ>"]   ดูเทมเพลตข้อความทุกแบบพร้อมภาพ (วิธีใส่ในโปรเจกต์อยู่ใน CLAUDE.md)
   cutpro show "<โปรเจกต์.cutpro.json>" [เริ่ม] [จบ]   ดูภาพของทุกช็อตบนไทม์ไลน์ เหมือนที่จะได้ตอน Export    --count 3 (ภาพต่อช็อต ไล่จากต้นถึงท้าย)
   cutpro check "<โปรเจกต์.cutpro.json>"   ตรวจไฟล์ก่อนส่งให้ผู้ใช้
   cutpro check "<วิดีโอ.mp4>" ["<โปรเจกต์.cutpro.json>"]   ตรวจวิดีโอที่ Export แล้ว ใส่โปรเจกต์ด้วยจะเทียบกับไทม์ไลน์ให้
@@ -452,6 +455,53 @@ async function show(file = target, count = Number(opt.count ?? 1), nameAt = null
   }
 }
 
+// ---------- เทมเพลตข้อความ ----------
+
+async function titles() {
+  const groupOf = (t) => TITLE_GROUPS[t.group];
+  const list = TITLE_TEMPLATES.filter((t) => !target || [t.id, t.group].includes(target) || groupOf(t).includes(target) || t.name.includes(target));
+  if (!list.length) stop(`ไม่มีหมวดหรือแบบชื่อ "${target}" หมวดที่มี: ${Object.values(TITLE_GROUPS).join(', ')}`);
+  if (opt.json) return console.log(JSON.stringify(list));
+
+  // โปรเจกต์ชั่วคราว แบบละคลิปบนพื้นสีกลาง ๆ ให้แอปวาดด้วยตัวเดียวกับ Export
+  const [width, height, each] = [1080, 720, 4];
+  fs.mkdirSync(opt.out, { recursive: true });
+  const [ground, file] = ['titles-ground.png', 'titles.cutpro.json'].map((name) => path.join(opt.out, name));
+  await execFileAsync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', `color=c=0x5d7180:s=${width}x${height}`, '-frames:v', '1', ground]);
+  const effects = { posX: 0, posY: 0, scale: 100, opacity: 100, speed: 1, volume: 100, muted: false };
+  const clip = { startTime: 0, duration: each * list.length, sourceStart: 0, enabled: true, effects };
+  const project = {
+    version: 1,
+    sequence: { name: 'titles', width, height, fps: 30 },
+    tracks: [0, 1].map((order) => ({ id: `v${order + 1}`, name: `V${order + 1}`, type: 'video', order, muted: false, solo: false, locked: false })),
+    clips: [
+      { ...clip, id: 'ground', trackId: 'v1', type: 'image', assetId: 'ground' },
+      ...list.map(({ id, content, rotation = 0 }, i) => ({ ...clip, id, trackId: 'v2', type: 'text', assetId: '', startTime: i * each, duration: each, effects: { ...effects, scale: 150, rotation }, textStyle: { template: id, content } })),
+    ],
+    assets: { ground: { id: 'ground', path: ground, name: 'ground', mediaType: 'image', duration: 5, width, height } },
+  };
+  fs.writeFileSync(file, JSON.stringify(project));
+  const pictures = [];
+  for (let i = 0; i < list.length; i += AT_ONCE) {
+    const times = list.slice(i, i + AT_ONCE).map((_, k) => (i + k + 0.5) * each);
+    const { frames } = await api('/api/project/frames', { path: file, times, height });
+    for (const { jpeg } of frames) {
+      const picture = path.join(opt.out, `${crypto.createHash('md5').update(jpeg).digest('hex').slice(0, 12)}.jpg`);
+      fs.writeFileSync(picture, Buffer.from(jpeg, 'base64'));
+      pictures.push({ file: picture, width, height, label: String(pictures.length + 1) });
+    }
+  }
+  let group;
+  list.forEach((t, i) => {
+    if (t.group !== group) console.log(`${(group = t.group) && i ? '\n' : ''}${groupOf(t)} (${t.group})`);
+    const { animIn, animLoop } = t.style;
+    const moves = [animIn && `เข้าแบบ${MOVES[animIn].label}`, animLoop && LOOPS[animLoop].label, t.rotation && `ใส่ rotation ${t.rotation} ใน effects`].filter(Boolean);
+    console.log(`${i + 1}. ${t.id} · ${t.name} · "${t.content.replace(/\n/g, ' / ')}"${moves.length ? ` · ${moves.join(' · ')}` : ''}`);
+  });
+  console.log('');
+  printSheets(await sheets(pictures, { side: 370 }));
+}
+
 // ---------- ร่างคลิป ----------
 
 const stamp = (text) => crypto.createHash('md5').update(text).digest('hex');
@@ -536,7 +586,7 @@ async function draft() {
   await check(file);
 }
 
-const commands = { find, trip, look, words, draft, show, check };
+const commands = { find, trip, look, words, draft, titles, show, check };
 if (opt.help || !commands[command]) stop(HELP, opt.help ? 0 : 2);
 // บอกแอปเป็นระยะว่าแชตกำลังใช้งานอยู่ งานเบื้องหลังจะได้ไม่แย่งอ่าน NAS · แอปไม่ได้เปิดก็ไม่เป็นไร
 const here = () => void fetch(`${APP}/api/shots/chat`, { method: 'POST', signal: AbortSignal.timeout(2000) }).catch(() => {});

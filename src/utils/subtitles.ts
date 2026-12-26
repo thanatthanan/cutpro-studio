@@ -1,7 +1,8 @@
 // ซับไตเติลทั้งไทม์ไลน์จากบทพูด: เรียบเรียงคำ แบ่งบรรทัดให้พอดีจอ หน้าตาเหมือนซับที่ใช้อยู่
 import { DEFAULT_EFFECTS, type ClipEffects, type ClipTransition, type MediaAsset, type SequenceSettings, type TextStyle, type TimelineClip, type Track } from '../types/editor';
 import type { SrtCue } from './srt';
-import { cssFontFamily, resolveTextStyle } from './textStyle';
+import { layoutTitle, resolveTitle, weightOf } from '../../shared/titleScene.mjs';
+import { cssFont, measureTitle } from './titlePaint';
 import { uid } from './timecode';
 import { DIGITS, endOf, isLibraryFile, joinWords, PAUSE, splitLines, textWidth, TRAILING, type SpokenItem } from './transcript';
 
@@ -105,18 +106,17 @@ export function buildCues(items: SpokenItem[], sequence: Pick<SequenceSettings, 
   });
 }
 
-/** ความกว้างที่ข้อความใช้ได้ก่อนขึ้นบรรทัดใหม่ (กรอบกว้างสุด 88% ของจอ ดู ProgramMonitor) เผื่อช่องว่างในบรรทัดไว้เล็กน้อย */
+/** ความกว้างที่ข้อความใช้ได้ก่อนขึ้นบรรทัดใหม่: ทั้งกรอบไม่เกิน 88% ของจอ เผื่อช่องว่างในบรรทัดไว้เล็กน้อย */
 function boxWidth({ width }: Pick<SequenceSettings, 'width'>, { textStyle, effects }: SubtitleLook): number {
-  const t = resolveTextStyle(textStyle);
-  const edge = (t.bgEnabled || t.boxBorderEnabled ? t.bgPadding : 0) + (t.boxBorderEnabled ? t.boxBorderWidth : 0);
-  return (width * 0.88 * 0.96) / ((effects.scale ?? 100) / 100) - edge * 2;
+  const { size, lines } = layoutTitle({ ...textStyle, content: 'ก' }, measureTitle, { width, height: width });
+  return (width * 0.88 * 0.96) / ((effects.scale ?? 100) / 100) - (size.w - lines[0].w);
 }
 
 /** วัดความกว้างข้อความด้วยฟอนต์จริงของซับ */
 export function measurer({ textStyle }: SubtitleLook): (text: string) => number {
-  const t = resolveTextStyle(textStyle);
+  const t = resolveTitle(textStyle);
   const context = document.createElement('canvas').getContext('2d')!;
-  context.font = `${t.italic ? 'italic ' : ''}${t.fontWeight} ${t.fontSize}px ${cssFontFamily(t.fontFamily)}`;
+  context.font = cssFont({ family: t.fontFamily, weight: weightOf(t.fontWeight), italic: t.italic, size: t.fontSize });
   return (text) => context.measureText(text).width + textWidth(text) * t.letterSpacing;
 }
 

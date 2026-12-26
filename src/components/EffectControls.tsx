@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -24,7 +24,6 @@ import {
   DEFAULT_TEXT_STYLE,
   KeyframeProperty,
   TextStyle,
-  TextStylePreset,
   TimelineClip,
   TransitionType,
 } from '../types/editor';
@@ -34,10 +33,9 @@ import {
   removeKeyframeNear,
   upsertKeyframe,
 } from '../utils/clipEvaluation';
-import { BUILTIN_TEXT_PRESETS, TEXT_STYLE_EXTRA_DEFAULTS } from '../utils/textStyle';
+import type { Frame } from '../../shared/titleScene.mjs';
+import { saveTextPreset } from '../utils/textPresets';
 import { TextStyleEditor } from './TextStyleEditor';
-
-const TEXT_PRESETS_KEY = 'cutpro_text_presets_v1';
 
 const TRANSITION_OPTIONS: Array<{ value: TransitionType; label: string }> = [
   { value: 'none', label: 'ไม่มี (None)' },
@@ -49,6 +47,8 @@ const TRANSITION_OPTIONS: Array<{ value: TransitionType; label: string }> = [
 ];
 
 interface EffectControlsProps {
+  /** ขนาดของโปรเจกต์ */
+  frame: Frame;
   clip: TimelineClip | null;
   selectedCount: number;
   playhead: number;
@@ -75,9 +75,12 @@ interface EffectControlsProps {
   /** ซับบรรทัดอื่นบนแทร็กเดียวกับข้อความที่เลือก */
   otherSubtitles: TimelineClip[];
   onMatchSubtitles: (modelId: string, subtitleIds: string[]) => void;
+  /** เปิดแท็บข้อความเพื่อเลือกแบบ */
+  onOpenTitles: () => void;
 }
 
 export const EffectControls: React.FC<EffectControlsProps> = ({
+  frame,
   clip,
   selectedCount,
   playhead,
@@ -98,6 +101,7 @@ export const EffectControls: React.FC<EffectControlsProps> = ({
   linkedAudioClip,
   otherSubtitles,
   onMatchSubtitles,
+  onOpenTitles,
 }) => {
   const [open, setOpen] = useState({
     motion: true,
@@ -108,21 +112,6 @@ export const EffectControls: React.FC<EffectControlsProps> = ({
     text: true,
     audio: true,
   });
-
-  const [customPresets, setCustomPresets] = useState<TextStylePreset[]>(() => {
-    try {
-      const raw = localStorage.getItem(TEXT_PRESETS_KEY);
-      return raw ? JSON.parse(raw) : [];
-    } catch {
-      return [];
-    }
-  });
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(TEXT_PRESETS_KEY, JSON.stringify(customPresets));
-    } catch {}
-  }, [customPresets]);
 
   // SliderRow ต้องมี identity คงที่ — ถ้าสร้างใหม่ทุก render แถบเลื่อนจะถูก remount ระหว่างลาก ทำให้ลากต่อเนื่องไม่ได้
   type SliderRowProps = {
@@ -228,24 +217,10 @@ export const EffectControls: React.FC<EffectControlsProps> = ({
   };
 
   const saveCurrentTextPreset = () => {
-    const name = window.prompt('ตั้งชื่อ Text Style Preset:');
-    if (!name || !name.trim()) return;
-    const preset: TextStylePreset = {
-      id: `custom_${Date.now()}`,
-      name: name.trim(),
-      posX: Math.round(clip.effects.posX),
-      posY: Math.round(clip.effects.posY),
-      textStyle: { ...txt, content: '' },
-    };
-    setCustomPresets((prev) => [...prev, preset]);
-  };
-
-  const applyTextPreset = (preset: TextStylePreset) => {
-    onCaptureHistory?.();
-    onUpdateEffects(clip.id, { posX: preset.posX, posY: preset.posY });
-    // ค่าที่ Preset ไม่ได้ระบุ → กลับเป็นค่าเริ่มต้น (ไม่ค้างจากสไตล์เดิม)
-    const { content: _ignored, ...presetStyle } = preset.textStyle;
-    onUpdateText(clip.id, { ...TEXT_STYLE_EXTRA_DEFAULTS, ...presetStyle });
+    const name = window.prompt('ตั้งชื่อแบบข้อความนี้ (จะอยู่ในแท็บข้อความ หมวด "ของฉัน")')?.trim();
+    if (!name) return;
+    const { fromTemplate: _from, ...style } = txt;
+    saveTextPreset({ name, posX: Math.round(clip.effects.posX), posY: Math.round(clip.effects.posY), textStyle: { ...style, content: '' } });
   };
 
   sliderRenderRef.current = ({ label, value, min, max, step = 1, onChange, kfProp }: SliderRowProps) => {
@@ -325,7 +300,6 @@ export const EffectControls: React.FC<EffectControlsProps> = ({
   };
 
   const toggle = (key: keyof typeof open) => setOpen((p) => ({ ...p, [key]: !p[key] }));
-  const allPresets = [...BUILTIN_TEXT_PRESETS, ...customPresets];
 
   return (
     <div className="panel-body">
@@ -402,7 +376,7 @@ export const EffectControls: React.FC<EffectControlsProps> = ({
           <div className="fx-section-header" onClick={() => toggle('text')}>
             <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
               {open.text ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-              Text & Style Presets
+              Text & Style
             </span>
             <button
               className="btn"
@@ -411,10 +385,10 @@ export const EffectControls: React.FC<EffectControlsProps> = ({
                 e.stopPropagation();
                 saveCurrentTextPreset();
               }}
-              title="บันทึกสไตล์ข้อความปัจจุบันเป็น Preset ไว้ใช้ซ้ำ"
+              title="เก็บหน้าตาและตำแหน่งของข้อความนี้ไว้ใช้ซ้ำ อยู่ในแท็บข้อความ หมวด &quot;ของฉัน&quot;"
             >
               <BookmarkPlus size={11} />
-              บันทึก Preset
+              บันทึกแบบนี้
             </button>
           </div>
           {open.text && (
@@ -427,9 +401,8 @@ export const EffectControls: React.FC<EffectControlsProps> = ({
               <TextStyleEditor
                 clipId={clip.id}
                 txt={txt}
-                presets={allPresets}
-                onApplyPreset={applyTextPreset}
-                onDeletePreset={(id) => setCustomPresets((prev) => prev.filter((x) => x.id !== id))}
+                frame={frame}
+                onOpenTitles={onOpenTitles}
                 onUpdateText={onUpdateText}
                 onCaptureHistory={onCaptureHistory}
                 SliderRow={SliderRow}

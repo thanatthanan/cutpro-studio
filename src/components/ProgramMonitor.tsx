@@ -1,6 +1,8 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { SAFE_ZONE_PRESETS, getSafeZonePreset, safeZoneFractions } from '../utils/safeZone';
-import { StyledText, cssFontFamily, resolveTextStyle, textBoxCss } from '../utils/textStyle';
+import { cssFontFamily } from '../utils/textStyle';
+import { resolveTitle, weightOf } from '../../shared/titleScene.mjs';
+import { TitleView } from './TitleView';
 import {
   Play,
   Pause,
@@ -56,6 +58,12 @@ interface ProgramMonitorProps {
   onCaptureHistory: () => void;
   onSetClipTransformAbsolute?: (clipId: string, patch: Partial<ClipEffects>) => void;
 }
+
+/** สีเข้มจนอ่านไม่ออกบนพื้นมืด */
+const isDark = (hex: string) => {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) || 0);
+  return r * 0.3 + g * 0.59 + b * 0.11 < 110;
+};
 
 /** โหลดช็อตถัดไปไว้ก่อนถึงคิวกี่วินาที: ฟุตเทจ 3K จาก NAS ใช้ 0.5–2 วิ กว่าภาพแรกจะขึ้น */
 const AHEAD_SECONDS = 6;
@@ -653,112 +661,109 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
 
             if (clip.type === 'text') {
               const txt = clip.textStyle;
-              const rts = resolveTextStyle(txt);
               const isEditingThis = editingTextClipId === clip.id && !isPlaying;
-              const fontSizePx = Math.max(10, (txt?.fontSize || 64) * scaleFactorY);
-              const lines = (isEditingThis ? editingDraft : txt?.content || 'Title').split('\n');
+              const { fontSize, fontFamily, fontWeight, color, bgEnabled, bgColor, italic, align } = resolveTitle(txt, sequence);
+              // พิมพ์ในช่องธรรมดา หน้าตาจริงขึ้นตอนพิมพ์เสร็จ ตัวใหญ่มากย่อลงให้เห็นทั้งประโยค
+              const fontSizePx = Math.max(10, Math.min(fontSize * scaleFactorY, Math.min(stageSize.w, stageSize.h) * 0.1));
+              const darkInk = !bgEnabled && isDark(color);
+              const lines = editingDraft.split('\n');
               const longestLineLen = lines.reduce((m, l) => Math.max(m, l.length), 6);
               return (
-                <React.Fragment key={clip.id}>
-                  <div
-                    style={{
-                      position: 'absolute',
-                      inset: 0,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      pointerEvents: 'none',
-                      zIndex: isEditingThis ? 70 : zIdx + 1,
-                      opacity,
-                      transform,
-                    }}
-                  >
-                    {isEditingThis ? (
-                      <textarea
-                        ref={textEditRef}
-                        autoFocus
-                        value={editingDraft}
-                        rows={Math.max(1, lines.length)}
-                        onMouseDown={(e) => e.stopPropagation()}
-                        onClick={(e) => e.stopPropagation()}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setEditingDraft(val);
-                          onUpdateClipText(clip.id, { content: val });
-                        }}
-                        onKeyDown={(e) => {
-                          e.stopPropagation();
-                          if (e.key === 'Escape' || ((e.metaKey || e.ctrlKey) && e.key === 'Enter')) {
-                            e.preventDefault();
-                            setEditingTextClipId(null);
-                          }
-                        }}
-                        onBlur={() => setEditingTextClipId(null)}
-                        style={{
-                          fontSize: fontSizePx,
-                          color: rts.color,
-                          fontWeight: rts.fontWeight,
-                          fontFamily: cssFontFamily(rts.fontFamily),
-                          fontStyle: rts.italic ? 'italic' : 'normal',
-                          letterSpacing: rts.letterSpacing * scaleFactorY,
-                          background: txt?.bgEnabled
-                            ? `${txt.bgColor || '#000000'}c8`
-                            : 'rgba(0, 0, 0, 0.35)',
-                          padding: txt?.bgEnabled
-                            ? `${6 * scaleFactorY}px ${16 * scaleFactorX}px`
-                            : `${4 * scaleFactorY}px ${10 * scaleFactorX}px`,
-                          borderRadius: 4,
-                          textShadow: '0 2px 6px rgba(0,0,0,0.85)',
-                          textAlign: rts.align,
-                          lineHeight: rts.lineHeight,
-                          pointerEvents: 'auto',
-                          outline: '2px solid #38bdf8',
-                          outlineOffset: 3,
-                          border: 'none',
-                          resize: 'none',
-                          overflow: 'hidden',
-                          width: Math.min(stageSize.w * 0.92, Math.max(140, longestLineLen * fontSizePx * 0.65 + 48)),
-                          minWidth: 120,
-                        }}
-                      />
-                    ) : (
-                      <div
-                        onMouseDown={(e) => startDragVisualClip(e, clip)}
-                        onDoubleClick={(e) => {
-                          e.stopPropagation();
-                          onSelectClip(clip.id);
-                          onCaptureHistory();
-                          setEditingDraft(txt?.content || '');
-                          setEditingTextClipId(clip.id);
-                          window.setTimeout(() => {
-                            textEditRef.current?.focus();
-                            textEditRef.current?.select();
-                          }, 0);
-                        }}
-                        title="คลิกและลากเพื่อย้ายตำแหน่ง · ดับเบิ้ลคลิกเพื่อแก้ไขข้อความ"
-                        data-safe-text={clip.id}
-                        style={{
-                          ...textBoxCss(rts, scaleFactorY),
-                          // Export จำกัดความกว้างที่ตัวอักษร แล้วบวกขอบกล่องข้างนอก บรรทัดจึงตัดที่เดียวกัน
-                          maxWidth: '88%',
-                          boxSizing: 'content-box',
-                          pointerEvents: 'auto',
-                          cursor: 'move',
-                          outline: unsafeTextIds.includes(clip.id)
-                            ? `1.5px ${isSelected ? 'dashed' : 'solid'} rgba(239, 68, 68, 0.95)`
-                            : isSelected
-                              ? '1.5px dashed var(--accent)'
-                              : 'none',
-                          outlineOffset: 4,
-                        }}
-                      >
-                        <StyledText style={rts} scale={scaleFactorY} text={txt?.content || 'Title'} />
-                      </div>
-                    )}
-                  </div>
-                  {dipLayer}
-                {cmSvg}
-                </React.Fragment>
+                <div
+                  key={clip.id}
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    pointerEvents: 'none',
+                    zIndex: isEditingThis ? 70 : zIdx + 1,
+                    opacity,
+                    transform,
+                  }}
+                >
+                  {isEditingThis ? (
+                    <textarea
+                      ref={textEditRef}
+                      autoFocus
+                      value={editingDraft}
+                      rows={lines.length}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setEditingDraft(val);
+                        onUpdateClipText(clip.id, { content: val });
+                      }}
+                      onKeyDown={(e) => {
+                        e.stopPropagation();
+                        if (e.key === 'Escape' || ((e.metaKey || e.ctrlKey) && e.key === 'Enter')) {
+                          e.preventDefault();
+                          setEditingTextClipId(null);
+                        }
+                      }}
+                      onBlur={() => setEditingTextClipId(null)}
+                      style={{
+                        fontSize: fontSizePx,
+                        color,
+                        fontWeight: weightOf(fontWeight),
+                        fontFamily: cssFontFamily(fontFamily),
+                        fontStyle: italic ? 'italic' : 'normal',
+                        background: bgEnabled ? `${bgColor}c8` : darkInk ? 'rgba(255, 255, 255, 0.8)' : 'rgba(0, 0, 0, 0.35)',
+                        padding: '0.15em 0.5em',
+                        borderRadius: 4,
+                        textShadow: darkInk ? 'none' : '0 2px 6px rgba(0,0,0,0.85)',
+                        textAlign: align,
+                        lineHeight: 1.35,
+                        pointerEvents: 'auto',
+                        outline: '2px solid #38bdf8',
+                        outlineOffset: 3,
+                        border: 'none',
+                        resize: 'none',
+                        overflow: 'hidden',
+                        width: Math.min(stageSize.w * 0.92, Math.max(140, longestLineLen * fontSizePx * 0.65 + 48)),
+                        minWidth: 120,
+                      }}
+                    />
+                  ) : (
+                    <TitleView
+                      text={txt}
+                      frame={sequence}
+                      scale={scaleFactorY}
+                      zoom={ef.scale / 100}
+                      time={localElapsed}
+                      duration={clip.duration}
+                      tint={trFx.dipColor ? { color: trFx.dipColor, amount: trFx.dipAmount } : undefined}
+                      clipId={clip.id}
+                      staging={isSelected && !isPlaying && !watchOnly}
+                      onMouseDown={(e) => startDragVisualClip(e, clip)}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        onSelectClip(clip.id);
+                        onCaptureHistory();
+                        setEditingDraft(txt?.content || '');
+                        setEditingTextClipId(clip.id);
+                        window.setTimeout(() => {
+                          textEditRef.current?.focus();
+                          textEditRef.current?.select();
+                        }, 0);
+                      }}
+                      title="คลิกและลากเพื่อย้ายตำแหน่ง · ดับเบิ้ลคลิกเพื่อแก้ไขข้อความ"
+                      data-safe-text={clip.id}
+                      style={{
+                        pointerEvents: 'auto',
+                        cursor: 'move',
+                        outline: unsafeTextIds.includes(clip.id)
+                          ? `1.5px ${isSelected ? 'dashed' : 'solid'} rgba(239, 68, 68, 0.95)`
+                          : isSelected
+                            ? '1.5px dashed var(--accent)'
+                            : 'none',
+                        outlineOffset: 4,
+                      }}
+                    />
+                  )}
+                </div>
               );
             }
 

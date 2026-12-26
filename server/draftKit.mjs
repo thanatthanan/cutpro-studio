@@ -6,7 +6,6 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { inParallel } from './parallel.mjs';
-import { measureTitles, titleStyle } from './titleStyle.mjs';
 
 export const FPS = 30;
 const EFFECTS = {
@@ -130,8 +129,8 @@ export function newTimeline() {
   };
 }
 
-/** importMedia, shots, shorts, music = ของแอปตัวที่เปิดอยู่ · renderer = โปรแกรมวาดข้อความ */
-export function createKit({ importMedia, shots, shorts, music, renderer }) {
+/** importMedia, shots, shorts, music = ของแอปตัวที่เปิดอยู่ · titles = ตัววัดข้อความ (titles.mjs) */
+export function createKit({ importMedia, shots, shorts, music, titles }) {
   async function locate(name) {
     if (name.startsWith('/')) {
       if (!fs.existsSync(name)) throw new Error(`ไม่พบไฟล์ ${name}`);
@@ -185,13 +184,13 @@ export function createKit({ importMedia, shots, shorts, music, renderer }) {
 
     /** ย่อข้อความที่กว้างเกินช่องของมัน (fit) จนพอดี แต่ไม่เล็กกว่า least · จดความกว้างจริงไว้ที่ width และ wrapped = ยังต้องตัดบรรทัด */
     async shrink(texts, { width, height }) {
-      const styles = () => texts.map((t) => titleStyle({ textStyle: { ...INK, ...t.ink, content: t.content, fontSize: t.size, strokeWidth: t.stroke } }, { width, height }));
+      const clips = () => texts.map((t) => ({ textStyle: { ...INK, ...t.ink, content: t.content, fontSize: t.size, strokeWidth: t.stroke } }));
       for (let round = 0; round < 10 && texts.length; round++) {
-        const sizes = await measureTitles(renderer, styles(), width, height);
+        const sizes = await titles.measure(clips(), { width, height });
         let done = true;
         texts.forEach((t, i) => {
           t.width = sizes[i].right - sizes[i].left;
-          t.wrapped = sizes[i].lines.length > lineCount(t.content);
+          t.wrapped = sizes[i].wrapped;
           if ((t.width <= t.fit && !t.wrapped) || t.size <= t.least) return;
           t.size = Math.max(t.least, Math.floor(t.size * Math.min(0.97, t.wrapped ? 0.88 : t.fit / t.width)));
           done = false;

@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Folder, Sliders, HardDrive, RefreshCw, PanelRight, LayoutTemplate, Film, ScanSearch, ScrollText } from 'lucide-react';
+import { Folder, Sliders, HardDrive, RefreshCw, PanelRight, LayoutTemplate, Film, ScanSearch, ScrollText, Type } from 'lucide-react';
 
 type LayoutPreset = 'classic' | 'vertical-right';
 import { useEditorStore } from './store/useEditorStore';
 import { TopMenuBar } from './components/TopMenuBar';
 import { ProjectBin } from './components/ProjectBin';
 import { EffectControls } from './components/EffectControls';
+import { TitleGallery } from './components/TitleGallery';
 import { NasAssetsLibrary, NasAssetItem } from './components/NasAssetsLibrary';
 import { ProgramMonitor } from './components/ProgramMonitor';
 import { SlipPreview } from './components/SlipPreview';
@@ -40,6 +41,7 @@ import { slipBy, slipGroup, slipRoom } from './utils/slip';
 import { tracksUp } from './utils/tracks';
 import { placeShots, replaceShot, restoreClips, type Placement } from './utils/shots';
 import { uid } from './utils/timecode';
+import { dressClips } from './utils/titles';
 import { request } from './utils/useTranscripts';
 import { applyFillCrop, isLowResCrop } from './utils/autoCrop';
 import { ClipEffects, MediaAsset, ProjectData, TimelineClip } from './types/editor';
@@ -48,7 +50,7 @@ const ACTIVE_EXPORT_KEY = 'cutpro_active_export_v1';
 
 export default function App() {
   const store = useEditorStore();
-  const [leftTab, setLeftTab] = useState<'project' | 'effects' | 'nas' | 'source' | 'speech' | 'shots'>('project');
+  const [leftTab, setLeftTab] = useState<'project' | 'titles' | 'effects' | 'nas' | 'source' | 'speech' | 'shots'>('project');
   const [shotMode, setShotMode] = useState<ShotMode>('search');
   const [sourceAssetId, setSourceAssetId] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
@@ -632,6 +634,12 @@ export default function App() {
       : linkedPairPrimary;
   const effectiveSelectedCount = linkedPairPrimary ? 1 : store.selectedClipIds.length;
   const selectedShot = selectedClip?.type === 'video' ? selectedClip : null;
+  const selectedTitles = store.clips.filter((c) => c.type === 'text' && store.selectedClipIds.includes(c.id));
+  // ซับบรรทัดอื่นบนแทร็กเดียวกับข้อความที่เลือก
+  const otherSubtitles =
+    selectedClip?.type === 'text' && (leftTab === 'titles' || leftTab === 'effects')
+      ? existingSubtitles(store.clips, store.sequence).filter((c) => c.trackId === selectedClip.trackId && c.id !== selectedClip.id)
+      : [];
 
   const chooseSlipTool = () => {
     store.setTool('slip');
@@ -1317,7 +1325,7 @@ export default function App() {
         chooseSlipTool();
       } else if (key === 't') {
         store.addTextClip(store.playhead);
-        setLeftTab('effects');
+        setLeftTab('titles');
       } else if (key === 's') {
         store.setSnapEnabled((v) => {
           store.showToast(!v ? 'Snap: ON (S)' : 'Snap: OFF (S)');
@@ -1516,7 +1524,7 @@ export default function App() {
         onImportLocal={handleImportLocal}
         onAddText={() => {
           store.addTextClip(store.playhead);
-          setLeftTab('effects');
+          setLeftTab('titles');
         }}
         onPriceTag={() => setShowPriceTag(true)}
         onUndo={store.undo}
@@ -1591,6 +1599,14 @@ export default function App() {
               >
                 <Film size={13} />
                 Source
+              </button>
+              <button
+                className={`panel-tab ${leftTab === 'titles' ? 'active' : ''}`}
+                onClick={() => setLeftTab('titles')}
+                title="ข้อความ — เลือกแบบสำเร็จรูป ฟอนต์ไทย กรอบ และลูกเล่น (T = เพิ่มข้อความที่หัวอ่าน)"
+              >
+                <Type size={13} />
+                ข้อความ
               </button>
               <button
                 className={`panel-tab ${leftTab === 'effects' ? 'active' : ''}`}
@@ -1718,8 +1734,27 @@ export default function App() {
               onReplace={replaceShotOnTimeline}
               onMessage={store.showToast}
             />
+          ) : leftTab === 'titles' ? (
+            <TitleGallery
+              frame={store.sequence}
+              selected={selectedTitles}
+              otherSubtitles={otherSubtitles}
+              onAdd={(look, content) => {
+                store.setIsPlaying(false);
+                store.addTextClip(store.playhead, look, content);
+              }}
+              onDress={(look) => {
+                const dressed = dressClips(selectedTitles, look, store.sequence);
+                store.updateClipsBatch((c) => dressed.get(c.id) ?? c, true);
+              }}
+              onUpdateText={store.updateClipText}
+              onCaptureHistory={() => store.pushHistory(store.captureSnapshot())}
+              onMatchSubtitles={store.matchSubtitleLook}
+              onOpenDetails={() => setLeftTab('effects')}
+            />
           ) : (
             <EffectControls
+              frame={store.sequence}
               clip={selectedClip}
               linkedAudioClip={
                 selectedClip && selectedClip.type === 'video' && selectedClip.linkId
@@ -1755,12 +1790,9 @@ export default function App() {
                 lookAt(clip);
                 store.updateClipsBatch(slipBy(selectedSlipGroup, sourceStart - clip.sourceStart));
               }}
-              otherSubtitles={
-                selectedClip?.type === 'text'
-                  ? existingSubtitles(store.clips, store.sequence).filter((c) => c.trackId === selectedClip.trackId && c.id !== selectedClip.id)
-                  : []
-              }
+              otherSubtitles={otherSubtitles}
               onMatchSubtitles={store.matchSubtitleLook}
+              onOpenTitles={() => setLeftTab('titles')}
             />
           )}
         </section>
@@ -1881,7 +1913,7 @@ export default function App() {
         }}
         onAddText={(at) => {
           store.addTextClip(at);
-          setLeftTab('effects');
+          setLeftTab('titles');
         }}
         onDeleteSelected={store.deleteSelected}
         rippleDeleteMode={store.rippleDeleteMode}

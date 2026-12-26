@@ -26,6 +26,8 @@ import { JumpZoomOptions, applyJumpZoom } from '../utils/jumpZoom';
 import type { OverlayItem } from '../utils/priceTag';
 import { SrtCue } from '../utils/srt';
 import { SubtitleLook, lookOf, subtitleTrack, textClip, titleTrack } from '../utils/subtitles';
+import { cutMotion } from '../utils/textStyle';
+import { TitleLook, dressTitles, fillTitles, newest, placeOf, titleName } from '../utils/titles';
 import { tracksUp } from '../utils/tracks';
 import { planProjectInsert } from '../utils/insertProject';
 import { withNewPaths } from '../utils/relink';
@@ -700,6 +702,7 @@ export function useEditorStore() {
           keyframes,
           transitionIn: keepIn ? c.transitionIn : undefined,
           transitionOut: keepOut ? c.transitionOut : undefined,
+          textStyle: cutMotion(c.textStyle, keepIn, keepOut),
           effects: { ...c.effects },
         };
       };
@@ -778,33 +781,36 @@ export function useEditorStore() {
   );
 
   // ลง V3 ถ้าว่างและไม่มีอะไรบัง ไม่อย่างนั้นใช้แทร็กว่างที่สูงกว่า หรือสร้างแทร็กใหม่บนสุด
+  // look = แบบจากแท็บข้อความ · content = ข้อความที่พิมพ์ไว้ ('' = ข้อความตัวอย่างของแบบนั้น)
   const addTextClip = useCallback(
-    (atTime?: number) => {
+    (atTime?: number, look?: TitleLook, content = '') => {
       const startTime = Math.max(0, atTime ?? playhead);
       const duration = 5;
       const free = titleTrack({ clips, tracks, assets }, startTime, startTime + duration);
       const track = free ?? newVideoTracks(tracks, 1)[0];
       pushHistory(captureSnapshot());
       if (!free) setTracks((prev) => [track, ...prev]);
+      const textStyle = look ? dressTitles(look, [content || look.content], sequence)[0] : { ...DEFAULT_TEXT_STYLE };
       const newClip: TimelineClip = {
         id: uid('txt'),
         assetId: '',
         type: 'text',
-        name: 'Title Text',
+        name: titleName(textStyle.content),
         trackId: track.id,
         startTime,
         duration,
         sourceStart: 0,
         sourceDuration: 60,
         enabled: true,
-        effects: { ...DEFAULT_EFFECTS },
-        textStyle: { ...DEFAULT_TEXT_STYLE },
+        effects: { ...DEFAULT_EFFECTS, ...(look && placeOf(look, sequence)) },
+        textStyle,
       };
+      Object.assign(newest, { id: newClip.id, at: performance.now() });
       setClips((prev) => [...prev, newClip]);
       setSelectedClipIds([newClip.id]);
       showToast(`เพิ่มข้อความบนแทร็ก ${track.name} แล้ว${free ? '' : ' (สร้างแทร็กใหม่)'}`);
     },
-    [clips, tracks, assets, captureSnapshot, pushHistory, playhead, setSelectedClipIds, showToast]
+    [clips, tracks, assets, sequence, captureSnapshot, pushHistory, playhead, setSelectedClipIds, showToast]
   );
 
   // วางชุดข้อความ (เช่นป้ายราคา) เป็นกลุ่มเดียวกัน: แต่ละชิ้นอยู่คนละแทร็ก เหนือทุกภาพในช่วงเวลานั้น
@@ -905,6 +911,7 @@ export function useEditorStore() {
           const leftClip: TimelineClip = {
             ...c,
             duration: leftDur,
+            textStyle: cutMotion(c.textStyle, true, false),
           };
           const rightClip: TimelineClip = {
             ...c,
@@ -914,7 +921,7 @@ export function useEditorStore() {
             sourceStart: c.sourceStart + leftDur * speed,
             linkId: rightLinkId,
             effects: { ...c.effects },
-            textStyle: c.textStyle ? { ...c.textStyle } : undefined,
+            textStyle: cutMotion(c.textStyle, false, true),
           };
           nextClips.push(leftClip, rightClip);
         } else {
@@ -1930,7 +1937,7 @@ export function useEditorStore() {
       if (data.clips) {
         setClips(
           ensureLinkedAudioClips(
-            data.clips,
+            fillTitles(data.clips, data.sequence || sequence),
             data.assets || assets,
             data.tracks || tracks
           )
@@ -1956,7 +1963,7 @@ export function useEditorStore() {
     (data: ProjectData, at: number, label: string) => {
       const plan = planProjectInsert(
         { tracks, clips, assets: assetsRef.current },
-        { ...data, clips: ensureLinkedAudioClips(data.clips, data.assets, data.tracks) },
+        { ...data, clips: ensureLinkedAudioClips(fillTitles(data.clips, data.sequence), data.assets, data.tracks) },
         at,
         uid
       );

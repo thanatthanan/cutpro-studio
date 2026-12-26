@@ -7,15 +7,18 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { LOOPS, MOVES, PIECES, resolveTitle, SHAPES } from '../shared/titleScene.mjs';
+import { templateOf } from '../shared/titleTemplates.mjs';
 import { audibleTracks, isHeard, isSong, songName } from './music.mjs';
 import { relinkAssets } from './relink.mjs';
-import { titleStyle } from './titleStyle.mjs';
 
 const execFileAsync = promisify(execFile);
 
 const TRANSITIONS = new Set(['none', 'dissolve', 'fade-black', 'fade-white', 'slide-left', 'slide-right']);
 /** ช่วงที่ Export ยอมรับ ค่าที่เกินถูกปรับให้อยู่ในช่วงโดยไม่บอก */
 const LIMITS = { scale: [10, 400], speed: [0.25, 4], opacity: [0, 100], volume: [0, 200] };
+/** ช่องของข้อความที่ต้องเป็นชื่อที่แอปรู้จัก ชื่ออื่นถูกข้ามไปเฉย ๆ */
+const NAMED = { boxShape: SHAPES, animIn: MOVES, animInBy: PIECES, animOut: MOVES, animOutBy: PIECES, animLoop: LOOPS };
 const THROWAWAY = /^(\/private)?\/(tmp|var\/folders)\//;
 const LONG = 180; // คลิปที่ยาวตั้งแต่เท่านี้ (วินาที) ใช้ Marker เป็นบทใน YouTube
 const EDGE = 2; // px ที่ภาพขาดได้โดยไม่เห็นเป็นขอบดำ
@@ -186,7 +189,13 @@ export async function checkProject(project, { file = null, uploadDir, roots, fon
     if (c.type === 'text') {
       if (!c.textStyle) say('fix', 'คลิปข้อความไม่มี textStyle', at);
       else if (!String(c.textStyle.content ?? '').trim()) say('fix', 'คลิปข้อความว่าง ถ้าเป็น "" Export จะเขียนคำว่า Title แทน', at, { text: 'คลิปข้อความว่าง ในวิดีโอจะขึ้นคำว่า Title แทน' });
-      const font = c.textStyle?.fontFamily;
+      const { template } = c.textStyle ?? {};
+      if (template && !templateOf(template)) say('fix', `ไม่มีเทมเพลตข้อความชื่อ "${template}" ข้อความจึงได้หน้าตาธรรมดา ดูชื่อที่มีด้วยคำสั่ง cutpro titles`, at);
+      for (const [key, names] of Object.entries(NAMED)) {
+        const name = c.textStyle?.[key];
+        if (name && !names[name]) say('fix', `ไม่มี ${key} ชื่อ "${name}" จึงไม่ทำงาน ใช้ได้: ${Object.keys(names).join(', ')}`, at);
+      }
+      const font = c.textStyle && resolveTitle(c.textStyle).fontFamily;
       if (font && fonts && !fonts.has(font)) say('fix', `ไม่มีฟอนต์ "${font}" ในเครื่อง ข้อความจะกลายเป็นฟอนต์ของระบบ`, at);
     } else if (!asset) {
       say('fix', 'assetId ไม่มีอยู่ใน assets คลิปจึงว่าง', at, { text: 'คลิปนี้หาไฟล์ของตัวเองไม่เจอ ในวิดีโอจะว่าง' });
@@ -202,7 +211,7 @@ export async function checkProject(project, { file = null, uploadDir, roots, fon
     }
     for (const [key, list] of Object.entries(c.keyframes ?? {})) {
       if (!Array.isArray(list) || !list.every((k) => isNumber(k?.time) && isNumber(k?.value))) say('fix', `keyframes.${key} ต้องเป็นรายการของ { time, value }`, at);
-      else if (list.length > 1 && ['posX', 'posY', 'scale'].includes(key)) say('fix', `ภาพขยับตาม keyframes.${key} เฉพาะในจอพรีวิว Export ยังไม่ขยับตาม`, at, { text: 'ภาพที่ซูมหรือเลื่อนด้วย keyframe ขยับเฉพาะในจอพรีวิว ในวิดีโอจะอยู่นิ่ง' });
+      else if (c.type !== 'text' && list.length > 1 && ['posX', 'posY', 'scale'].includes(key)) say('fix', `ภาพขยับตาม keyframes.${key} เฉพาะในจอพรีวิว Export ยังไม่ขยับตาม`, at, { text: 'ภาพที่ซูมหรือเลื่อนด้วย keyframe ขยับเฉพาะในจอพรีวิว ในวิดีโอจะอยู่นิ่ง' });
     }
     if (isNumber(W) && c.effects && c.type === 'text' && (Math.abs(c.effects.posX || 0) > W / 2 || Math.abs(c.effects.posY || 0) > H / 2)) {
       say('fix', 'กึ่งกลางของข้อความอยู่นอกจอ (posX และ posY นับจากกลางจอ)', at);
@@ -316,14 +325,13 @@ export async function checkProject(project, { file = null, uploadDir, roots, fon
 
   // ---------- ข้อความ ----------
   const texts = shown.filter((c) => c.type === 'text' && String(c.textStyle?.content ?? '').trim());
-  const measured = (texts.length && measure && isNumber(W) && isNumber(H) && (await measure(texts.map((c) => titleStyle(c, { width: W, height: H })), W, H).catch(() => null))) || [];
-  measured.forEach(({ lines, hidden, left, right, top, bottom }, i) => {
+  const measured = (texts.length && measure && isNumber(W) && isNumber(H) && (await measure(texts, { width: W, height: H }).catch(() => null))) || [];
+  measured.forEach(({ lines, wrapped, left, right, top, bottom }, i) => {
     const c = texts[i];
     const cut = [['ซ้าย', -left], ['ขวา', right - W], ['บน', -top], ['ล่าง', bottom - H]].reduce((a, b) => (b[1] > a[1] ? b : a));
     // ขอบของอีโมจิที่วัดได้กว้างกว่าที่เห็นเล็กน้อย
     if (cut[1] > EDGE + (c.textStyle.fontSize ?? 64) / 10) say('fix', 'ตัวอักษรหลุดขอบจอ', label(c, `เลยขอบ${cut[0]} ${Math.round(cut[1])} px`));
-    if (hidden) say('fix', 'ข้อความยาวเกินจอ บรรทัดท้ายจะไม่ขึ้น', label(c));
-    else if (lines.length > c.textStyle.content.split('\n').length) say('look', 'ข้อความยาวเกินบรรทัด แอปตัดให้เองตรงเครื่องหมาย /', { ...label(c), text: `${trackOf.get(c.trackId).name} ที่ ${seconds(c.startTime)} วิ ${lines.join(' / ')}` });
+    if (wrapped) say('look', 'ข้อความยาวเกินบรรทัด แอปตัดให้เองตรงเครื่องหมาย /', { ...label(c), text: `${trackOf.get(c.trackId).name} ที่ ${seconds(c.startTime)} วิ ${lines.join(' / ')}` });
   });
 
   // ---------- เพลง ----------

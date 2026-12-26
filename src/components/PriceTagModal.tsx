@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Tag, X } from 'lucide-react';
 import { SequenceSettings } from '../types/editor';
-import { StyledText, resolveTextStyle, textBoxCss } from '../utils/textStyle';
+import { TitleView } from './TitleView';
 import { getSafeZonePreset, safeZoneFractions } from '../utils/safeZone';
 import {
   OverlayItem,
@@ -173,27 +173,22 @@ export const PriceTagModal: React.FC<PriceTagModalProps> = ({ sequence, playhead
                   <div style={{ position: 'absolute', right: 0, top: `${f.top * 100}%`, bottom: `${f.bottom * 100}%`, width: `${f.right * 100}%`, background: 'rgba(239,68,68,0.1)' }} />
                 </>
               )}
-              {items.map((it) => {
-                const rts = resolveTextStyle(it.textStyle);
-                return (
-                  <div
-                    key={it.key}
-                    style={{
-                      position: 'absolute',
-                      inset: 0,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      transform: `translate(${it.posX * s}px, ${it.posY * s}px)`,
-                      pointerEvents: 'none',
-                    }}
-                  >
-                    <div style={{ ...textBoxCss(rts, s), maxWidth: '88%' }}>
-                      <StyledText style={rts} scale={s} text={it.textStyle.content} />
-                    </div>
-                  </div>
-                );
-              })}
+              {items.map((it) => (
+                <div
+                  key={it.key}
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    transform: `translate(${it.posX * s}px, ${it.posY * s}px)`,
+                    pointerEvents: 'none',
+                  }}
+                >
+                  <TitleView text={it.textStyle} frame={sequence} scale={s} time={1} duration={2} />
+                </div>
+              ))}
             </div>
             <div style={{ fontSize: 10, color: '#777', marginTop: 4, textAlign: 'center' }}>
               พรีวิว {sequence.width}×{sequence.height}

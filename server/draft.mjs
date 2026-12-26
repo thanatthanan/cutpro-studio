@@ -86,7 +86,7 @@ const UNDER_LOUD = { clear: 6, range: [0.12, 0.28] };
 const SUBSCRIBE = { seconds: 4, posY: 200, volume: 60 };
 const BESIDE_BUTTON = { main: 578, small: 270 }; // ข้อความของช็อตที่ปุ่มติดตามขึ้น หลบไปใต้และเหนือปุ่ม
 
-/** app = { importMedia, shots, shorts, music, transcripts, renderer } ของแอปตัวที่เปิดอยู่ */
+/** app = { importMedia, shots, shorts, music, transcripts, titles } ของแอปตัวที่เปิดอยู่ */
 export function createDraft(app) {
   const { shorts, transcripts } = app;
   const kit = createKit(app);

@@ -2205,6 +2205,196 @@ button:disabled {
   color: var(--text-muted);
 }
 
+/* ข้อความ */
+.title-gallery {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.title-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: #1c1c1c;
+}
+.title-bar > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.title-bar b {
+  flex: 1;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.title-bar textarea {
+  width: 100%;
+  padding: 6px 8px;
+  font-size: 13px;
+  line-height: 1.45;
+  resize: vertical;
+}
+.title-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+  align-content: start;
+  gap: 8px;
+  padding: 8px;
+}
+.title-card {
+  position: relative;
+}
+.title-card > button:first-child {
+  display: block;
+  width: 100%;
+  padding: 0;
+  font-size: 11px;
+  line-height: 1.3;
+  color: #ccc;
+}
+.title-card span {
+  position: relative;
+  display: block;
+  margin-bottom: 4px;
+  border-radius: 5px;
+  overflow: hidden;
+  background: linear-gradient(155deg, #6d8596, #36424e);
+}
+.title-card span.dark {
+  background: linear-gradient(155deg, #2a2540, #0e0d16);
+}
+.title-card:hover span,
+.title-card button:focus-visible span {
+  box-shadow: 0 0 0 2px var(--accent-hover);
+}
+.title-card.active span {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.title-card.active > button:first-child {
+  color: #fff;
+}
+.title-card canvas,
+.text-shapes canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 400 / 220;
+}
+.title-card small {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+.title-card .btn-icon {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 20px;
+  height: 20px;
+  background: rgba(0, 0, 0, 0.55);
+}
+.text-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.text-fields {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.text-swatch {
+  width: 26px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  background: none;
+  flex-shrink: 0;
+}
+.text-toggle {
+  width: 24px;
+  height: 22px;
+}
+.text-note {
+  font-size: 11px;
+  color: var(--warning);
+}
+.text-section {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 6px;
+}
+.text-section > div:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.text-section > div:first-child > button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #ddd;
+}
+.text-section > div + div {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  padding-top: 6px;
+}
+.text-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.text-line > div {
+  flex: 1;
+  min-width: 0;
+}
+.text-line span[title] {
+  display: block;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.text-motion {
+  display: grid;
+  grid-template-columns: 72px 1fr 1fr;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.text-motion select {
+  min-width: 0;
+  padding: 3px 4px;
+  font-size: 11.5px;
+}
+.text-shapes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(62px, 1fr));
+  gap: 4px;
+}
+.text-shapes button {
+  padding: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  background: #2c343d;
+}
+.text-shapes button:hover {
+  background: #3a4550;
+}
+.text-shapes button.active {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
 /* บทพูด */
 .speech {
   display: flex;

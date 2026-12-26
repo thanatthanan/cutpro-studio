@@ -1,6 +1,7 @@
 // ตัดช่วงเงียบอัตโนมัติ — คำนวณช่วงเวลาบนไทม์ไลน์ที่เงียบ แล้วตัดออกแบบ Ripple ทุกแทร็กที่เลือก
 import { ClipKeyframes, Keyframe, Marker, TimelineClip } from '../types/editor';
 import { evaluateKeyframeTrack } from './clipEvaluation';
+import { cutMotion } from './textStyle';
 import { uid } from './timecode';
 
 export type Range = [number, number];
@@ -205,7 +206,7 @@ export function removeTimeRanges(
           fadeIn: first ? c.effects.fadeIn : 0,
           fadeOut: last ? c.effects.fadeOut : 0,
         },
-        textStyle: c.textStyle ? { ...c.textStyle } : undefined,
+        textStyle: cutMotion(c.textStyle, first, last),
         transitionIn: first ? c.transitionIn : undefined,
         transitionOut: last ? c.transitionOut : undefined,
         keyframes,
