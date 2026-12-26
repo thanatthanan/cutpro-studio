@@ -33,7 +33,9 @@ func cssWeight(_ font: CTFont) -> Int {
         return Int(os2[4]) << 8 | Int(os2[5])
     }
     let w = ((CTFontCopyTraits(font) as NSDictionary)[kCTFontWeightTrait] as? NSNumber)?.doubleValue ?? 0
-    return [(-0.8, 100), (-0.6, 200), (-0.4, 300), (0, 400), (0.23, 500), (0.3, 600), (0.4, 700), (0.56, 800), (0.62, 900)].min { abs($0.0 - w) < abs($1.0 - w) }!.1
+    let steps = [-1, -0.8, -0.6, -0.4, 0, 0.23, 0.3, 0.4, 0.56, 0.62, 1] // น้ำหนัก 0, 100, … 1000 · ค่าที่อยู่ระหว่างขั้นคิดตามสัดส่วน
+    let i = max(1, steps.firstIndex { $0 >= w } ?? 10)
+    return Int((100 * (Double(i) - (steps[i] - w) / (steps[i] - steps[i - 1]))).rounded())
 }
 
 var families: [String: [Style]] = [:]
@@ -162,6 +164,19 @@ func listFonts() -> [Item] {
     }
 }
 
+/// ที่ของตัวอักษรแต่ละตัวเมื่อเขียนติดกันทั้งบรรทัด ตัวที่ฟอนต์ดึงให้ชิดกันจึงอยู่ที่เดิมตอนวาดแยกทีละตัว
+func places(_ line: CTLine, _ count: Int) -> [Double] {
+    var at = (0...count).map { Double(CTLineGetOffsetForStringIndex(line, $0, nil)) }
+    for run in CTLineGetGlyphRuns(line) as! [CTRun] where !CTRunGetStatus(run).contains(.rightToLeft) {
+        let n = CTRunGetGlyphCount(run)
+        var (chars, spots) = ([CFIndex](repeating: 0, count: n), [CGPoint](repeating: .zero, count: n))
+        CTRunGetStringIndices(run, CFRange(), &chars)
+        CTRunGetPositions(run, CFRange(), &spots)
+        for (char, spot) in zip(chars, spots).reversed() { at[char] = Double(spot.x) }
+    }
+    return at
+}
+
 func measure(_ v: Item) -> Item {
     let text = v["text"] as? String ?? ""
     let f = face(v)
@@ -170,7 +185,7 @@ func measure(_ v: Item) -> Item {
     let ink = old ? glyphs(line, italic: false).0.boundingBoxOfPath.applying(CGAffineTransform(scaleX: 1, y: -1)) : CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
     let seen = ink.isNull || ink.isInfinite ? .zero : ink
     return [
-        "at": (0...text.utf16.count).map { Double(CTLineGetOffsetForStringIndex(line, $0, nil)) },
+        "at": places(line, text.utf16.count),
         "ascent": Double(CTFontGetAscent(f.font)), "descent": Double(CTFontGetDescent(f.font)),
         "ink": [seen.minX, -seen.maxY, seen.maxX, -seen.minY].map(Double.init),
     ]

@@ -1,10 +1,11 @@
 // แท็บ "ข้อความ": พิมพ์ข้อความ แล้วเลือกแบบจากภาพตัวอย่างที่เป็นข้อความของตัวเอง
-import React, { useCallback, useDeferredValue, useMemo, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { Plus, Sliders, Trash2 } from 'lucide-react';
 import type { Frame } from '../../shared/titleScene.mjs';
-import { TITLE_GROUPS, TITLE_TEMPLATES } from '../../shared/titleTemplates.mjs';
+import { TITLE_GROUPS, TITLE_TEMPLATES, fontsOf } from '../../shared/titleTemplates.mjs';
 import type { TextStyle, TimelineClip } from '../types/editor';
 import { deleteTextPreset, useTextPresets } from '../utils/textPresets';
+import { fetchSystemFonts } from '../utils/textStyle';
 import { MINE, TitleLook, dressTitles, lookOfPreset, ownText } from '../utils/titles';
 import { TitleThumb } from './TitleView';
 
@@ -27,19 +28,20 @@ interface TitleGalleryProps {
 const ALL = 'all';
 const last = { group: ALL, draft: '' }; // จำไว้ให้ตอนกลับมาที่แท็บนี้
 
-const Card: React.FC<{ look: TitleLook; content: string; frame: Frame; current: boolean; hint: string; onPick: (look: TitleLook) => void }> = React.memo(
-  ({ look, content, frame, current, hint, onPick }) => {
+const Card: React.FC<{ look: TitleLook; content: string; frame: Frame; current: boolean; hint: string; missing: string; onPick: (look: TitleLook) => void }> = React.memo(
+  ({ look, content, frame, current, hint, missing, onPick }) => {
     const [over, setOver] = useState(false);
     const text = useCallback(() => dressTitles(look, [content || look.content], frame)[0], [look, content, frame]);
     const lines = look.style.lines?.length ?? 0;
     return (
       <div className={`title-card ${current ? 'active' : ''}`} onMouseEnter={() => setOver(true)} onMouseLeave={() => setOver(false)}>
-        <button onClick={() => onPick(look)} title={`${hint}: ${look.name}${lines > 1 ? `\nแบบนี้จัดไว้ ${lines} บรรทัด กด Enter ในช่องข้อความเพื่อขึ้นบรรทัดใหม่` : ''}`}>
+        <button onClick={() => onPick(look)} title={`${hint}: ${look.name}\nฟอนต์ ${fontsOf(look.style).join(', ') || 'ของระบบ'}${missing ? ` · เครื่องนี้ยังไม่มี ${missing} จึงได้ตัวอักษรของระบบแทน` : ''}${lines > 1 ? `\nแบบนี้จัดไว้ ${lines} บรรทัด กด Enter ในช่องข้อความเพื่อขึ้นบรรทัดใหม่` : ''}`}>
           <span className={look.style.glowEnabled ? 'dark' : undefined}>
             <TitleThumb text={text} frame={frame} playing={over} />
           </span>
           {look.name}
           {lines > 1 && <small> · {lines} บรรทัด</small>}
+          {missing && <small> · ไม่มีฟอนต์ {missing}</small>}
         </button>
         {look.group === MINE && (
           <button className="btn-icon" onClick={() => deleteTextPreset(look.id)} title="ลบแบบที่บันทึกไว้นี้">
@@ -73,6 +75,10 @@ export const TitleGallery: React.FC<TitleGalleryProps> = ({
   const [group, setGroup] = useState(last.group);
   const [draft, setDraft] = useState(last.draft);
   const [asNewFor, setAsNewFor] = useState(''); // กด "เพิ่มใหม่" ไว้ตอนเลือกข้อความชุดนี้
+  const [fonts, setFonts] = useState<Set<string> | null>(null); // ฟอนต์ที่มีในเครื่อง
+  useEffect(() => {
+    fetchSystemFonts().then((list) => setFonts(new Set(list.map((f) => f.family))), () => {});
+  }, []);
   const active = groups.some((g) => g.id === group) ? group : ALL;
 
   const ids = selected.map((c) => c.id).join();
@@ -166,6 +172,7 @@ export const TitleGallery: React.FC<TitleGalleryProps> = ({
               frame={screen}
               current={editing && l.id === selected[0].textStyle?.fromTemplate}
               hint={editing ? 'เปลี่ยนเป็นแบบนี้' : 'เพิ่มที่หัวอ่าน'}
+              missing={fonts?.size ? fontsOf(l.style).filter((f) => !fonts.has(f)).join(', ') : ''}
               onPick={pick}
             />
           ))}

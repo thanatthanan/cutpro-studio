@@ -35,21 +35,22 @@ export const measureTitle: MeasureText = (text, font) => {
   const tall = pen.measureText('ก');
   pen.font = css;
   const all = pen.measureText(text);
-  const spans = new Map<number, number>();
+  // ที่ของตัวอักษรตัวที่ i วัดจากท้ายข้อความ ระยะที่ฟอนต์ดึงตัวติดกันให้ชิดจึงนับเหมือนตอน Export
+  const places = new Map<number, number>();
+  const placeOf = (i: number) => {
+    let x = places.get(i);
+    if (x === undefined) {
+      pen.font = css;
+      x = i > 0 ? all.width - pen.measureText(text.slice(i)).width : 0;
+      places.set(i, x);
+    }
+    return x;
+  };
   const found: ReturnType<MeasureText> = {
     ascent: (tall.fontBoundingBoxAscent * font.size) / 1000,
     descent: (tall.fontBoundingBoxDescent * font.size) / 1000,
     ink: [-all.actualBoundingBoxLeft, -all.actualBoundingBoxAscent, all.actualBoundingBoxRight, all.actualBoundingBoxDescent],
-    span: (from, to) => {
-      const id = from * 100000 + to;
-      let w = spans.get(id);
-      if (w === undefined) {
-        pen.font = css;
-        w = pen.measureText(text.slice(from, to)).width;
-        spans.set(id, w);
-      }
-      return w;
-    },
+    span: (from, to) => placeOf(to) - placeOf(from),
   };
   if (measured.size > 3000) measured.clear();
   measured.set(key, found);

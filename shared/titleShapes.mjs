@@ -285,17 +285,23 @@ export const SHAPES = {
   },
   brush: {
     label: 'รอยแปรง',
-    pad: (em) => [em * 0.35, em * 0.02, em * 0.35, em * 0.02],
+    pad: (em) => [em * 0.3, em * 0.04, em * 0.3, em * 0.04],
     draw: ({ l, t, r, b, h, em }) => {
-      const hairs = Math.max(6, Math.round(h / em / 0.12));
-      const end = (x, s, seed) => Array.from({ length: hairs + 1 }, (_, i) => [x + s * em * (i % 2 ? -0.02 : 0.3) * (0.55 + 0.6 * Math.abs(chance(i, seed))), mix(t, b, (i + 0.35 * chance(i, seed + 7)) / hairs)]);
-      const dry = Array.from({ length: 3 }, (_, i) => {
-        const [y, x] = [mix(t, b, 0.2 + i * 0.3 + 0.06 * chance(i, 31)), r - em * (0.9 + 0.5 * Math.abs(chance(i, 37)))];
-        return polygon([[x, y], [r + em * 0.12, y - em * 0.018], [r + em * 0.12, y + em * 0.022]]);
+      const hairs = Math.max(7, Math.round(h / em / 0.11));
+      // ขนแปรงยาวสั้นไม่เท่ากัน: ต้นรอยสั้นและทึบ ปลายรอยลากยาวเป็นเส้น
+      const end = (x, s, long, seed) => Array.from({ length: hairs * 2 + 1 }, (_, i) => [
+        x + s * em * (i % 2 ? long * (0.12 + 0.88 * Math.abs(chance(i, seed)) ** 1.7) : 0.04 * chance(i, seed)),
+        mix(t, b, clamp((i + (i % 2 ? 0.2 : 0.75) * chance(i, seed + 7)) / (hairs * 2))),
+      ]);
+      // เส้นที่สีแห้ง จบก่อนถึงขอบแถบ
+      const dry = Array.from({ length: 5 }, (_, i) => {
+        const [y, long, thick] = [mix(t, b, 0.12 + i * 0.19 + 0.05 * chance(i, 31)), em * (0.4 + 1.3 * Math.abs(chance(i, 37))), em * (0.01 + 0.012 * Math.abs(chance(i, 43)))];
+        const [x, thickest] = [r - em * 0.05, r - em * 0.05 - long * 0.3];
+        return polygon([[x - long, y], [thickest, y - thick], [x, y], [thickest, y + thick]]);
       }).join('');
       return [
-        { d: polygon([...uneven(l + em * 0.05, r - em * 0.05, t, em * 0.9, em * 0.035, 11), ...end(r, 1, 17), ...uneven(r - em * 0.05, l + em * 0.05, b, em * 0.8, em * 0.04, 13), ...end(l, -1, 19).reverse()]), fill: 'bg' },
-        { d: dry, fill: '#ffffff2e' },
+        { d: polygon([...uneven(l, r, t, em * 0.9, em * 0.035, 11), ...end(r, 1, 0.62, 17), ...uneven(r, l, b, em * 0.8, em * 0.04, 13), ...end(l, -1, 0.22, 19).reverse()]), fill: 'bg' },
+        { d: dry, fill: '#ffffff33' },
       ];
     },
   },

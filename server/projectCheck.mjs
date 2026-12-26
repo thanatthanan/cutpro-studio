@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { LOOPS, MOVES, PIECES, resolveTitle, SHAPES } from '../shared/titleScene.mjs';
-import { templateOf } from '../shared/titleTemplates.mjs';
+import { fontsOf, templateOf } from '../shared/titleTemplates.mjs';
 import { audibleTracks, isHeard, isSong, songName } from './music.mjs';
 import { relinkAssets } from './relink.mjs';
 
@@ -195,8 +195,8 @@ export async function checkProject(project, { file = null, uploadDir, roots, fon
         const name = c.textStyle?.[key];
         if (name && !names[name]) say('fix', `ไม่มี ${key} ชื่อ "${name}" จึงไม่ทำงาน ใช้ได้: ${Object.keys(names).join(', ')}`, at);
       }
-      const font = c.textStyle && resolveTitle(c.textStyle).fontFamily;
-      if (font && fonts && !fonts.has(font)) say('fix', `ไม่มีฟอนต์ "${font}" ในเครื่อง ข้อความจะกลายเป็นฟอนต์ของระบบ`, at);
+      const missing = fonts && c.textStyle ? fontsOf(resolveTitle(c.textStyle)).filter((f) => !fonts.has(f)) : [];
+      for (const font of missing) say('fix', `ไม่มีฟอนต์ "${font}" ในเครื่อง ข้อความจะกลายเป็นฟอนต์ของระบบ`, at);
     } else if (!asset) {
       say('fix', 'assetId ไม่มีอยู่ใน assets คลิปจึงว่าง', at, { text: 'คลิปนี้หาไฟล์ของตัวเองไม่เจอ ในวิดีโอจะว่าง' });
     } else if (c.type === 'audio' ? asset.mediaType === 'image' : asset.mediaType === 'audio') {

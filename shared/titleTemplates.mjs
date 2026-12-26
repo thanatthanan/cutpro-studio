@@ -1,5 +1,6 @@
 // ============================================================
 // เทมเพลตข้อความ: หน้าตาสำเร็จรูปที่เลือกจากแท็บ "ข้อความ" หรือเขียน "template": "<id>" ในไฟล์โปรเจกต์
+// ฟอนต์ที่ไม่ได้มากับ macOS: Kanit, Prompt, Mitr, Itim, Sriracha, Chonburi, Pattaya, Anuphan, Noto Sans Thai, IBM Plex Sans Thai (ฟรีจาก fonts.google.com)
 // ขนาดเป็น px สำหรับจอที่ด้านสั้น 1080 (scaleTitle ปรับให้จอขนาดอื่น) · ข้อความตัวอย่างต้องเป็นคำกลาง ๆ เพราะ repo นี้เป็น public
 // เพิ่มแบบใหม่: เติมรายการในหมวดของมัน หน้าคลัง ภาพตัวอย่าง และคำสั่ง cutpro เห็นเอง
 // ============================================================
@@ -75,6 +76,23 @@ export const TITLE_TEMPLATES = [
   title('slab', 'แถบทีละบรรทัด', 'ถูกและดี\nมีอยู่จริง', {
     ...font('K2D', 800), fontSize: 120, lineHeight: 1.3, color: '#141414', ...frame('lines', '#ffdd00', { bgRadius: 0, bgPadding: 38 }), ...enter('wipe', 0.5, 'line'), ...leave(),
   }),
+  title('viral', 'ไวรัล ตัวเอียง', 'เรื่องนี้\nไม่มีใครบอก', {
+    ...font('Kanit', 800), italic: true, fontSize: 142, lineHeight: 1.16, color: '#ffe600', ...stroke('#000000', 13), ...shadow(0, 12, 100),
+    lines: [{ size: 58, color: '#ffffff' }, {}], ...enter('left', 0.55, 'line'), ...leave(),
+  }, { rotation: -3 }),
+  title('red-pop', 'แดงขอบขาว เตะตา', 'เดี๋ยวก่อน!\nอย่าเพิ่งซื้อ', {
+    ...font('Kanit', 900), fontSize: 132, lineHeight: 1.18, color: '#ff1f1f', ...stroke('#ffffff', 12), ...stroke2('#111111', 9), ...flat, ...enter('stamp', 0.4), ...leave(),
+  }),
+  title('poster', 'โปสเตอร์ตัวยักษ์', 'ไป\nให้สุด', {
+    ...font('Prompt', 900), fontSize: 250, lineHeight: 1.04, color: '#ffffff', ...shadow(30, 8, 45), ...enter('mask', 0.8, 'line'), ...leave(),
+  }),
+  title('retro', 'เรโทร 3 มิติ', 'วันวาน\nยังหวานอยู่', {
+    ...font('Pattaya'), fontSize: 150, lineHeight: 1.16, color: '#fff1cf', ...stroke('#c8371e', 9), ...deep('#f0a030', 22, 60), ...flat, ...enter('zoom', 0.5), ...leave(),
+  }, { rotation: -4 }),
+  title('episode', 'ชื่อตอน', 'ตอนที่ 1\nออกเดินทาง', {
+    ...font('Prompt', 800), fontSize: 138, lineHeight: 1.2, color: '#ffffff', ...shadow(20, 6, 70),
+    lines: [{ size: 38, color: '#ffe14d', fontWeight: 600, letterSpacing: 6 }, {}], ...enter('rise', 0.7, 'line'), ...leave(),
+  }),
 
   // ---------- ซับและคำพูด ----------
   sub('sub-box', 'กล่องดำโปร่ง', 'วันนี้พามากินร้านเด็ดในซอยเล็ก ๆ', {
@@ -107,6 +125,25 @@ export const TITLE_TEMPLATES = [
   sub('speech', 'กรอบคำพูด', 'อันนี้อร่อยจริง\nไม่ได้โม้', {
     ...font('Mali'), fontSize: 70, lineHeight: 1.3, color: '#1a1a1a', ...frame('bubble', '#ffffff', { bgRadius: 40, bgPadding: 42 }), ...border('#1a1a1a', 6), ...enter('pop', 0.35), ...leave('zoom', 0.2),
   }),
+  sub('sub-soft', 'ขาวเงานุ่ม ไม่มีขอบ', 'วันนี้พามากินร้านเด็ดในซอยเล็ก ๆ', {
+    ...font('Anuphan', 600), fontSize: 64, lineHeight: 1.3, color: '#ffffff', ...shadow(16, 3, 90), ...enter('fade', 0.25), ...leave('fade', 0.2),
+  }, { spot: 'bottom' }),
+  sub('sub-strip', 'แถบดำตามบรรทัด', 'ใครมาแถวนี้\nต้องแวะร้านนี้ก่อนกลับ', {
+    ...font('Noto Sans Thai', 600), fontSize: 58, lineHeight: 1.5, color: '#ffffff', ...frame('lines', '#000000', { bgOpacity: 78, bgRadius: 8, bgPadding: 28 }),
+  }, { spot: 'bottom' }),
+  sub('sub-two', 'สองภาษา ไทยกับอังกฤษ', 'ยินดีที่ได้รู้จัก\nNice to meet you', {
+    ...font('IBM Plex Sans Thai', 700), fontSize: 68, lineHeight: 1.3, color: '#ffffff', ...stroke('#000000', 7), ...shadow(8, 3, 60),
+    lines: [{}, { size: 68, color: '#ffe28a', fontWeight: 600 }],
+  }, { spot: 'bottom' }),
+  sub('sub-cute', 'น่ารัก ขอบส้มขาว', 'หิวแล้ว ไปหาอะไรกินกัน', {
+    ...font('Prompt', 700), fontSize: 72, lineHeight: 1.3, color: '#ffffff', ...stroke('#ff6a3d', 8), ...stroke2('#ffffff', 5), ...flat, ...enter('pop', 0.25),
+  }, { spot: 'bottom' }),
+  sub('read-along', 'แถบขาว ไฮไลต์ตามคำ', 'อ่านตามได้เลย\nแถบเหลืองวิ่งไปทีละคำ', {
+    ...font('Anuphan', 700), fontSize: 66, lineHeight: 1.5, color: '#1a1a1a', ...frame('lines', '#ffffff', { bgRadius: 14, bgPadding: 34 }), ...lift(16, 6, 30), ...loop('wordbox', 100, '#ffe14d'),
+  }, { spot: 'bottom' }),
+  sub('karaoke-box', 'คาราโอเกะในกล่อง', 'ตัวหนังสือเปลี่ยนสีตามเสียงพูด', {
+    ...font('Prompt', 600), fontSize: 60, lineHeight: 1.4, color: '#ffffff', ...frame('rect', '#141126', { bgOpacity: 84, bgRadius: 24, bgPadding: 42 }), ...loop('karaoke', 100, '#6effb2'),
+  }, { spot: 'bottom' }),
 
   // ---------- ท่องเที่ยว ----------
   travel('place', 'ปักหมุดสถานที่', '📍 น้ำตกในป่าใหญ่\nเดินเข้าไป 15 นาที', {
@@ -139,6 +176,24 @@ export const TITLE_TEMPLATES = [
   }),
   travel('chapter', 'ชื่อบท แถบเฉียง', 'ช่วงบ่าย ลุยตลาดน้ำ', {
     ...font('K2D', 700), fontSize: 78, color: '#ffffff', ...frame('slant', '#0d47a1', { bgPadding: 40, bgRadius: 8, boxAccent: '#ffca28' }), ...enter('left', 0.45), ...leave('left', 0.3),
+  }),
+  travel('postcard', 'โปสต์การ์ด', 'สวัสดีจาก\nริมทะเล', {
+    ...font('Sriracha'), fontSize: 160, lineHeight: 1.16, color: '#ffffff', ...stroke('#0b7a75', 13), ...deep('#ffb703', 18, 65), ...flat,
+    lines: [{ size: 52 }, {}], ...enter('zoom', 0.5), ...leave(),
+  }, { rotation: -6 }),
+  travel('brush-place', 'รอยแปรง ชื่อสถานที่', 'หมู่บ้านกลางหุบเขา', {
+    ...font('Kanit', 700), fontSize: 88, color: '#ffffff', ...frame('brush', '#e4572e', { bgPadding: 40 }), ...enter('wipe', 0.6), ...leave('wipe', 0.3),
+  }),
+  travel('flag-stop', 'ธงจุดแวะ', 'จุดแวะที่ 3', {
+    ...font('Prompt', 700), fontSize: 86, color: '#ffffff', ...frame('flag', '#1565c0', { bgPadding: 44 }), ...lift(18, 8, 40), ...enter('left', 0.45), ...leave('left', 0.3),
+  }),
+  travel('distance', 'ระยะทาง ตัวเลขใหญ่', '128 กม.\nขับสบาย ๆ 2 ชั่วโมง', {
+    ...font('Kanit', 800), fontSize: 170, lineHeight: 1.12, color: '#ffffff', ...shadow(18, 5, 70), ...lined('underline', '#ffca28', 9, { bgPadding: 30 }),
+    lines: [{}, { size: 36, fontWeight: 500 }], ...enter('rise', 0.6, 'line'), ...leave(),
+  }),
+  travel('cafe', 'ป้ายคาเฟ่', 'เปิดแล้วจ้า\nกาแฟแก้วแรกของวัน', {
+    ...font('Sriracha'), fontSize: 100, lineHeight: 1.3, color: '#fff3dc', ...frame('double', '#2e2a26', { bgPadding: 50, bgRadius: 16 }), ...border('#d9b98a', 6), ...lift(24, 12, 45),
+    lines: [{}, { size: 62, color: '#e8c79a' }], ...enter('flip', 0.5), ...leave('fade', 0.2),
   }),
 
   // ---------- ขายของ ----------
@@ -180,6 +235,30 @@ export const TITLE_TEMPLATES = [
   sale('basket', 'ชวนกดตะกร้า', 'กดตะกร้าได้เลย 👇', {
     ...font('K2D', 800), fontSize: 88, color: '#ffffff', ...stroke('#e64a19', 11), ...stroke2('#ffffff', 7), ...flat, ...enter('pop', 0.35), ...leave('fade', 0.2), ...loop('jump'),
   }, { spot: 'bottom' }),
+  sale('one-price', 'ราคาเดียว ตัวยักษ์', 'ราคาเดียว\n฿99', {
+    ...font('Kanit', 900), italic: true, fontSize: 240, lineHeight: 1.08, color: '#ffe600', ...stroke('#c4001a', 14), ...stroke2('#ffffff', 9), ...flat,
+    lines: [{ size: 36, color: '#ffffff' }, {}], ...enter('stamp', 0.6, 'line'), ...leave(), ...loop('pulse'),
+  }),
+  sale('mega-sale', 'ลดใหญ่ทั้งร้าน', 'ลดทั้งร้าน\nสูงสุด 70%', {
+    ...font('Prompt', 900), fontSize: 136, lineHeight: 1.2, color: '#fff59d', ...fade('#ff8f00', '#ffd600'), gradientByLine: true, ...stroke('#9b0000', 10), ...deep('#5d0000', 16, 80), ...flat,
+    lines: [{ size: 68, color: '#ffffff' }, {}], ...enter('pop', 0.6, 'line'), ...leave(), ...loop('shine'),
+  }),
+  sale('feature-list', 'รายการจุดเด่น', '✅ น้ำหนักเบา\n✅ กันน้ำได้\n✅ รับประกัน 1 ปี', {
+    ...font('IBM Plex Sans Thai', 600), fontSize: 70, lineHeight: 1.46, color: '#14352a', align: 'left', ...frame('rect', '#ffffff', { bgOpacity: 95, bgRadius: 28, bgPadding: 52 }), ...lift(28, 10, 35), ...enter('left', 1.2, 'line'), ...leave(),
+  }),
+  sale('menu-price', 'เมนูพร้อมราคา', 'ข้าวผัดกุ้ง\n฿60', {
+    ...font('Mitr', 600), fontSize: 92, lineHeight: 1.24, color: '#3e2723', ...frame('rect', '#fff8ec', { bgRadius: 32, bgPadding: 50 }), ...border('#ffb74d', 7), ...lift(24, 10, 35),
+    lines: [{}, { size: 128, color: '#d84315', fontFamily: 'Kanit', fontWeight: 800 }], ...enter('rise', 0.5), ...leave(),
+  }),
+  sale('last-day', 'วันสุดท้าย กะพริบ', 'วันสุดท้ายแล้ว!', {
+    ...font('Kanit', 800), fontSize: 98, color: '#ffeb00', ...frame('rect', '#111111', { bgRadius: 10, bgPadding: 40 }), ...border('#ffeb00', 8), ...enter('zoom', 0.3), ...leave('fade', 0.2), ...loop('blink'),
+  }),
+  sale('live-now', 'กำลังไลฟ์', '● กำลังไลฟ์', {
+    ...font('Kanit', 600), fontSize: 60, color: '#ffffff', ...frame('pill', '#e60023', { bgPadding: 38 }), ...lift(14, 5, 35), ...enter('pop', 0.35), ...leave('fade', 0.2), ...loop('pulse', 80),
+  }, { spot: 'top' }),
+  sale('fine-print', 'หมายเหตุ ตัวเล็ก', '* ราคาอาจเปลี่ยนแปลงตามโปรโมชัน', {
+    ...font('Noto Sans Thai', 500), fontSize: 40, lineHeight: 1.4, color: '#ffffff', ...frame('rect', '#000000', { bgOpacity: 55, bgRadius: 10, bgPadding: 24 }),
+  }, { spot: 'bottom' }),
 
   // ---------- วาไรตี้ ----------
   fun('variety', 'วาไรตี้ ขอบสองชั้น', 'งานเข้าแล้ว!', {
@@ -210,6 +289,19 @@ export const TITLE_TEMPLATES = [
   fun('approved', 'ตราผ่าน', 'ผ่าน!', {
     ...font('K2D', 800), fontSize: 170, color: '#00a152', ...lined('double', '#00a152', 14, { bgPadding: 46, bgRadius: 26, bgEnabled: true, bgColor: '#ffffff', bgOpacity: 86 }), ...flat, ...enter('stamp', 0.35), ...leave('fade', 0.2),
   }, { rotation: -10 }),
+  fun('messy', 'กระจายแล้วรวมร่าง', 'วุ่นวายไปหมด', {
+    ...font('Mitr', 700), fontSize: 132, color: '#ffffff', ...stroke('#3949ab', 11), ...stroke2('#ffd54f', 7), ...flat, ...enter('scatter', 0.9, 'char'), ...leave('scatter', 0.5, 'char'),
+  }),
+  fun('angry', 'โมโหไฟลุก', 'โมโหแล้วนะ!', {
+    ...font('Kanit', 900), fontSize: 140, color: '#ffee58', ...fade('#ff1e00', '#ff9800'), ...stroke('#3a0000', 11), ...glow('#ff3d00', 24), ...flat, ...enter('zoom', 0.25), ...leave('fade', 0.2), ...loop('shake', 120),
+  }, { rotation: -3 }),
+  fun('quiz', 'ทายซิ', 'ทายซิ!\nอันไหนของจริง', {
+    ...font('Mitr', 700), fontSize: 90, lineHeight: 1.24, color: '#ffffff', ...frame('rect', '#5e35b1', { bgRadius: 40, bgPadding: 54 }), ...border('#ffd600', 9), ...lift(24, 10, 40),
+    lines: [{ size: 142, color: '#ffd600' }, {}], ...enter('flip', 0.5), ...leave('flip', 0.3),
+  }),
+  fun('sigh', 'ถอนหายใจ', 'เฮ้อ... เหนื่อยจัง', {
+    ...font('Itim'), fontSize: 96, color: '#e3f2fd', ...stroke('#37474f', 8), ...shadow(12, 5, 55), ...enter('fade', 0.7), ...leave('fade', 0.5), ...loop('float', 80),
+  }, { rotation: 3 }),
 
   // ---------- นีออนและเทค ----------
   neon('neon-pink', 'นีออนชมพู ติด ๆ ดับ ๆ', 'คืนนี้มีเรื่อง', {
@@ -235,6 +327,16 @@ export const TITLE_TEMPLATES = [
   }),
   neon('terminal', 'หน้าต่างคอม', 'กำลังค้นหา...\nพบแล้ว 1 รายการ', {
     ...font('Ayuthaya', 'normal'), fontSize: 58, lineHeight: 1.5, color: '#7dff9b', align: 'left', ...frame('window', '#0c1210', { bgOpacity: 94, bgRadius: 18, bgPadding: 42, boxAccent: '#2b3a36' }), ...lift(30, 12, 50), ...enter('type', 1.8, 'char'), ...leave(),
+  }),
+  neon('neon-script', 'นีออนลายมือ', 'คืนนี้ที่นี่', {
+    ...font('Pattaya'), fontSize: 156, color: '#e9fdff', ...stroke('#19c3ff', 3), ...glow('#0aa5ff', 32), ...flat, ...lined('swoosh', '#ff8adf', 7, { bgPadding: 26 }), ...lift(30, 0, 100, '#ff2bd6'), ...enter('wipe', 0.8), ...leave(), ...loop('flicker', 70),
+  }),
+  neon('spec', 'สเปกสินค้า', 'แบตเตอรี่\n5,000 mAh', {
+    ...font('IBM Plex Sans Thai', 700), fontSize: 136, lineHeight: 1.18, color: '#ffffff', align: 'left', ...frame('rect', '#0b1220', { bgOpacity: 88, bgRadius: 24, bgPadding: 52 }), ...border('#34507a', 4),
+    lines: [{ size: 38, color: '#8fc7ff', fontWeight: 500 }, {}], ...enter('type', 0.9, 'char'), ...leave(),
+  }),
+  neon('hologram', 'โฮโลแกรม', 'โลกอนาคต', {
+    ...font('Prompt', 800), fontSize: 146, color: '#8cf6ff', ...fade('#ff8ae2', '#b58bff', 100), ...glow('#7c5cff', 28), ...flat, ...enter('blur', 0.6), ...leave('blur', 0.4), ...loop('shine', 70),
   }),
 
   // ---------- ลายมือน่ารัก ----------
@@ -268,6 +370,19 @@ export const TITLE_TEMPLATES = [
   hand('sketch', 'กรอบวาดมือ', 'ไอเดียวันนี้', {
     ...font('Mali'), fontSize: 100, color: '#1f2d3d', ...frame('sketch', '#ffffff', { bgPadding: 46 }), ...border('#1f2d3d', 6), ...enter('zoom', 0.4), ...leave(),
   }),
+  hand('sticky', 'กระดาษโน้ตเหลือง', 'อย่าลืม!\nซื้อไข่ไก่กลับบ้าน', {
+    ...font('Itim'), fontSize: 90, lineHeight: 1.36, color: '#4a3b00', ...frame('rect', '#fff176', { bgRadius: 4, bgPadding: 54, bgGradientEnabled: true, bgGradientColor: '#ffe54c' }), ...lift(28, 16, 42),
+    lines: [{ color: '#d32f2f' }, {}], ...enter('drop', 0.6), ...leave(),
+  }, { rotation: 3 }),
+  hand('script-line', 'ลายมือเอียง เส้นใต้', 'อร่อยจนต้องซ้ำ', {
+    ...font('Sriracha'), fontSize: 124, color: '#ffffff', ...shadow(14, 5, 75), ...lined('underline', '#ff7043', 11, { bgPadding: 22 }), ...enter('wipe', 0.6), ...leave(),
+  }, { rotation: -3 }),
+  hand('bubbly', 'ฟองสบู่', 'สดใสทั้งวัน', {
+    ...font('Mitr', 700), fontSize: 140, color: '#ffffff', ...fade('#4fc3f7'), ...stroke('#ffffff', 7), ...stroke2('#1976d2', 9), ...shadow(0, 10, 45, '#0d47a1'), ...enter('pop', 0.7, 'char'), ...leave(), ...loop('wave', 70),
+  }),
+  hand('love', 'ตกหลุมรัก', 'ตกหลุมรักเลย 💕', {
+    ...font('Itim'), fontSize: 108, color: '#ff4f87', ...stroke('#ffffff', 11), ...shadow(18, 6, 45, '#ad1457'), ...enter('pop', 0.45, 'word'), ...leave(), ...loop('float'),
+  }),
 
   // ---------- เรียบหรู ----------
   clean('gold', 'ทองเงาวับ', 'ค่ำคืนพิเศษ', {
@@ -300,6 +415,24 @@ export const TITLE_TEMPLATES = [
   clean('quote', 'คำคม', '“ไปช้า ๆ\nแต่ไปให้ถึง”', {
     ...font('Charmonman'), fontSize: 106, lineHeight: 1.75, color: '#ffffff', ...shadow(18, 4, 75), ...enter('fade', 0.9, 'line'), ...leave('fade', 0.5),
   }),
+  clean('grand', 'หัวเรื่องคลาสสิก', 'ตำนานที่\nยังมีชีวิต', {
+    ...font('Chonburi', 'normal'), fontSize: 124, lineHeight: 1.3, color: '#ffffff', ...shadow(22, 4, 65), ...lined('underline', '#d4af37', 5, { bgPadding: 40 }), ...enter('fade', 0.8), ...leave('fade', 0.4),
+  }),
+  clean('invite', 'การ์ดเชิญ', 'ขอเชิญร่วมงาน\nวันเสาร์นี้ 18:00 น.', {
+    ...font('Chonburi', 'normal'), fontSize: 90, lineHeight: 1.36, color: '#4b3510', ...frame('double', '#fffaf0', { bgPadding: 60, bgRadius: 12 }), ...border('#c79a3b', 6), ...lift(30, 12, 35),
+    lines: [{}, { size: 56, fontFamily: 'Anuphan', fontWeight: 500, color: '#8a6a2a' }], ...enter('fade', 0.7), ...leave('fade', 0.4),
+  }),
+  clean('thin', 'บางเฉียบ', 'เช้าวันใหม่', {
+    ...font('Prompt', 300), fontSize: 132, letterSpacing: 10, color: '#ffffff', ...shadow(20, 2, 60), ...enter('blur', 0.9), ...leave('blur', 0.5),
+  }),
+  clean('big-number', 'ตัวเลขเด่น', '87%\nของคนที่ลองแล้วบอกต่อ', {
+    ...font('IBM Plex Sans Thai', 700), fontSize: 270, lineHeight: 1.04, color: '#7cf5c4', align: 'left', ...shadow(18, 5, 60),
+    lines: [{}, { size: 25, color: '#ffffff', fontWeight: 600 }], ...enter('rise', 0.7, 'line'), ...leave(),
+  }),
+  clean('step', 'ขั้นตอนที่', 'ขั้นตอนที่ 1\nล้างผักให้สะอาด', {
+    ...font('Anuphan', 700), fontSize: 82, lineHeight: 1.34, color: '#1d2b33', align: 'left', ...frame('bar', '#ffffff', { bgOpacity: 95, bgRadius: 14, bgPadding: 42, boxAccent: '#ff7043' }), ...lift(22, 8, 30),
+    lines: [{ size: 58, color: '#e64a19', fontWeight: 600 }, {}], ...enter('left', 0.45), ...leave('left', 0.3),
+  }),
 
   // ---------- ไทย ๆ ----------
   thai('thai-red', 'ย่อมุมแดงทอง', 'ของดีเมืองไทย', {
@@ -321,6 +454,20 @@ export const TITLE_TEMPLATES = [
   }),
   thai('poem', 'บทกลอน', 'ลมพัดใบไม้ไหว\nใจลอยไปไกลแสนไกล', {
     ...font('Srisakdi'), fontSize: 92, lineHeight: 1.5, color: '#fff7dc', ...shadow(18, 4, 80), ...enter('fade', 1.2, 'word'), ...leave('fade', 0.5),
+  }),
+  thai('truck', 'คำคมท้ายรถ', 'รักจริง\nต้องรอได้', {
+    ...font('Pattaya'), fontSize: 154, lineHeight: 1.18, color: '#ffee33', ...stroke('#d50000', 10), ...stroke2('#ffffff', 7), ...deep('#1a237e', 18, 65), ...flat, ...enter('right', 0.5, 'line'), ...leave('right', 0.3),
+  }, { rotation: -4 }),
+  thai('greeting', 'สวัสดีตอนเช้า', 'สวัสดีวันจันทร์\nขอให้มีความสุข', {
+    ...font('Itim'), fontSize: 124, lineHeight: 1.26, color: '#fff176', ...stroke('#e91e63', 10), ...stroke2('#ffffff', 6), ...shadow(20, 8, 45, '#880e4f'),
+    lines: [{}, { size: 72, color: '#ffffff' }], ...enter('zoom', 0.5), ...leave(), ...loop('shine', 80),
+  }),
+  thai('sweets', 'ป้ายขนมไทย', 'ขนมไทยโบราณ', {
+    ...font('Pattaya', 'normal'), fontSize: 116, color: '#fff3c4', ...frame('thai', '#4a2c82', { bgPadding: 50, bgGradientEnabled: true, bgGradientColor: '#2d1857' }), ...border('#f3d27a', 6), ...lift(24, 10, 45), ...enter('stretch', 0.6), ...leave('fade', 0.3),
+  }),
+  thai('notice', 'ประกาศ', 'ประกาศ\nโปรดอ่านให้ครบ', {
+    ...font('Chonburi', 'normal'), fontSize: 108, lineHeight: 1.32, color: '#ffe39a', ...frame('thai', '#13264d', { bgPadding: 52, bgGradientEnabled: true, bgGradientColor: '#0a1730' }), ...border('#e7c56b', 6), ...lift(24, 10, 45),
+    lines: [{}, { size: 58, color: '#ffffff' }], ...enter('zoom', 0.5), ...leave('fade', 0.3),
   }),
 
   // ---------- พื้นฐาน (แบบสำเร็จรูปชุดแรกของแอป หน้าตาคงเดิม) ----------
@@ -354,6 +501,9 @@ const BY_ID = new Map(TITLE_TEMPLATES.map((t) => [t.id, t]));
 export const templateOf = (id) => BY_ID.get(id);
 /** หน้าตาของเทมเพลตบนจอขนาดนี้ · ไม่มีเทมเพลตชื่อนี้ได้ {} */
 export const templateStyle = (id, { width, height } = {}) => (BY_ID.has(id) ? scaleTitle(BY_ID.get(id).style, width && height ? Math.min(width, height) / 1080 : 1) : {});
+
+/** ฟอนต์ทุกตัวที่ข้อความนี้ใช้ (บางแบบใช้คนละฟอนต์กันในแต่ละบรรทัด) */
+export const fontsOf = ({ fontFamily, lines }) => [...new Set([fontFamily, ...(Array.isArray(lines) ? lines : []).map((l) => l?.fontFamily)])].filter(Boolean);
 
 /** ข้อความที่แชตเขียนแค่ชื่อเทมเพลต → ใส่ทุกค่าลงคลิป หน้าตาจึงคงเดิมแม้เทมเพลตเปลี่ยนในเวอร์ชันหลัง */
 export function fillTemplate(style, frame) {

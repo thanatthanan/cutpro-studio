@@ -445,9 +445,10 @@ export function titleAt(layout, time, duration, { tint } = {}) {
         a *= clamp(p * 3);
       }
       if (words.kind === 'wordbox' && here && !wordBox) {
-        const k = q.em * 0.14;
         const s = mix(0.9, 1, over(p, 2.4));
-        wordBox = { m: move(x, y, { sx: s, sy: s }), kids: [{ d: box(q.x - k * 1.6, q.y + q.h * 0.04, q.x + q.w + k * 1.6, q.y + q.h * 0.98, q.em * 0.18), fill: t.accentColor }] };
+        // คำที่เขียนติดกันไม่มีช่องว่าง กล่องจึงแคบลงไม่ให้กินตัวอักษรของคำข้าง ๆ
+        const room = (other) => (other?.line === q.line ? clamp(Math.max(other.x - q.x - q.w, q.x - other.x - other.w) * 0.8, q.em * 0.05, q.em * 0.22) : q.em * 0.22);
+        wordBox = { m: move(x, y, { sx: s, sy: s }), kids: [{ d: box(q.x - room(parts.word[run.word - 1]), q.y + q.h * 0.04, q.x + q.w + room(parts.word[run.word + 1]), q.y + q.h * 0.98, q.em * 0.18), fill: t.accentColor }] };
       }
     }
     if (a <= 0.002) return [];
