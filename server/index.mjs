@@ -27,6 +27,7 @@ import { createShots } from './shots.mjs';
 import { checkProject } from './projectCheck.mjs';
 import { checkVideo } from './exportCheck.mjs';
 import { createTitles } from './titles.mjs';
+import { transitionAt } from '../shared/clipAt.mjs';
 import { createMusic } from './music.mjs';
 import { clipOf, isOldVersion, NO_FOLDER, OLD_VERSIONS, planNextVersion, saveNextVersion } from './versions.mjs';
 import { createCopies } from './copies.mjs';
@@ -45,6 +46,7 @@ const THUMB_DIR = path.join(CACHE_DIR, 'thumbs');
 const UPLOAD_DIR = path.join(CACHE_DIR, 'uploads');
 const UPLOAD_SUBDIRS = ['video', 'audio', 'image', 'other'];
 const TEMP_TEXT_DIR = path.join(CACHE_DIR, 'text');
+const PHOTO_DIR = path.join(CACHE_DIR, 'photos'); // รูปที่แปลงสีเป็น sRGB แล้ว
 const WAVEFORM_DIR = path.join(CACHE_DIR, 'waveforms');
 const PROXY_DIR = path.join(CACHE_DIR, 'proxies');
 const WHISPER_DIR = path.join(CACHE_DIR, 'whisper');
@@ -63,6 +65,7 @@ for (const d of [
   UPLOAD_DIR,
   ...UPLOAD_SUBDIRS.map((sub) => path.join(UPLOAD_DIR, sub)),
   TEMP_TEXT_DIR,
+  PHOTO_DIR,
   WAVEFORM_DIR,
   PROXY_DIR,
   WHISPER_DIR,
@@ -1245,7 +1248,8 @@ app.post('/api/proxy/generate', (req, res) => {
               '-movflags', '+faststart',
               tmpPath,
             ];
-            const proc = spawn('ffmpeg', args);
+            // ไม่รับข้อความของ FFmpeg: ถ้าต่อท่อไว้โดยไม่มีใครอ่าน พอท่อเต็ม (แปลงนานราว 6 นาที) FFmpeg จะค้างตลอดไป
+            const proc = spawn('ffmpeg', args, { stdio: 'ignore' });
             proc.on('close', (code) => {
               if (code === 0 && fs.existsSync(tmpPath)) {
                 try { fs.renameSync(tmpPath, outPath); } catch {}
@@ -1435,7 +1439,7 @@ app.get('/api/shots/thumb/:name', (req, res) => {
 const minus = (timeVar, at) => `${timeVar}${at < 0 ? '+' : '-'}${Math.abs(at).toFixed(3)}`;
 
 /**
- * ตัวกรองที่เปลี่ยนค่าไปตามเวลา (keyframe และเฟด) นับเวลาจากต้นคลิป · offset = ช่วงที่ Export เริ่มหลังต้นคลิปกี่วินาที
+ * ตัวกรองที่เปลี่ยนค่าไปตามเวลา (keyframe และเฟดเสียง) นับเวลาจากต้นคลิป · offset = ช่วงที่ Export เริ่มหลังต้นคลิปกี่วินาที
  * ค่าจึงต่อจากที่ควรเป็นเมื่อเริ่มกลางคลิป ไม่เริ่มใหม่ที่ต้นช่วง · a = 'a' สำหรับเสียง
  */
 const inClipTime = (filters, offset, a = '') =>
@@ -1467,17 +1471,88 @@ function buildKeyframeExpr(keyframes, maxRatio = 2, timeVar = 't') {
   return pick(0, last + 1);
 }
 
-/** เฟดหัวและท้ายของคลิปภาพ เฉพาะที่อยู่ในช่วง from ถึง to · เวลานับจากต้นคลิป (ดู inClipTime) */
-function fadeFilters({ duration, transitionIn, transitionOut }, from, to) {
-  const looks = { dissolve: 'alpha=1', 'fade-black': 'c=black', 'fade-white': 'c=white' };
-  const fade = (tr, side) => {
-    if (!looks[tr?.type] || !(tr.duration > 0.01)) return [];
-    const d = Math.min(Number(tr.duration), duration);
-    const st = side === 'in' ? 0 : duration - d;
-    return st < to - 0.01 && st + d > from + 0.01 ? [`fade=t=${side}:st=${st.toFixed(3)}:d=${d.toFixed(3)}:${looks[tr.type]}`] : [];
+/** สูตร FFmpeg ที่ให้ค่าตามลำดับเฟรม n · เฟรมติดกันที่ค่าเท่ากันรวมเป็นช่วงเดียว แล้วแบ่งครึ่งเหมือน buildKeyframeExpr */
+function perFrame(values, n = 'N') {
+  const runs = [];
+  values.forEach((value, i) => value !== runs.at(-1)?.value && runs.push({ i, value }));
+  const pick = (from, to) => {
+    if (from === to) return `(${Number(runs[from].value.toFixed(5))})`;
+    const half = (from + to + 1) >> 1;
+    return `if(lt(${n},${runs[half].i - 0.5}),${pick(from, half - 1)},${pick(half, to)})`;
   };
-  return [...fade(transitionIn, 'in'), ...fade(transitionOut, 'out')];
+  return pick(0, runs.length - 1);
 }
+
+/**
+ * คูณความทึบของภาพทีละเฟรมด้วย values (0–1 ขึ้นหรือลงทางเดียว) · ตัวกรอง fade ของ FFmpeg เร็วแต่ไล่ด้วยความเร็วคงที่ตามเวลาของเฟรม
+ * จึงเลื่อนเวลาของแต่ละเฟรมไปตรงที่ได้ค่าที่ต้องการ (1000 วินาที = เต็ม) แล้วคืนเวลาเดิมจากลำดับเฟรม
+ */
+function fadeBy(values, fps) {
+  if (values.every((v) => v === 1)) return [];
+  const up = values.at(-1) >= values[0];
+  return [
+    `setpts='round(1000*${perFrame(up ? values : values.map((v) => 1 - v))}/TB)'`,
+    `fade=t=${up ? 'in' : 'out'}:d=1000:alpha=1`,
+    `setpts='round(N/(${fps}*TB))'`,
+  ];
+}
+
+// ภาพทุกชั้นใน Export เป็นสี Rec.709 · FFmpeg ใช้ระบบสีของชั้นล่างกับทุกชั้น พื้นดำที่ไม่ติดป้ายจึงทำให้งานที่ขึ้นต้นด้วยรูปถ่ายสีเพี้ยนทั้งงาน
+const REC709 = 'setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709';
+
+/** จำผลของ read(file, id) ไว้จนไฟล์เปลี่ยน · อ่านไม่ได้ให้ otherwise(file) แล้วลองใหม่ครั้งหน้า */
+function oncePerFile(read, otherwise) {
+  const known = new Map();
+  return (file) => {
+    const { mtimeMs, size } = fs.statSync(file);
+    const id = hashId(`${file}:${mtimeMs}:${size}`);
+    if (!known.has(id)) {
+      const result = read(file, id).catch((err) => {
+        console.warn('color info skipped:', path.basename(file), err.message);
+        known.delete(id);
+        return otherwise(file);
+      });
+      known.set(id, result);
+    }
+    return known.get(id);
+  };
+}
+
+/**
+ * ระบบสีของไฟล์วิดีโอ · hdr = BT.2020
+ * plainHd = ไฟล์ไม่บอกระบบสี แต่ Chrome บน macOS แสดงเป็น BT.709 (วัดจากของจริง) ส่วน FFmpeg ถือเป็น BT.601
+ * ที่ Chrome ถือเป็น BT.601 เหมือน FFmpeg อยู่แล้วคือไฟล์ที่กว้างไม่เกิน 704 และสูงไม่เกิน 576 กับวิดีโอพื้นใส
+ */
+const videoColor = oncePerFile(
+  async (file) => {
+    const entries = 'stream=width,height,pix_fmt,color_space,color_primaries:stream_tags=alpha_mode';
+    const { stdout } = await execFileAsync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', entries, '-of', 'default=noprint_wrappers=1', file]);
+    const is = Object.fromEntries(stdout.trim().split('\n').map((line) => line.split('=')));
+    const opaque = /^yuvj?4/.test(is.pix_fmt) && is['TAG:alpha_mode'] !== '1';
+    return { hdr: stdout.includes('bt2020'), plainHd: is.color_space === 'unknown' && opaque && (is.width > 704 || is.height > 576) };
+  },
+  () => ({})
+);
+
+/**
+ * ไฟล์รูปที่สีเป็น sRGB · รูปที่มีโปรไฟล์สีอื่น เช่น Display P3 จากมือถือ Chrome แปลงให้เอง แต่ FFmpeg ไม่แปลง สีสดจึงซีดกว่าในแอป
+ * แปลงด้วย sips ของ macOS เก็บไว้ใน .cache
+ */
+const srgbPhoto = oncePerFile(
+  async (file, id) => {
+    const { stdout } = await execFileAsync('sips', ['-g', 'profile', file]);
+    if (!/profile: (?!<nil>|sRGB)/.test(stdout)) return file;
+    const [ext, ...format] = /\.jpe?g$/i.test(file) ? ['jpg', 'jpeg', '-s', 'formatOptions', '95'] : ['png', 'png']; // 100 ถอดรหัสช้ากว่าไฟล์เดิมเท่าตัว
+    const made = path.join(PHOTO_DIR, `${id}.${ext}`);
+    if (!fs.existsSync(made)) {
+      const part = path.join(PHOTO_DIR, `${id}.part.${ext}`);
+      await execFileAsync('sips', ['--matchTo', '/System/Library/ColorSync/Profiles/sRGB Profile.icc', '-s', 'format', ...format, file, '--out', part]);
+      fs.renameSync(part, made);
+    }
+    return made;
+  },
+  (file) => file
+);
 
 // Helper: build chained atempo filters (FFmpeg atempo supports 0.5..2.0 per filter)
 function buildAtempoChain(speed) {
@@ -1596,7 +1671,7 @@ async function buildRangeExportArgs({
   const filterParts = [];
   const tempFiles = [];
 
-  filterParts.push(`color=c=black:s=${width}x${height}:r=${fps}:d=${totalDuration.toFixed(4)}[base0]`);
+  filterParts.push(`color=c=black:s=${width}x${height}:r=${fps}:d=${totalDuration.toFixed(4)},format=yuv420p,${REC709}[base0]`);
   let currentVideoLabel = 'base0';
   let overlayIdx = 0;
   let inputIndex = 0;
@@ -1612,10 +1687,10 @@ async function buildRangeExportArgs({
     return { startFrame, endFrame, frameCount: endFrame - startFrame };
   };
   /** วางภาพของคลิปทับภาพที่ซ้อนไว้แล้ว · ถอยขอบทั้งสองด้านครึ่งเฟรม: รวมเฟรมแรก ไม่รวมเฟรมแรกของคลิปถัดไป */
-  const lay = (idx, chain, x, y, { startFrame, endFrame }) => {
+  const lay = (source, chain, x, y, { startFrame, endFrame }) => {
     const [label, next] = [`vc${overlayIdx}`, `vcomp${++overlayIdx}`];
     // round(): setpts ตัดเศษทิ้ง 7.033333/TB จึงเคยได้เฟรม 210 แทน 211
-    filterParts.push(`[${idx}:v]${[...chain, `setpts=round(PTS+${(startFrame / fps).toFixed(6)}/TB)`].join(',')}[${label}]`);
+    filterParts.push(`${source}${[...chain, `setpts=round(PTS+${(startFrame / fps).toFixed(6)}/TB)`].join(',')}[${label}]`);
     const shown = `enable='between(t,${((startFrame - 0.5) / fps).toFixed(4)},${((endFrame - 0.5) / fps).toFixed(4)})'`;
     filterParts.push(`[${currentVideoLabel}][${label}]overlay=x='${x}':y='${y}':eof_action=pass:${shown}[${next}]`);
     currentVideoLabel = next;
@@ -1641,6 +1716,12 @@ async function buildRangeExportArgs({
       throw err;
     });
 
+  // ดูสีของทุกไฟล์พร้อมกันก่อน ไฟล์บน NAS ดูทีละไฟล์แล้วช้า
+  const files = [...new Set(activeVisualClips.map((c) => assets[c.assetId]))].filter((a) => a && fs.existsSync(a.path));
+  const colors = new Map(
+    await inParallel(files, 4, async (a) => [a, a.mediaType === 'image' ? { photo: await srgbPhoto(a.path) } : await videoColor(a.path)])
+  );
+
     // 1. Visual clips (video, image, text)
     for (const c of activeVisualClips) {
       const clipRelStart = Math.max(0, c.startTime - rangeStart);
@@ -1661,7 +1742,7 @@ async function buildRangeExportArgs({
         const picture = drawn[words.indexOf(c)];
         if (!picture) continue;
         inputArgs.push(...picture.input);
-        lay(inputIndex++, picture.filters, picture.x, picture.y, framesOf(c));
+        lay(`[${inputIndex++}:v]`, picture.filters, picture.x, picture.y, framesOf(c));
         continue;
       }
 
@@ -1672,8 +1753,9 @@ async function buildRangeExportArgs({
       if (frameCount <= 0) continue;
 
       const idx = inputIndex++;
+      const { hdr, plainHd, photo = asset.path } = colors.get(asset) ?? {};
       if (asset.mediaType === 'image') {
-        inputArgs.push('-loop', '1', '-t', clipVisibleDur.toFixed(4), '-i', asset.path);
+        inputArgs.push('-loop', '1', '-t', clipVisibleDur.toFixed(4), '-i', photo);
       } else {
         const srcSeek = (c.sourceStart || 0) + trimOffset * speed;
         const srcDur = clipVisibleDur * speed;
@@ -1683,7 +1765,7 @@ async function buildRangeExportArgs({
         inputArgs.push('-ss', srcSeek.toFixed(4), '-t', srcDur.toFixed(4), '-i', asset.path);
       }
 
-      const vChain = [];
+      const vChain = plainHd ? ['setparams=colorspace=bt709'] : [];
       if (asset.mediaType !== 'image' && Math.abs(speed - 1) > 0.001) {
         vChain.push(`setpts=(PTS-STARTPTS)/${speed.toFixed(4)}`);
       } else {
@@ -1698,20 +1780,7 @@ async function buildRangeExportArgs({
       vChain.push(`scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:force_divisible_by=2`);
 
       // Auto HDR (10-bit BT.2020) -> vibrant Rec.709 SDR conversion
-      let clipIsHdr = asset.isHdr;
-      if (clipIsHdr === undefined && asset.mediaType === 'video') {
-        try {
-          const out = execFileSync('ffprobe', [
-            '-v', 'error', '-select_streams', 'v:0',
-            '-show_entries', 'stream=pix_fmt,color_space,color_primaries',
-            '-of', 'default=noprint_wrappers=1', asset.path,
-          ]).toString();
-          clipIsHdr = out.includes('bt2020');
-        } catch {
-          clipIsHdr = false;
-        }
-      }
-      if (clipIsHdr) {
+      if (asset.isHdr ?? hdr) {
         vChain.push(
           'colorspace=all=bt709:ispace=bt2020nc:iprimaries=bt2020:itrc=bt2020-10:format=yuv420p',
           'curves=preset=increase_contrast',
@@ -1740,24 +1809,34 @@ async function buildRangeExportArgs({
         vChain.push(`rotate=${rad.toFixed(5)}:c=none:ow=rotw(${rad.toFixed(5)}):oh=roth(${rad.toFixed(5)})`);
       }
       const opKeyframes = c.keyframes?.opacity;
-      const changing = [];
       if (Array.isArray(opKeyframes) && opKeyframes.length > 0) {
-        changing.push(`geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*(${buildKeyframeExpr(opKeyframes, 1, 'T')})'`);
+        const alpha = `geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*(${buildKeyframeExpr(opKeyframes, 1, 'T')})'`;
+        vChain.push(...inClipTime([alpha], trimOffset));
       } else if (opacity < 0.999) {
         vChain.push(`colorchannelmixer=aa=${opacity.toFixed(3)}`);
       }
-      changing.push(...fadeFilters(c, trimOffset, trimOffset + clipVisibleDur));
-      vChain.push(...inClipTime(changing, trimOffset));
 
-      let ox = `(W-w)/2+(${Math.round(posX * (width / seqWidth))})`;
-      const slide = c.transitionIn;
-      if ((slide?.type === 'slide-left' || slide?.type === 'slide-right') && slide.duration > trimOffset + 0.01) {
-        const d = Math.min(Number(slide.duration), c.duration).toFixed(3);
-        const elapsed = minus('t', c.startTime - rangeStart);
-        ox += `${slide.type === 'slide-left' ? '+' : '-'}if(lt(${elapsed},${d}),W*(1-(${elapsed})/${d}),0)`;
-      }
+      // ทรานซิชันหัวและท้าย: ค่าทีละเฟรมจากสูตรเดียวกับจอพรีวิว
+      const first = rangeStart + startFrame / fps - c.startTime;
+      const ends = [{ transitionIn: c.transitionIn }, { transitionOut: c.transitionOut }].map((end) =>
+        Array.from({ length: frameCount }, (_, i) => transitionAt({ ...end, duration: c.duration }, Math.max(0, first + i / fps), width))
+      );
+      for (const end of ends) vChain.push(...fadeBy(end.map((at) => at.opacityMul), fps));
+
+      const slide = ends[0].map((at, i) => at.slideX + ends[1][i].slideX);
+      const slideX = slide.some((x) => x !== 0) ? `+${perFrame(slide, `t*${fps}-${startFrame}`)}` : '';
+      const ox = `(W-w)/2+(${Math.round(posX * (width / seqWidth))})${slideX}`;
       const oy = `(H-h)/2+(${Math.round(posY * (height / seqHeight))})`;
-      lay(idx, vChain, ox, oy, { startFrame, endFrame });
+      lay(`[${idx}:v]`, vChain, ox, oy, { startFrame, endFrame });
+
+      // เฟดดำและขาวเป็นชั้นสีทั้งจอเหนือคลิปนี้ เหมือนในจอพรีวิว
+      for (const end of ends) {
+        const dip = end.filter((at) => at.dipAmount > 0);
+        if (!dip.length) continue;
+        const from = startFrame + end.indexOf(dip[0]);
+        const color = `color=c=0x${dip[0].dipColor.slice(1)}:s=${width}x${height}:r=${fps},trim=end_frame=${dip.length},format=yuva420p,${REC709}`;
+        lay('', [color, ...fadeBy(dip.map((at) => at.dipAmount), fps)], 0, 0, { startFrame: from, endFrame: from + dip.length });
+      }
     }
 
   if (still) {
@@ -1854,7 +1933,7 @@ async function buildRangeExportArgs({
 
     // ติดป้ายสี Rec.709 ที่เฟรมด้วย — ffmpeg รุ่นใหม่ใช้ค่าจากเฟรม (unknown) แทน -color_trc ทำให้ QuickTime แสดงโทนเพี้ยน
     filterParts.push(
-      `[${currentVideoLabel}]setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709[vtagged]`
+      `[${currentVideoLabel}]${REC709}[vtagged]`
     );
     currentVideoLabel = 'vtagged';
     const colorTagArgs = ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv'];

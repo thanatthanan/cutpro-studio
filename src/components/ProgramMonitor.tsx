@@ -654,7 +654,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
             ) : null;
 
             const dipLayer =
-              trFx.dipColor && trFx.dipAmount > 0.005 ? (
+              zIdx >= 0 && trFx.dipColor && trFx.dipAmount > 0.005 ? (
                 <div
                   key={`${clip.id}_dip`}
                   style={{
@@ -662,7 +662,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                     inset: 0,
                     background: trFx.dipColor,
                     opacity: trFx.dipAmount,
-                    zIndex: zIdx + 1.5,
+                    zIndex: zIdx + 1, // เท่ากับคลิป แต่ตามหลังใน DOM จึงทับคลิปนี้และทุกชั้นใต้ลงไป (zIndex เป็นทศนิยมไม่ได้)
                     pointerEvents: 'none',
                   }}
                 />
