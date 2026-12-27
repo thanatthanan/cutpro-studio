@@ -11,6 +11,7 @@ import { LOOPS, MOVES, PIECES, resolveTitle, SHAPES } from '../shared/titleScene
 import { fontsOf, templateOf } from '../shared/titleTemplates.mjs';
 import { audibleTracks, isHeard, isSong, songName } from './music.mjs';
 import { extremesOf } from './pictureMotion.mjs';
+import { readPictureSize } from './pictureSize.mjs';
 import { relinkAssets } from './relink.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -32,21 +33,24 @@ const endOf = (c) => c.startTime + c.duration;
 const probed = new Map(); // ไฟล์เดิมที่ยังไม่เปลี่ยนไม่ต้องเปิดอ่านซ้ำทุกครั้งที่ตรวจ
 
 /** ข้อมูลจริงของไฟล์สื่อ · null = เปิดไม่ได้ */
-async function probe(file, { size, mtimeMs }) {
+async function probe({ path: file, mediaType }, { size, mtimeMs }) {
   const stamp = `${size}:${mtimeMs}`;
   const saved = probed.get(file);
   if (saved?.stamp === stamp) return saved.info;
   try {
     const fields = 'format=duration:format_tags:stream=codec_type,duration,width,height,pix_fmt:stream_disposition=attached_pic:stream_tags=rotate:stream_side_data=rotation';
-    const { stdout } = await execFileAsync('ffprobe', ['-v', 'error', '-show_entries', fields, '-of', 'json', file], { timeout: 30000 });
+    const [{ stdout }, photo] = await Promise.all([
+      execFileAsync('ffprobe', ['-v', 'error', '-show_entries', fields, '-of', 'json', file], { timeout: 30000 }),
+      mediaType === 'image' ? readPictureSize(file).catch(() => null) : null,
+    ]);
     const { format = {}, streams = [] } = JSON.parse(stdout);
     const picture = streams.find((s) => s.codec_type === 'video' && !s.disposition?.attached_pic);
     const turn = Math.abs(Number(picture?.tags?.rotate ?? picture?.side_data_list?.find((d) => d.rotation !== undefined)?.rotation ?? 0));
     const sideways = turn === 90 || turn === 270;
     const info = {
       duration: Number(format.duration) || 0,
-      width: sideways ? picture?.height : picture?.width,
-      height: sideways ? picture?.width : picture?.height,
+      width: photo?.w ?? (sideways ? picture?.height : picture?.width),
+      height: photo?.h ?? (sideways ? picture?.width : picture?.height),
       hasAudio: streams.some((s) => s.codec_type === 'audio'),
       tags: format.tags,
       seeThrough: /a|pal8/.test(String(picture?.pix_fmt ?? '').replace(/^gray/, '')) || /\.(webm|gif)$/i.test(file),
@@ -244,7 +248,7 @@ export async function checkProject(project, { file = null, uploadDir, roots, fon
       } else if (!offline.length) say('fix', 'ไม่พบไฟล์', atFile(id, assets[id].path), { text: 'ไม่พบไฟล์ คลิปที่ใช้ไฟล์นี้จะหายไปจากวิดีโอ' });
     }
   }
-  const real = await inParallel(usedIds.filter((id) => !gone.includes(id)), 6, (id) => probe(assets[id].path, stats.get(id)));
+  const real = await inParallel(usedIds.filter((id) => !gone.includes(id)), 6, (id) => probe(assets[id], stats.get(id)));
   for (const [id, info] of real) {
     const a = assets[id];
     if (!info) {

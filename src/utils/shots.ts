@@ -9,7 +9,7 @@ import {
   type TimelineClip,
   type Track,
 } from '../types/editor';
-import { fillFactor } from './autoCrop';
+import { fillFactor, fillScale } from './autoCrop';
 import { planProjectInsert } from './insertProject';
 import { endOf, isLibraryFile, joinWords, type SpokenItem } from './transcript';
 
@@ -105,7 +105,7 @@ export function placeShots(project: Project, shots: Placement[], uid: (prefix: s
       sourceStart,
       sourceDuration: asset.duration,
       enabled: true,
-      effects: { ...DEFAULT_EFFECTS, muted: true, scale: Math.min(400, Math.round(100 * fillFactor(asset, project.sequence))) },
+      effects: { ...DEFAULT_EFFECTS, muted: true, scale: fillScale(asset, project.sequence) },
       transitionIn: shorten(look.transitionIn, duration),
       transitionOut: shorten(look.transitionOut, duration),
     };
@@ -140,11 +140,12 @@ export function swapShot(clip: TimelineClip, before: MediaAsset, asset: MediaAss
   for (const k of MATCHED_COLOR) delete effects[k];
 
   const fit = (a: MediaAsset) => Math.min(sequence.width / a.width, sequence.height / a.height);
-  const fullBefore = 100 * fillFactor(before, sequence);
-  const full = effects.scale >= fullBefore - 1.5;
+  const fills = (v: number) => v >= 100 * fillFactor(before, sequence) - 1.5;
+  const full = fills(effects.scale);
   const boxed = Math.max((before.width * fit(before)) / (asset.width * fit(asset)), (before.height * fit(before)) / (asset.height * fit(asset)));
-  const ratio = full ? (100 * fillFactor(asset, sequence)) / fullBefore : boxed;
-  const scaled = (v: number) => Math.min(400, Math.round(v * ratio));
+  const ratio = full ? fillFactor(asset, sequence) / fillFactor(before, sequence) : boxed;
+  const least = full ? fillScale(asset, sequence) : 0; // ค่าที่เต็มจออยู่แล้ว ปัดเศษแล้วต้องยังเต็ม
+  const scaled = (v: number) => Math.max(fills(v) ? least : 0, Math.min(400, Math.round(v * ratio)));
   effects.scale = scaled(effects.scale);
   const keyframes: ClipKeyframes | undefined = clip.keyframes && { ...clip.keyframes };
   if (keyframes?.scale) keyframes.scale = keyframes.scale.map((k) => ({ ...k, value: scaled(k.value) }));

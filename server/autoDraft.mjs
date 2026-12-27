@@ -551,7 +551,7 @@ export async function buildAutoDraft(opts, ctx, report = () => {}) {
       };
       const crop = autoCrop ? fillFactor(asset) : 1;
       const cropMul = crop > 1.01 ? crop : 1;
-      const sc = (v) => Math.min(400, Math.round(v * cropMul));
+      const sc = (v) => Math.min(400, Math.ceil(v * cropMul - 1e-6)); // ปัดลงแล้วภาพ 3:4 ขาดขอบข้างละ 2 px
       clip.effects.scale = sc(100);
       if (sec.key === 'hook') {
         clip.keyframes = { scale: [{ time: 0, value: sc(108) }, { time: r3(tlDur), value: sc(115) }] };

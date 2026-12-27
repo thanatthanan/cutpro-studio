@@ -30,7 +30,7 @@ import { cutMotion } from '../utils/textStyle';
 import { TitleLook, dressTitles, fillTitles, newest, placeOf, titleName } from '../utils/titles';
 import { tracksUp } from '../utils/tracks';
 import { planProjectInsert } from '../utils/insertProject';
-import { withNewPaths } from '../utils/relink';
+import { applyRelink, RelinkResult } from '../utils/relink';
 import { addedByAi } from '../utils/transcript';
 import { changedSinceOpened, getAutosaveId, getTabProjectPath, getTabProjectVersion, restoreTabProject, saveTabProject } from '../utils/tabStorage';
 
@@ -444,8 +444,8 @@ export function useEditorStore() {
     []
   );
 
-  const relinkAssets = useCallback((relinked: Record<string, string>) => {
-    const next = withNewPaths(assetsRef.current, relinked);
+  const relinkAssets = useCallback((found: RelinkResult) => {
+    const next = applyRelink(assetsRef.current, found);
     assetsRef.current = next;
     setAssets(next);
   }, []);

@@ -9,6 +9,12 @@ export function fillFactor(asset: MediaAsset | undefined, seq: SequenceSettings)
   return fill / fit;
 }
 
+/** ขยาย v% ไป factor เท่า ปัดขึ้นเสมอ ปัดลงแล้วภาพ 4:3 ขาดขอบข้างละ 2 px */
+export const enlarge = (v: number, factor: number) => Math.min(400, Math.ceil(v * factor - 1e-6));
+
+/** Scale (%) ที่ภาพเต็มจอพอดี */
+export const fillScale = (asset: MediaAsset | undefined, seq: SequenceSettings) => enlarge(100, fillFactor(asset, seq));
+
 // true = หลัง crop ต้องขยายภาพเกิน ~10% (เช่น 1080p 16:9 → 9:16) ภาพจะนุ่ม/เบลอ
 export function isLowResCrop(asset: MediaAsset | undefined, seq: SequenceSettings): boolean {
   if (!asset || !asset.width || !asset.height) return false;
@@ -28,12 +34,11 @@ export function applyFillCrop(
   const scaleKfs = clip.keyframes?.scale;
   const minScale = scaleKfs && scaleKfs.length ? Math.min(...scaleKfs.map((k) => k.value)) : clip.effects.scale;
   if (minScale >= target - 1) return clip; // crop ไปแล้ว ไม่คูณซ้ำ
-  const mul = (v: number) => Math.min(400, Math.round(v * factor));
   return {
     ...clip,
-    effects: { ...clip.effects, scale: mul(clip.effects.scale) },
+    effects: { ...clip.effects, scale: enlarge(clip.effects.scale, factor) },
     keyframes: scaleKfs
-      ? { ...clip.keyframes, scale: scaleKfs.map((k) => ({ ...k, value: mul(k.value) })) }
+      ? { ...clip.keyframes, scale: scaleKfs.map((k) => ({ ...k, value: enlarge(k.value, factor) })) }
       : clip.keyframes,
   };
 }

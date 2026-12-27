@@ -1,7 +1,7 @@
 // ทำ Shorts 9:16 จากบทพูดของคลิปยาว: เลือกบรรทัด → ได้โปรเจกต์ใหม่ที่ตัดต่อไว้ให้ครบ
 // ค่าต่าง ๆ (ขนาด ตำแหน่ง จังหวะ ความดังเพลง) มาจาก Shorts ที่ทำเสร็จแล้วของช่อง · ไม่แตะคลิปยาวเลย
 import { DEFAULT_EFFECTS, type ClipEffects, type Marker, type MediaAsset, type ProjectData, type SequenceSettings, type TimelineClip, type Track } from '../types/editor';
-import { fillFactor } from './autoCrop';
+import { fillScale } from './autoCrop';
 import { applyPunch } from './jumpZoom';
 import { mergeRanges, removeTimeRanges, subtractRanges, type Range } from './silence';
 import { buildCues, commonLook, defaultLook, existingSubtitles, measurer, textClip, type SubtitleLook } from './subtitles';
@@ -516,7 +516,7 @@ function topmost(parts: Part[], span: Range): { shown: Part[]; empty: Range[] } 
 /** ภาพเต็มจอ 9:16 · สีที่ปรับไว้ยังอยู่ ส่วนขนาด ตำแหน่ง และครอปของจอแนวนอนไม่เอา */
 function fullScreen(c: Part, asset: MediaAsset): Part {
   const { zoomPunch: _z, zoomPunchDx: _x, zoomPunchDy: _y, cropLeft: _l, cropRight: _r, cropTop: _t, cropBottom: _b, ...effects } = c.effects;
-  const scale = Math.min(400, Math.ceil(100 * fillFactor(asset, { ...SHORT_FRAME, name: '', fps: 30 })));
+  const scale = fillScale(asset, { ...SHORT_FRAME, name: '', fps: 30 });
   return { ...c, keyframes: undefined, transitionIn: undefined, transitionOut: undefined, effects: { ...effects, posX: 0, posY: 0, scale, fadeIn: 0, fadeOut: 0, muted: true } };
 }
 

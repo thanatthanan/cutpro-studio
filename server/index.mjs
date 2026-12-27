@@ -28,6 +28,7 @@ import { checkProject } from './projectCheck.mjs';
 import { checkVideo } from './exportCheck.mjs';
 import { createTitles } from './titles.mjs';
 import { isMoving, linesExpr, movePicture } from './pictureMotion.mjs';
+import { ignoresTurn, readPictureSize } from './pictureSize.mjs';
 import { effectsAt, transitionAt } from '../shared/clipAt.mjs';
 import { createMusic } from './music.mjs';
 import { clipOf, isOldVersion, NO_FOLDER, OLD_VERSIONS, planNextVersion, saveNextVersion } from './versions.mjs';
@@ -209,6 +210,7 @@ async function probeMedia(filePath) {
   let mediaType = 'video';
   if (AUDIO_EXTS.has(ext)) mediaType = 'audio';
   else if (IMAGE_EXTS.has(ext)) mediaType = 'image';
+  const photoSize = mediaType === 'image' ? pictureSize(filePath) : null; // อ่านไปพร้อมกับที่เหลือ
 
   let duration = mediaType === 'image' ? 5 : 0;
   let width = 1920;
@@ -281,6 +283,8 @@ async function probeMedia(filePath) {
       thumbUrl = `/api/thumb/${thumbFile}`;
     }
   }
+  const seen = await photoSize;
+  if (seen) [width, height] = [seen.w, seen.h];
 
   return {
     id,
@@ -935,11 +939,22 @@ app.post('/api/reload-assets', async (req, res) => {
   }
 });
 
-// สื่อที่ย้ายที่หรือถูกล้างจากแคช: หาไฟล์เดิมแล้วส่ง path ใหม่กลับไป
+/** รูปที่งานจำขนาดไว้ผิด → { assetId: ขนาดจริง } · ก่อน 1.27.1 รูปแนวตั้งจากมือถือจำกว้างกับสูงสลับกัน */
+async function wrongPhotoSizes(assets) {
+  const sizes = {};
+  await inParallel(assets.filter((a) => a.mediaType === 'image' && fs.existsSync(a.path)), 4, async ({ id, path: file, width, height }) => {
+    const seen = await pictureSize(file);
+    if (seen && (seen.w !== width || seen.h !== height)) sizes[id] = { width: seen.w, height: seen.h };
+  });
+  return sizes;
+}
+
+// สื่อที่ย้ายที่หรือถูกล้างจากแคช: หาไฟล์เดิมแล้วส่ง path ใหม่กลับไป พร้อมขนาดรูปที่ต้องแก้
 app.post('/api/relink-assets', async (req, res) => {
   try {
     const { assets = [], projectPath = null } = req.body || {};
-    res.json(await relinkAssets(assets, { projectFile: projectPath, uploadDir: UPLOAD_DIR, roots: MEDIA_ROOTS }));
+    const found = await relinkAssets(assets, { projectFile: projectPath, uploadDir: UPLOAD_DIR, roots: MEDIA_ROOTS });
+    res.json({ ...found, sizes: await wrongPhotoSizes(assets.map((a) => ({ ...a, path: found.relinked[a.id] ?? a.path }))) });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -1527,19 +1542,8 @@ const videoColor = oncePerFile(
   () => ({})
 );
 
-/** ขนาดของภาพที่เห็นจริง หมุนตามป้ายที่กล้องติดไว้แล้ว (FFmpeg กับ Chrome หมุนให้เอง) · solid = ทึบทั้งภาพ */
-const pictureSize = oncePerFile(
-  async (file) => {
-    const entries = 'frame=width,height,pix_fmt:frame_side_data=rotation:stream_tags=alpha_mode';
-    const { stdout } = await execFileAsync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-read_intervals', '%+#1', '-show_entries', entries, '-of', 'json', file]);
-    const { frames, streams } = JSON.parse(stdout);
-    const { width, height, pix_fmt: format, side_data_list: extra = [] } = frames[0];
-    const sideways = Math.abs(extra.find((x) => x.rotation !== undefined)?.rotation ?? 0) % 180 === 90;
-    const solid = !/a|pal8/.test(format.replace(/^gray/, '')) && streams?.[0]?.tags?.alpha_mode !== '1';
-    return sideways ? { w: height, h: width, solid } : { w: width, h: height, solid };
-  },
-  () => null
-);
+/** ขนาดของภาพที่เห็นจริง · null = อ่านไม่ได้ */
+const pictureSize = oncePerFile(readPictureSize, () => null);
 
 /**
  * ไฟล์รูปที่สีเป็น sRGB · รูปที่มีโปรไฟล์สีอื่น เช่น Display P3 จากมือถือ Chrome แปลงให้เอง แต่ FFmpeg ไม่แปลง สีสดจึงซีดกว่าในแอป
@@ -1875,7 +1879,7 @@ async function buildRangeExportArgs({
       let passed = 0;
       if (part) inputArgs.push('-threads', String(THREADS));
       if (asset.mediaType === 'image') {
-        inputArgs.push('-loop', '1', '-t', Math.max(1 / fps, lasts).toFixed(4), '-i', photo);
+        inputArgs.push(...(ignoresTurn(photo) ? ['-noautorotate'] : []), '-loop', '1', '-t', Math.max(1 / fps, lasts).toFixed(4), '-i', photo);
       } else {
         // ช่วงที่เริ่มกลางคลิป: ข้ามต้นฉบับไปเป็นจำนวนเฟรมเต็ม เฟรมที่ได้จึงตรงกับเมื่อเรนเดอร์รวดเดียว · เหลือท้ายไฟล์ไว้เสมอเผื่อต้องค้างภาพสุดท้าย
         // ไฟล์ที่เฟรมห่างไม่เท่ากัน (มือถือบางรุ่น) และ webm (เก็บเวลาละเอียดแค่ 1 ms) นับเป็นเฟรมไม่ได้ ข้ามไม่ถึง 10 วินาทีจึงเล่นมาจากต้นคลิป

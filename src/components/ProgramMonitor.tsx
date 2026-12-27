@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { ClipEffects, MediaAsset, SequenceSettings, TextStyle, TimelineClip, Track } from '../types/editor';
 import { formatTimecode } from '../utils/timecode';
+import { fillScale } from '../utils/autoCrop';
 import { evaluateClipEffects, evaluateClipTransition } from '../utils/clipEvaluation';
 import { colorChannels, feColorMatrixValues } from '../utils/colorMatrix';
 
@@ -566,10 +567,6 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     const boxH = baseH * (ef.scale / 100);
     const centerX = stageSize.w / 2 + (ef.posX + trFx.slideX) * scaleFactorX;
     const centerY = stageSize.h / 2 + ef.posY * scaleFactorY;
-    const fillScale = Math.min(
-      400,
-      Math.max(100, Math.round(Math.max(stageSize.w / baseW, stageSize.h / baseH) * 100))
-    );
     return {
       clip: selectedVisibleClip,
       ef,
@@ -577,7 +574,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       boxH,
       left: centerX - boxW / 2,
       top: centerY - boxH / 2,
-      fillScale,
+      fill: fillScale(assets[selectedVisibleClip.assetId], sequence),
     };
   })();
 
@@ -1122,19 +1119,19 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
               {Math.round(hudEf?.posY ?? selectedVisibleClip.effects.posY)} · {Math.round(hudEf?.scale ?? selectedVisibleClip.effects.scale)}%
               {hasTransformKf ? ' ◆' : ''}
             </span>
-            {selectedVisualInfo && selectedVisualInfo.fillScale > 102 && (
+            {selectedVisualInfo && selectedVisualInfo.fill > 102 && (
               <>
                 <button
                   className="monitor-hud-btn"
                   onClick={() => {
                     onCaptureHistory();
                     setAbsolute(selectedVisualInfo.clip.id, {
-                      scale: selectedVisualInfo.fillScale,
+                      scale: selectedVisualInfo.fill,
                     });
                   }}
-                  title={`ขยายให้เต็มเฟรม (${selectedVisualInfo.fillScale}%)`}
+                  title={`ขยายให้เต็มเฟรม (${selectedVisualInfo.fill}%)`}
                 >
-                  Fill {selectedVisualInfo.fillScale}%
+                  Fill {selectedVisualInfo.fill}%
                 </button>
                 <button
                   className="monitor-hud-btn"

@@ -34,7 +34,7 @@ import { SaveConflict, SaveConflictModal } from './components/SaveConflictModal'
 import { RecoverModal, RecoverView, UnsavedWork } from './components/RecoverModal';
 import type { ProjectCopy } from './components/CopiesList';
 import { getAutosaveId, getTabProjectPath, getTabProjectVersion, openAutosaveIds, setTabProjectPath, startNewAutosave } from './utils/tabStorage';
-import { RelinkResult, relinkMessage, withNewPaths } from './utils/relink';
+import { applyRelink, RelinkResult, relinkMessage } from './utils/relink';
 import { projectName, versionLabel } from './utils/projectName';
 import { shortcutKey } from './utils/shortcutKey';
 import { slipBy, slipGroup, slipRoom } from './utils/slip';
@@ -966,18 +966,18 @@ export default function App() {
   // ไฟล์สื่อที่ย้ายที่หรือถูกล้างจากแคช: หาไฟล์เดิมบน NAS / ที่สำรองมือถือ แล้วลิงก์ใหม่
   const relinkMissingMedia = async (): Promise<RelinkResult> => {
     const assets = Object.values(latestStoreRef.current.assets);
-    if (assets.length === 0) return { relinked: {}, missing: [], offline: [] };
+    if (assets.length === 0) return { relinked: {}, sizes: {}, missing: [], offline: [] };
     const res = await fetch('/api/relink-assets', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        assets: assets.map(({ id, name, path, size }) => ({ id, name, path, size })),
+        assets: assets.map(({ id, name, path, size, mediaType, width, height }) => ({ id, name, path, size, mediaType, width, height })),
         projectPath: getTabProjectPath(),
       }),
     });
     if (!res.ok) throw new Error('Relink failed');
     const out: RelinkResult = await res.json();
-    if (Object.keys(out.relinked).length > 0) latestStoreRef.current.relinkAssets(out.relinked);
+    if (Object.keys({ ...out.relinked, ...out.sizes }).length > 0) latestStoreRef.current.relinkAssets(out);
     return out;
   };
 
@@ -991,7 +991,7 @@ export default function App() {
       const message = relinkMessage(out);
       if (!message) return;
       latestStoreRef.current.showToast(message, 8000);
-      const moved = Object.entries(withNewPaths(latestStoreRef.current.assets, out.relinked)).filter(([id]) => out.relinked[id]);
+      const moved = Object.entries(applyRelink(latestStoreRef.current.assets, out)).filter(([id]) => out.relinked[id]);
       if (moved.length === 0) return;
       const res = await fetch('/api/reload-assets', {
         method: 'POST',
@@ -1013,7 +1013,7 @@ export default function App() {
       const res = await fetch('/api/reload-assets', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ assets: withNewPaths(store.assets, relink.relinked) }),
+        body: JSON.stringify({ assets: applyRelink(store.assets, relink) }),
       });
       if (!res.ok) throw new Error('Reload failed');
       const data = await res.json();
