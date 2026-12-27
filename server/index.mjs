@@ -34,7 +34,7 @@ import { createMusic } from './music.mjs';
 import { clipOf, isOldVersion, NO_FOLDER, OLD_VERSIONS, planNextVersion, saveNextVersion } from './versions.mjs';
 import { createCopies } from './copies.mjs';
 import { createDraft } from './draft.mjs';
-import { inBudget, inParallel } from './parallel.mjs';
+import { drawInTurn, inBudget, inParallel } from './parallel.mjs';
 
 const execFileAsync = promisify(execFile);
 const APP_VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -413,13 +413,23 @@ app.post('/api/project/check', async (req, res) => {
 });
 
 // ภาพของไทม์ไลน์ ณ เวลาต่าง ๆ วาดด้วยตัวเดียวกับ Export (คำสั่ง ./cutpro show) · อ่านอย่างเดียว
+const FRAME_LIMIT = 60; // วินาทีต่อภาพ ไฟล์ที่อ่านไม่ออกจะได้ไม่ขวางคิวของคนอื่น
 app.post('/api/project/frames', async (req, res) => {
+  // คำสั่งถูกตัดกลางทาง หรือมีภาพหนึ่งวาดไม่ได้: หยุดภาพที่เหลือทันที · ต้องฟังจาก res เพราะ req ปิดตั้งแต่อ่านคำขอจบ
+  // ปิดเองด้วย SIGKILL: ถ้าส่ง signal ให้ execFile จะได้ SIGTERM ซึ่ง FFmpeg ที่ค้างอยู่ไม่รับ และคืนที่ว่างในคิวก่อนตัวเก่าจบจริง
+  const gone = new AbortController();
+  const { signal } = gone;
+  const running = new Set();
+  res.on('close', () => {
+    gone.abort();
+    for (const child of running) child.kill('SIGKILL');
+  });
   try {
     const { path: file, times = [], height: tall = 960 } = req.body || {};
     const { sequence, tracks, clips, assets } = parseProject(readProjectText(file));
     const { width: seqWidth, height: seqHeight, fps } = sequence;
     const [width, height] = [seqWidth, seqHeight].map((v) => 2 * Math.round((v * tall) / seqHeight / 2));
-    const frames = await inParallel(times.slice(0, 80), 4, async (t) => {
+    const draw = async (t) => {
       const rangeStart = Math.floor(Number(t) * fps + 1e-6) / fps;
       const { ffmpegArgs, tempFiles } = await buildRangeExportArgs({
         tracks, clips, assets,
@@ -427,14 +437,21 @@ app.post('/api/project/frames', async (req, res) => {
         rangeStart, rangeEnd: rangeStart + 1 / fps, outputPath: 'pipe:1', jobId: crypto.randomUUID(), still: true,
       });
       try {
-        const { stdout } = await execFileAsync('ffmpeg', ffmpegArgs, { encoding: 'buffer', maxBuffer: 1 << 26 });
+        signal.throwIfAborted();
+        const ffmpeg = execFileAsync('ffmpeg', ffmpegArgs, { encoding: 'buffer', maxBuffer: 1 << 26, timeout: FRAME_LIMIT * 1000, killSignal: 'SIGKILL' });
+        running.add(ffmpeg.child);
+        const { stdout } = await ffmpeg.finally(() => running.delete(ffmpeg.child));
         return { t: Number(t), jpeg: stdout.toString('base64') };
+      } catch (err) {
+        throw err.killed && !signal.aborted ? new Error(`ภาพที่ ${t} วิ ใช้เวลาเกิน ${FRAME_LIMIT} วินาที ไฟล์ต้นฉบับอาจอ่านไม่ได้ตอนนี้ ลองสั่งใหม่`) : err;
       } finally {
         dropTemp(tempFiles);
       }
-    });
+    };
+    const frames = await inParallel(times.slice(0, 80), 4, (t) => drawInTurn(() => draw(t), signal));
     res.json({ width, height, frames });
   } catch (err) {
+    if (signal.aborted) return;
     res.status(err.code === 'ENOENT' ? 404 : 400).json({ error: `วาดภาพจากโปรเจกต์นี้ไม่ได้: ${err.message.split('\n')[0]}` });
   }
 });
@@ -1877,7 +1894,8 @@ async function buildRangeExportArgs({
       const gone = Math.min(skipped / fps, clipVisibleDur);
       const lasts = Math.min(clipVisibleDur - gone, frameCount / fps + 0.3); // ช่วงที่จบก่อนคลิปไม่ต้องอ่านต่อ
       let passed = 0;
-      if (part) inputArgs.push('-threads', String(THREADS));
+      // ไม่บอก FFmpeg จะใช้ทุกคอร์และหน่วยความจำกว่าสองเท่า ภาพนิ่งไม่เร็วขึ้นเลย ส่วน Export ที่ทำรวดเดียวเปิดอยู่ตัวเดียวและเร็วขึ้นราว 18% จึงปล่อยไว้
+      if (part || still) inputArgs.push('-threads', String(THREADS));
       if (asset.mediaType === 'image') {
         inputArgs.push(...(ignoresTurn(photo) ? ['-noautorotate'] : []), '-loop', '1', '-t', Math.max(1 / fps, lasts).toFixed(4), '-i', photo);
       } else {

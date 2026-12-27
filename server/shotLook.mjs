@@ -4,6 +4,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { HDR_TO_SDR_FILTERS } from './colorMatrix.mjs';
+import { drawInTurn } from './parallel.mjs';
 
 const execFileAsync = promisify(execFile);
 const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
@@ -30,7 +31,12 @@ export async function watch(asset, from, seconds, { w, h, x, y }) {
   const part = `crop=iw*${r3(w)}:ih*${r3(h)}:iw*${r3(x)}:ih*${r3(y)}`;
   const time = asset.mediaType === 'image' ? [] : ['-hwaccel', 'videotoolbox', '-ss', String(from), '-t', String(seconds)];
   const filters = [...(time.length ? [`fps=${PER_SECOND}`] : []), part, ...(asset.isHdr ? HDR_TO_SDR_FILTERS : []), `scale=${SEE}:${SEE}:flags=area`, 'format=rgb24'];
-  const { stdout } = await execFileAsync('ffmpeg', ['-nostdin', '-v', 'error', ...time, '-i', asset.path, '-map', '0:v:0', '-vf', filters.join(','), '-f', 'rawvideo', 'pipe:1'], { encoding: 'buffer', maxBuffer: 1 << 28 });
+  const args = ['-nostdin', '-v', 'error', ...time, '-i', asset.path, '-map', '0:v:0', '-vf', filters.join(','), '-f', 'rawvideo', 'pipe:1'];
+  // ไฟล์ที่อ่านไม่ออกต้องไม่ค้างอยู่ในคิว ช็อตยาวให้เวลาเพิ่มตามความยาว
+  const limits = { timeout: Math.ceil(60 + 2 * seconds) * 1000, killSignal: 'SIGKILL' };
+  const { stdout } = await drawInTurn(() => execFileAsync('ffmpeg', args, { encoding: 'buffer', maxBuffer: 1 << 28, ...limits })).catch((err) => {
+    throw err.killed ? new Error(`อ่านภาพจาก ${asset.name} นานเกินไป ไฟล์ต้นฉบับอาจอ่านไม่ได้ตอนนี้ ลองสั่งใหม่`) : err;
+  });
   const size = SEE * SEE * 3;
   return Array.from({ length: Math.floor(stdout.length / size) }, (_, i) => stdout.subarray(i * size, (i + 1) * size));
 }

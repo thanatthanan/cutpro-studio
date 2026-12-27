@@ -26,3 +26,27 @@ export async function inBudget(tasks, limit, lanes, fn) {
     } else await Promise.race(busy.keys());
   }
 }
+
+/** คิวที่ทุกคำขอใช้ร่วมกัน ทำพร้อมกันไม่เกิน lanes งาน มาก่อนได้ก่อน · signal = ผู้เรียกเลิกรอแล้ว ถึงคิวก็ไม่ต้องทำ */
+export function createQueue(lanes) {
+  const waiting = [];
+  let busy = 0;
+  return async function inTurn(fn, signal) {
+    if (busy < lanes) busy++;
+    else await new Promise((go) => waiting.push(go));
+    try {
+      signal?.throwIfAborted();
+      return await fn();
+    } finally {
+      const next = waiting.shift();
+      if (next) next(); // ยกที่ว่างให้งานถัดไปเลย busy จึงเท่าเดิม
+      else busy--;
+    }
+  };
+}
+
+/**
+ * คิวเดียวของทั้งแอปสำหรับ FFmpeg ที่เปิดฟุตเทจมาดูภาพ (คำสั่ง ./cutpro show และการร่างคลิป) สั่งพร้อมกันกี่คำสั่งก็ไม่เกิน 4 ตัว
+ * เดิมจำกัดแยกทีละคำขอ หลายคำขอซ้อนกันเคยเปิดพร้อมกัน 23 ตัวจนหน่วยความจำหมดและเครื่องค้าง · Export มีงบของตัวเอง (inBudget)
+ */
+export const drawInTurn = createQueue(4);
