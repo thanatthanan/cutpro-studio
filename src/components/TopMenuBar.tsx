@@ -27,6 +27,7 @@ import {
   X,
 } from 'lucide-react';
 import { ProjectData, SequenceSettings } from '../types/editor';
+import { queueText } from '../utils/exportQueue';
 import { ExportJobState } from './ExportModal';
 import { countProblems, worstLevel } from '../utils/exportCheck';
 
@@ -382,7 +383,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
           {exportJob.status === 'running' ? (
             <>
               <Loader2 size={14} className="spin-icon" />
-              Export {exportJob.progress}%
+              {exportJob.queue ? 'รอคิว Export' : `Export ${exportJob.progress}%`}
             </>
           ) : exportJob.status === 'done' ? (
             <>
@@ -406,10 +407,12 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
             <div className="export-top-bar-info">
               <Loader2 size={13} className="spin-icon" color="var(--accent-hover)" />
               <span className="export-top-bar-title">
-                กำลัง Export: <b>{exportFileName}</b>
+                {exportJob.queue ? 'รอคิว Export' : 'กำลัง Export'}: <b>{exportFileName}</b>
               </span>
               <span className="export-top-bar-meta">
-                {exportJob.progress === 0
+                {exportJob.queue
+                  ? queueText(exportJob.queue)
+                  : exportJob.progress === 0
                   ? `กำลังเตรียมเรนเดอร์ (${exportJob.elapsedSec}s)...`
                   : `${exportJob.codec} · ${exportJob.elapsedSec}s`}
               </span>
@@ -421,7 +424,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
               />
             </div>
             <div className="export-top-bar-actions">
-              <span className="export-top-bar-pct">{exportJob.progress}%</span>
+              {!exportJob.queue && <span className="export-top-bar-pct">{exportJob.progress}%</span>}
               <button className="btn" style={{ padding: '2px 8px', fontSize: 10.5 }} onClick={onOpenExport}>
                 รายละเอียด
               </button>

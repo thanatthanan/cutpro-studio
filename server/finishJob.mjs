@@ -215,7 +215,7 @@ export async function runFinishJob(opts, deps, report) {
       if (!job) throw new Error('งาน Export หายไป');
       report(
         18 + Math.round((job.progress || 0) * 0.72),
-        job.phase === 'loudness' ? `ปรับเสียงเป็น ${TARGET_LUFS} LUFS...` : `กำลัง Export... ${job.progress || 0}%`
+        job.phase === 'queued' ? 'รอ Export งานอื่นให้เสร็จก่อน...' : job.phase === 'loudness' ? `ปรับเสียงเป็น ${TARGET_LUFS} LUFS...` : `กำลัง Export... ${job.progress || 0}%`
       );
       if (job.status === 'done') {
         if (job.check?.running) {

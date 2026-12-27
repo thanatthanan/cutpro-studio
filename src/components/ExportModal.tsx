@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { X, FolderOpen, Download, CheckCircle2, AlertCircle, ExternalLink, Minimize2 } from 'lucide-react';
 import { MediaAsset, SequenceSettings, TimelineClip, Track } from '../types/editor';
 import { formatTimecode } from '../utils/timecode';
+import { queueText, type ExportQueue } from '../utils/exportQueue';
 import { loudnessSummary } from '../utils/loudness';
 import { worstLevel, type VideoCheck } from '../utils/exportCheck';
 import { AfterExport, BeforeExport } from './ExportCheck';
@@ -16,6 +17,8 @@ export interface ExportJobState {
   outputPath: string;
   errorMsg: string;
   phase?: string | null;
+  /** ยังรอคิวอยู่ (แอป Export ทีละงาน) */
+  queue?: ExportQueue | null;
   loudness?: ExportLoudnessResult | null;
   /** ผลตรวจวิดีโอที่ได้ (ตรวจต่อเบื้องหลังหลังไฟล์เสร็จ) */
   check?: VideoCheck | null;
@@ -307,13 +310,15 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             <div style={{ marginTop: 8 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6, fontSize: 11.5 }}>
                 <span>
-                  {exportJob.phase === 'loudness'
+                  {exportJob.queue
+                    ? `รอคิว: ${queueText(exportJob.queue)}`
+                    : exportJob.phase === 'loudness'
                     ? `กำลังวัดและปรับความดังเสียง · ${elapsedSec}s`
                     : progress === 0
                     ? `กำลังเตรียมข้อความ & แปลงสี HDR (${elapsedSec}s)...`
                     : `กำลังเรนเดอร์ด้วย FFmpeg (${exportJob.codec || preset.codec}) · ${elapsedSec}s`}
                 </span>
-                <b>{progress}%</b>
+                {!exportJob.queue && <b>{progress}%</b>}
               </div>
               <div style={{ height: 8, background: '#141414', borderRadius: 4, overflow: 'hidden' }}>
                 <div

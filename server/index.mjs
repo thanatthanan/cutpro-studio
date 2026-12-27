@@ -34,7 +34,7 @@ import { createMusic } from './music.mjs';
 import { clipOf, isOldVersion, NO_FOLDER, OLD_VERSIONS, planNextVersion, saveNextVersion } from './versions.mjs';
 import { createCopies } from './copies.mjs';
 import { createDraft } from './draft.mjs';
-import { drawInTurn, inBudget, inParallel } from './parallel.mjs';
+import { drawInTurn, endOrStall, exportInTurn, inBudget, inParallel } from './parallel.mjs';
 
 const execFileAsync = promisify(execFile);
 const APP_VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -2166,7 +2166,29 @@ function placeExport(job, mayReplace) {
 function watchProcess(job, proc) {
   job.running.add(proc);
   proc.once('close', () => job.running.delete(proc));
-  if (job.status === 'cancelled') proc.kill();
+  if (job.status === 'cancelled') proc.kill('SIGKILL');
+}
+
+/** หยุดทุกโปรเซสของงานนี้ทันที ไฟล์ที่ทำค้างถูกลบอยู่แล้ว · SIGTERM ให้ FFmpeg เขียนไฟล์ให้จบก่อน และตัวที่ค้างอยู่ไม่รับ คิวจึงไม่ว่างเสียที */
+function stopProcesses(job) {
+  for (const proc of job.running) proc.kill('SIGKILL');
+}
+
+/** วินาที CPU ที่โปรเซสของงานนี้ใช้ไปแล้ว */
+async function cpuUsed(job) {
+  const pids = [...job.running].map((proc) => proc.pid).filter(Boolean);
+  if (!pids.length) return 0;
+  const { stdout } = await execFileAsync('ps', ['-o', 'time=', '-p', pids.join()]);
+  return stdout.trim().split(/\s+/).reduce((sum, time) => sum + time.split(':').reduce((whole, part) => whole * 60 + Number(part), 0), 0);
+}
+
+/** งานที่ยังรอคิวอยู่: เหลืออีกกี่งานข้างหน้า และตอนนี้กำลังทำงานไหน · null = ไม่ได้รอ */
+function placeInQueue(job) {
+  if (job.phase !== 'queued') return null;
+  const all = [...exportJobs.values()]; // เรียงตามที่สั่ง
+  const before = all.slice(0, all.indexOf(job)).filter((j) => j.status === 'running');
+  const now = before.findLast((j) => j.phase !== 'queued');
+  return { ahead: before.length, name: now ? path.basename(now.outputPath) : null, progress: now?.progress ?? 0 };
 }
 
 // หลังเรนเดอร์เสร็จ: ถ้าเปิด "ปรับความดังมาตรฐาน" ให้วัดและปรับเสียงทั้งไฟล์ แล้วเปลี่ยนเป็นชื่อจริงก่อนบอกว่าเสร็จ
@@ -2254,6 +2276,7 @@ app.post('/api/export', (req, res) => {
     const job = {
       id: jobId,
       status: 'running',
+      phase: 'queued',
       progress: 0,
       outputPath,
       workPath,
@@ -2323,7 +2346,7 @@ app.post('/api/export', (req, res) => {
         if (cancelled() || failure) return;
         await task.start().catch((err) => {
           failure ??= err;
-          for (const proc of job.running) proc.kill();
+          stopProcesses(job);
         });
       });
       if (failure) throw failure;
@@ -2333,7 +2356,9 @@ app.post('/api/export', (req, res) => {
       await run(['-y', '-f', 'concat', '-safe', '0', '-i', list, '-i', sound, '-map', '0:v', '-map', '1:a', '-c', 'copy', '-movflags', '+faststart', workPath], 'Concat');
     };
 
-    (async () => {
+    const work = async () => {
+      if (cancelled()) return; // ยกเลิกตั้งแต่ยังรอคิว
+      Object.assign(job, { phase: null, startedAt: Date.now() });
       try {
         dropLeftovers();
         const clipCount = clips.filter((c) => c.enabled !== false && c.startTime + c.duration > rangeStart && c.startTime < rangeEnd).length;
@@ -2348,7 +2373,8 @@ app.post('/api/export', (req, res) => {
         if (cancelled() || !rendered) temp.push(workPath);
         dropTemp(temp);
       }
-    })();
+    };
+    void exportInTurn(() => endOrStall(work(), () => cpuUsed(job)));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -2364,6 +2390,7 @@ app.get('/api/export/:jobId', (req, res) => {
     outputPath: job.outputPath,
     error: job.error,
     phase: job.phase || null,
+    queue: placeInQueue(job),
     loudness: job.loudness || null,
     check: job.check || null,
     elapsedSec: Math.round((Date.now() - job.startedAt) / 1000),
@@ -2374,7 +2401,7 @@ app.post('/api/export/:jobId/cancel', (req, res) => {
   const job = exportJobs.get(req.params.jobId);
   if (!job) return res.status(404).json({ error: 'Job not found' });
   job.status = 'cancelled';
-  for (const proc of job.running) proc.kill();
+  stopProcesses(job);
   res.json({ ok: true });
 });
 

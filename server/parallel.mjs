@@ -1,3 +1,5 @@
+import { setTimeout as sleep } from 'node:timers/promises';
+
 /** ทำทีละ n งานพร้อมกัน · ผลลัพธ์เรียงตามเดิม */
 export async function inParallel(items, n, fn) {
   const results = [];
@@ -47,6 +49,29 @@ export function createQueue(lanes) {
 
 /**
  * คิวเดียวของทั้งแอปสำหรับ FFmpeg ที่เปิดฟุตเทจมาดูภาพ (คำสั่ง ./cutpro show และการร่างคลิป) สั่งพร้อมกันกี่คำสั่งก็ไม่เกิน 4 ตัว
- * เดิมจำกัดแยกทีละคำขอ หลายคำขอซ้อนกันเคยเปิดพร้อมกัน 23 ตัวจนหน่วยความจำหมดและเครื่องค้าง · Export มีงบของตัวเอง (inBudget)
+ * เดิมจำกัดแยกทีละคำขอ หลายคำขอซ้อนกันเคยเปิดพร้อมกัน 23 ตัวจนหน่วยความจำหมดและเครื่องค้าง · Export มีคิวของตัวเอง (exportInTurn)
  */
 export const drawInTurn = createQueue(4);
+
+/**
+ * Export ทำทีละงานทั้งแอป แต่ละงานใช้ตัวเข้ารหัสในชิปและงบหน่วยความจำเต็มอยู่แล้ว (inBudget)
+ * วัดกับ 4K 3 งาน: ทำพร้อมกันใช้ 3.9 GB และทุกงานเสร็จที่ 20.5 วิ · ทีละงานใช้ 1.9 GB งานแรกเสร็จที่ 7.6 วิ
+ */
+export const exportInTurn = createQueue(1);
+
+/**
+ * รอจน work จบ หรือค้างจน meter (วินาที CPU ที่ใช้ไป) ไม่ขยับครบ times รอบ รอบละ every วินาที เช่นตอน NAS หลุด งานถัดไปในคิวจะได้ไม่ต้องรอตลอดไป
+ * งานที่ค้างไม่ถูกหยุด อ่านไฟล์ได้อีกเมื่อไรก็ทำต่อ · นับเป็นรอบ ไม่ใช่เวลา เครื่องที่เพิ่งตื่นจากพักจึงไม่นับว่าค้าง
+ * วัดไม่ได้ (meter ล้ม) ถือว่ายังทำอยู่
+ */
+export async function endOrStall(work, meter, { every = 15, times = 12 } = {}) {
+  let ended = false;
+  const end = work.finally(() => (ended = true));
+  for (let [last, still] = [NaN, 0]; !ended && still < times; ) {
+    await Promise.race([end, sleep(every * 1000, null, { ref: false })]);
+    if (ended) return;
+    const now = await meter().catch(() => NaN);
+    still = Math.abs(now - last) < 0.1 ? still + 1 : 0; // FFmpeg ที่รอไฟล์อยู่ใช้ CPU ไม่ถึง 0.01 วินาทีต่อรอบ
+    last = now;
+  }
+}

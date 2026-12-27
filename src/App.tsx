@@ -246,6 +246,7 @@ export default function App() {
             progress: data.progress || 0,
             elapsedSec: data.elapsedSec || 0,
             phase: data.phase || null,
+            queue: data.queue || null,
           }));
         }
       } catch {}
