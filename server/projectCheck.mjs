@@ -10,6 +10,7 @@ import { promisify } from 'node:util';
 import { LOOPS, MOVES, PIECES, resolveTitle, SHAPES } from '../shared/titleScene.mjs';
 import { fontsOf, templateOf } from '../shared/titleTemplates.mjs';
 import { audibleTracks, isHeard, isSong, songName } from './music.mjs';
+import { extremesOf } from './pictureMotion.mjs';
 import { relinkAssets } from './relink.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -72,21 +73,27 @@ async function inParallel(items, n, fn) {
 
 /**
  * ภาพของคลิปขาดจากขอบจอมากสุดกี่ px และต้อง scale อย่างน้อยเท่าไรจึงเต็ม · null = เต็มจอ (หรือหมุนอยู่ ไม่เดา)
- * คิดแบบเดียวกับ Export: ย่อให้พอดีจอก่อน แล้วคูณ scale เลื่อนด้วย posX/posY ตัดขอบด้วย crop
+ * คิดแบบเดียวกับ Export: ย่อให้พอดีจอก่อน แล้วคูณ scale เลื่อนด้วย posX/posY ตัดขอบด้วย crop · ภาพที่ขยับด้วย keyframe ดูตอนที่ขาดมากสุด
  */
-export function shortOfFrame({ effects: ef }, { width: w, height: h }, { width: W, height: H }) {
-  if (!w || !h || Math.abs(ef.rotation || 0) > 0.1) return null;
+export function shortOfFrame(clip, { width: w, height: h }, { width: W, height: H }) {
+  const { rotation, cropLeft, cropRight, cropTop, cropBottom } = clip.effects;
+  if (!w || !h || Math.abs(rotation || 0) > 0.1) return null;
   const fit = Math.min(W / w, H / h);
-  const k = (fit * (ef.scale ?? 100)) / 100;
   const short = (size, frame, shift, cutBefore, cutAfter) => {
-    const from = frame / 2 + shift - (size * k) / 2;
-    return Math.max(from + (size * k * (cutBefore || 0)) / 100, frame - from - size * k * (1 - (cutAfter || 0) / 100));
+    const from = frame / 2 + shift - size / 2;
+    return Math.max(from + (size * (cutBefore || 0)) / 100, frame - from - size * (1 - (cutAfter || 0) / 100));
   };
-  const [x, y] = [ef.posX || 0, ef.posY || 0];
-  const px = Math.max(short(w, W, x, ef.cropLeft, ef.cropRight), short(h, H, y, ef.cropTop, ef.cropBottom));
+  const places = extremesOf(clip).map((ef) => {
+    const k = (fit * (ef.scale ?? 100)) / 100;
+    const [x, y] = [ef.posX || 0, ef.posY || 0];
+    return {
+      px: Math.max(short(w * k, W, x, cropLeft, cropRight), short(h * k, H, y, cropTop, cropBottom)),
+      scale: Math.ceil((Math.max((W + 2 * Math.abs(x)) / w, (H + 2 * Math.abs(y)) / h) / fit) * 100),
+    };
+  });
+  const px = Math.max(...places.map((p) => p.px));
   if (px <= EDGE) return null;
-  const cropped = ef.cropLeft || ef.cropRight || ef.cropTop || ef.cropBottom;
-  return { px: Math.round(px), scale: cropped ? null : Math.ceil(Math.max((W + 2 * Math.abs(x)) / w, (H + 2 * Math.abs(y)) / h) / fit * 100) };
+  return { px: Math.round(px), scale: cropLeft || cropRight || cropTop || cropBottom ? null : Math.max(...places.map((p) => p.scale)) };
 }
 
 /** 65.2 → "01:05" */
@@ -205,18 +212,17 @@ export async function checkProject(project, { file = null, uploadDir, roots, fon
     for (const x of [c.transitionIn, c.transitionOut]) {
       if (x && !TRANSITIONS.has(x.type)) say('fix', `ไม่มีทรานซิชันชื่อ "${x.type}" จึงไม่ทำงาน ใช้ได้: ${[...TRANSITIONS].slice(1).join(', ')}`, at);
     }
+    const broken = Object.entries(c.keyframes ?? {}).filter(([, list]) => !Array.isArray(list) || !list.every((k) => isNumber(k?.time) && isNumber(k?.value)));
+    for (const [key] of broken) say('fix', `keyframes.${key} ต้องเป็นรายการของ { time, value }`, at);
     for (const [key, [min, max]] of Object.entries(LIMITS)) {
-      const v = c.effects?.[key];
-      if (v !== undefined && !(isNumber(v) && v >= min && v <= max)) say('fix', `${key} ต้องอยู่ระหว่าง ${min} ถึง ${max}`, label(c, `(${v})`));
-    }
-    for (const [key, list] of Object.entries(c.keyframes ?? {})) {
-      if (!Array.isArray(list) || !list.every((k) => isNumber(k?.time) && isNumber(k?.value))) say('fix', `keyframes.${key} ต้องเป็นรายการของ { time, value }`, at);
-      else if (c.type !== 'text' && list.length > 1 && ['posX', 'posY', 'scale'].includes(key)) say('fix', `ภาพขยับตาม keyframes.${key} เฉพาะในจอพรีวิว Export ยังไม่ขยับตาม`, at, { text: 'ภาพที่ซูมหรือเลื่อนด้วย keyframe ขยับเฉพาะในจอพรีวิว ในวิดีโอจะอยู่นิ่ง' });
+      const values = [c.effects?.[key], ...(broken.length ? [] : (c.keyframes?.[key] ?? [])).map((k) => k.value)];
+      const v = values.find((x) => x !== undefined && !(isNumber(x) && x >= min && x <= max));
+      if (v !== undefined) say('fix', `${key} ต้องอยู่ระหว่าง ${min} ถึง ${max}`, label(c, `(${v})`));
     }
     if (isNumber(W) && c.effects && c.type === 'text' && (Math.abs(c.effects.posX || 0) > W / 2 || Math.abs(c.effects.posY || 0) > H / 2)) {
       say('fix', 'กึ่งกลางของข้อความอยู่นอกจอ (posX และ posY นับจากกลางจอ)', at);
     }
-    if (track && c.effects && times.every(isNumber) && c.duration > 0) sound.push(c);
+    if (track && c.effects && times.every(isNumber) && c.duration > 0) sound.push(broken.length ? { ...c, keyframes: undefined } : c);
   }
 
   // ---------- ไฟล์จริง ----------

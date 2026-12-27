@@ -191,10 +191,11 @@ export const EffectControls: React.FC<EffectControlsProps> = ({
     }
   };
 
+  // เริ่มจากขนาดที่เห็นตอนต้นคลิป ภาพที่ขยายให้เต็มจอไว้แล้วจึงยังเต็มจอ
   const applyKenBurnsZoom = () => {
-    let kf: ClipKeyframes = { ...(clip.keyframes || {}) };
-    kf = { ...kf, scale: [{ time: 0, value: 100 }, { time: Number(clip.duration.toFixed(3)), value: 114 }] };
-    onUpdateKeyframes(clip.id, kf);
+    const { scale } = evaluateClipEffects(clip, 0);
+    const to = Math.min(400, Math.round(scale * 1.14));
+    onUpdateKeyframes(clip.id, { ...clip.keyframes, scale: [{ time: 0, value: scale }, { time: Number(clip.duration.toFixed(3)), value: to }] });
   };
 
   const applyAudioDucking = () => {
@@ -451,7 +452,7 @@ export const EffectControls: React.FC<EffectControlsProps> = ({
                   className="btn"
                   style={{ padding: '2px 7px', fontSize: 10.5 }}
                   onClick={applyKenBurnsZoom}
-                  title="สร้าง Keyframe ซูมเข้าช้าๆ (100% → 114%)"
+                  title="สร้าง Keyframe ซูมเข้าช้าๆ อีก 14% จากขนาดตอนนี้ ไปจนจบคลิป"
                 >
                   <Sparkles size={11} />
                   Zoom In ช้าๆ (Ken Burns)

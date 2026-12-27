@@ -27,7 +27,8 @@ import { createShots } from './shots.mjs';
 import { checkProject } from './projectCheck.mjs';
 import { checkVideo } from './exportCheck.mjs';
 import { createTitles } from './titles.mjs';
-import { transitionAt } from '../shared/clipAt.mjs';
+import { isMoving, linesExpr, movePicture } from './pictureMotion.mjs';
+import { effectsAt, transitionAt } from '../shared/clipAt.mjs';
 import { createMusic } from './music.mjs';
 import { clipOf, isOldVersion, NO_FOLDER, OLD_VERSIONS, planNextVersion, saveNextVersion } from './versions.mjs';
 import { createCopies } from './copies.mjs';
@@ -1437,9 +1438,6 @@ app.get('/api/shots/thumb/:name', (req, res) => {
   });
 });
 
-/** "เวลา ลบ at" ในสมการของ FFmpeg · at ติดลบได้ */
-const minus = (timeVar, at) => `${timeVar}${at < 0 ? '+' : '-'}${Math.abs(at).toFixed(3)}`;
-
 /**
  * ตัวกรองเสียงที่เปลี่ยนค่าไปตามเวลา (keyframe และเฟด) นับเวลาจากต้นคลิป · offset = ช่วงที่ Export เริ่มหลังต้นคลิปกี่วินาที
  * ค่าจึงต่อจากที่ควรเป็นเมื่อเริ่มกลางคลิป ไม่เริ่มใหม่ที่ต้นช่วง
@@ -1457,20 +1455,7 @@ function buildKeyframeExpr(keyframes, maxRatio = 2, timeVar = 't') {
       v: Math.max(0, Math.min(maxRatio, (Number(k.value) || 0) / 100)),
     }))
     .sort((a, b) => a.t - b.t);
-  if (sorted.length === 0) return null;
-  const last = sorted.length - 1;
-  // ช่วงที่ i = ก่อนจุดที่ i · แบ่งครึ่งไปเรื่อย ๆ เพราะ FFmpeg ซ้อน if ได้ไม่ถึง 100 ชั้น (เพลงที่เบาลงตอนพูดหลายสิบครั้งมีเป็นร้อยจุด)
-  const between = (i) => {
-    if (i === 0 || i > last) return sorted[Math.min(i, last)].v.toFixed(3);
-    const [a, b] = [sorted[i - 1], sorted[i]];
-    return `${a.v.toFixed(3)}+(${(b.v - a.v).toFixed(4)})*(${minus(timeVar, a.t)})/${Math.max(0.001, b.t - a.t).toFixed(3)}`;
-  };
-  const pick = (from, to) => {
-    if (from === to) return between(from);
-    const half = (from + to) >> 1;
-    return `if(lt(${timeVar},${sorted[half].t.toFixed(3)}),${pick(from, half)},${pick(half + 1, to)})`;
-  };
-  return pick(0, last + 1);
+  return sorted.length ? linesExpr(sorted, timeVar) : null;
 }
 
 /** สูตร FFmpeg ที่ให้ค่าตามลำดับเฟรม n · เฟรมติดกันที่ค่าเท่ากันรวมเป็นช่วงเดียว แล้วแบ่งครึ่งเหมือน buildKeyframeExpr */
@@ -1540,6 +1525,20 @@ const videoColor = oncePerFile(
     };
   },
   () => ({})
+);
+
+/** ขนาดของภาพที่เห็นจริง หมุนตามป้ายที่กล้องติดไว้แล้ว (FFmpeg กับ Chrome หมุนให้เอง) · solid = ทึบทั้งภาพ */
+const pictureSize = oncePerFile(
+  async (file) => {
+    const entries = 'frame=width,height,pix_fmt:frame_side_data=rotation:stream_tags=alpha_mode';
+    const { stdout } = await execFileAsync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-read_intervals', '%+#1', '-show_entries', entries, '-of', 'json', file]);
+    const { frames, streams } = JSON.parse(stdout);
+    const { width, height, pix_fmt: format, side_data_list: extra = [] } = frames[0];
+    const sideways = Math.abs(extra.find((x) => x.rotation !== undefined)?.rotation ?? 0) % 180 === 90;
+    const solid = !/a|pal8/.test(format.replace(/^gray/, '')) && streams?.[0]?.tags?.alpha_mode !== '1';
+    return sideways ? { w: height, h: width, solid } : { w: width, h: height, solid };
+  },
+  () => null
 );
 
 /**
@@ -1699,9 +1698,12 @@ async function pictureParts({ tracks, clips, assets, settings, rangeStart, range
     if (asset.mediaType === 'image') return ((asset.width || 4000) * (asset.height || 3000) * (/\.png$/i.test(asset.path) ? 4 : 1)) / 1e6;
     return (await videoColor(asset.path)).frameMB ?? 25;
   };
+  // ภาพที่ซูมหรือเลื่อนด้วย keyframe เก็บตำแหน่งของทุกจุดบนจอเพิ่มอีกชุด
+  const moveMB = (0.7 * (Number(settings.width) || 1920) * (Number(settings.height) || 1080)) / 1e6;
   const items = await inParallel(visualClips(tracks, clips, rangeStart, rangeEnd), 4, async (c) => {
     const { startFrame: from, endFrame: to } = framesIn(c, 0, totalFrames);
-    return { from, to, weight: Math.max(PART_MB / PART_CLIPS, await weigh(c)) };
+    const weight = (await weigh(c)) + (c.type !== 'text' && isMoving(c) ? moveMB : 0);
+    return { from, to, weight: Math.max(PART_MB / PART_CLIPS, weight) };
   });
   return splitAtEdges(items.filter((c) => c.to > c.from), totalFrames, PART_MB, fps, PART_SECONDS * fps, TOTAL_MB);
 }
@@ -1825,10 +1827,14 @@ async function buildRangeExportArgs({
       throw err;
     });
 
-  // ดูสีของทุกไฟล์พร้อมกันก่อน ไฟล์บน NAS ดูทีละไฟล์แล้วช้า
+  // ดูสีของทุกไฟล์พร้อมกันก่อน ไฟล์บน NAS ดูทีละไฟล์แล้วช้า · ภาพที่ซูมหรือเลื่อนด้วย keyframe ต้องรู้ขนาดจริงด้วย
   const files = [...new Set(activeVisualClips.map((c) => assets[c.assetId]))].filter((a) => a && fs.existsSync(a.path));
-  const colors = new Map(
-    await inParallel(files, 4, async (a) => [a, a.mediaType === 'image' ? { photo: await srgbPhoto(a.path) } : await videoColor(a.path)])
+  const moving = new Set(activeVisualClips.filter((c) => c.type !== 'text' && isMoving(c)).map((c) => assets[c.assetId]));
+  const about = new Map(
+    await inParallel(files, 4, async (a) => {
+      const info = a.mediaType === 'image' ? { photo: await srgbPhoto(a.path) } : await videoColor(a.path);
+      return [a, moving.has(a) ? { ...info, picture: await pictureSize(info.photo ?? a.path) } : info];
+    })
   );
 
     // 1. Visual clips (video, image, text)
@@ -1839,7 +1845,7 @@ async function buildRangeExportArgs({
       if (clipVisibleDur <= 0.01) continue;
 
       const trimOffset = Math.max(0, rangeStart - c.startTime);
-      const ef = c.effects || {};
+      const ef = effectsAt({ ...c, effects: c.effects || {} }, 0); // keyframe ที่ค่าไม่เปลี่ยนใช้แทนค่าของคลิป
       const speed = Math.max(0.25, Math.min(4.0, ef.speed || 1));
       const scalePct = Math.max(10, Math.min(400, ef.scale ?? 100)) / 100;
       const posX = Number(ef.posX || 0);
@@ -1862,23 +1868,41 @@ async function buildRangeExportArgs({
       if (frameCount <= 0) continue;
 
       const idx = inputIndex++;
-      const { hdr, plainHd, rate = 1000, steady, photo = asset.path } = colors.get(asset) ?? {};
-      const lasts = Math.min(clipVisibleDur - skipped / fps, frameCount / fps + 0.3); // ช่วงที่จบก่อนคลิปไม่ต้องอ่านต่อ
+      const { hdr, plainHd, rate = 1000, steady, photo = asset.path, picture } = about.get(asset) ?? {};
+      // วินาทีของคลิปที่ผ่านไปก่อนช่วงนี้ · คลิปกินเฟรมเกินความยาวจริงได้เล็กน้อย เฟรมสุดท้ายจึงอาจเริ่มหลังคลิปจบ
+      const gone = Math.min(skipped / fps, clipVisibleDur);
+      const lasts = Math.min(clipVisibleDur - gone, frameCount / fps + 0.3); // ช่วงที่จบก่อนคลิปไม่ต้องอ่านต่อ
       let passed = 0;
       if (part) inputArgs.push('-threads', String(THREADS));
       if (asset.mediaType === 'image') {
-        inputArgs.push('-loop', '1', '-t', lasts.toFixed(4), '-i', photo);
+        inputArgs.push('-loop', '1', '-t', Math.max(1 / fps, lasts).toFixed(4), '-i', photo);
       } else {
         // ช่วงที่เริ่มกลางคลิป: ข้ามต้นฉบับไปเป็นจำนวนเฟรมเต็ม เฟรมที่ได้จึงตรงกับเมื่อเรนเดอร์รวดเดียว · เหลือท้ายไฟล์ไว้เสมอเผื่อต้องค้างภาพสุดท้าย
         // ไฟล์ที่เฟรมห่างไม่เท่ากัน (มือถือบางรุ่น) และ webm (เก็บเวลาละเอียดแค่ 1 ms) นับเป็นเฟรมไม่ได้ ข้ามไม่ถึง 10 วินาทีจึงเล่นมาจากต้นคลิป
         const srcSeek = Number(((c.sourceStart || 0) + trimOffset * speed).toFixed(4));
         const webm = asset.path.toLowerCase().endsWith('.webm');
-        const skip = Math.min((skipped / fps) * speed, (asset.duration || Infinity) - srcSeek - 0.5);
-        if ((steady && !webm) || skip > 10) passed = Math.max(0, Math.floor(skip * rate) - 1) / rate;
-        const srcDur = (lasts + skipped / fps) * speed - passed;
+        const counted = steady && !webm;
+        // เริ่มอ่านก่อนถึงเล็กน้อย ต้นฉบับที่หมดก่อนคลิปจบจึงมีภาพสุดท้ายให้ค้าง
+        const skip = Math.min(gone * speed, (asset.duration || Infinity) - srcSeek - 0.5) - (counted ? (2 * speed) / fps : 1);
+        if (counted || skip > 10) passed = Math.max(0, Math.floor(skip * rate) - 1) / rate;
+        const srcDur = Number(((lasts + gone) * speed).toFixed(4)) - passed;
         if (webm) inputArgs.push('-c:v', 'libvpx-vp9');
-        inputArgs.push('-ss', passed ? (srcSeek + passed).toFixed(6) : srcSeek.toFixed(4), '-t', srcDur.toFixed(4), '-i', asset.path);
+        inputArgs.push('-ss', (srcSeek + passed).toFixed(6), '-t', srcDur.toFixed(6), '-i', asset.path);
       }
+
+      const first = rangeStart + (partStart + startFrame) / fps - c.startTime; // วินาทีของคลิปที่เฟรมแรก ติดลบได้ไม่ถึงหนึ่งเฟรม
+      // ทรานซิชันหัวและท้าย: ค่าทีละเฟรมจากสูตรเดียวกับจอพรีวิว
+      const ends = [{ transitionIn: c.transitionIn }, { transitionOut: c.transitionOut }].map((end) =>
+        Array.from({ length: frameCount }, (_, i) => transitionAt({ ...end, duration: c.duration }, Math.max(0, first + i / fps), width))
+      );
+      const slides = ends[0].map((at, i) => at.slideX + ends[1][i].slideX);
+      const slideX = (n) => (slides.some((x) => x !== 0) ? `+${perFrame(slides, n)}` : '');
+      // ภาพที่ซูมหรือเลื่อนด้วย keyframe
+      const edges = cropDrawboxFilters(ef);
+      const move =
+        picture && isMoving(c)
+          ? movePicture({ ...c, effects: ef }, { ...picture, solid: picture.solid && !edges.length }, { width, height, seqWidth, seqHeight, fps }, { from: partStart + startFrame, zero: rangeStart - c.startTime, slide: slideX('on-1') })
+          : null;
 
       const vChain = plainHd ? ['setparams=colorspace=bt709'] : [];
       const clock = passed ? `PTS-STARTPTS+round(${passed.toFixed(6)}/TB)` : 'PTS-STARTPTS';
@@ -1896,7 +1920,7 @@ async function buildRangeExportArgs({
       // Fit within sequence frame preserving aspect ratio (even dimensions for yuv420p/colorspace)
       const targetW = Math.max(2, Math.round((width * scalePct) / 2) * 2);
       const targetH = Math.max(2, Math.round((height * scalePct) / 2) * 2);
-      vChain.push(`scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:force_divisible_by=2`);
+      vChain.push(move ? move.scale : `scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease:force_divisible_by=2`);
 
       // Auto HDR (10-bit BT.2020) -> vibrant Rec.709 SDR conversion
       if (asset.isHdr ?? hdr) {
@@ -1916,35 +1940,29 @@ async function buildRangeExportArgs({
       vChain.push(...cssColorFilters(ef));
 
       // Blur (px ที่ขนาด sequence → px ของภาพที่ย่อ/ขยายแล้ว ให้ตรงกับ CSS blur ของพรีวิว)
-      const blurSigma = Number(ef.blur || 0) * (height / seqHeight) * scalePct;
+      const blurSigma = Number(ef.blur || 0) * (height / seqHeight) * (move ? move.size : scalePct);
       if (blurSigma > 0.05) vChain.push(`gblur=sigma=${blurSigma.toFixed(2)}`);
 
       vChain.push('format=rgba');
 
       // Crop: ทำขอบให้โปร่งใสแทนการตัดขนาดจริง ตำแหน่ง/การหมุนจึงตรงกับพรีวิว (CSS clip-path)
-      vChain.push(...cropDrawboxFilters(ef));
-      if (Math.abs(rotation) > 0.1) {
+      vChain.push(...edges);
+      if (move) {
+        vChain.push(...move.filters);
+      } else if (Math.abs(rotation) > 0.1) {
         const rad = (rotation * Math.PI) / 180;
         vChain.push(`rotate=${rad.toFixed(5)}:c=none:ow=rotw(${rad.toFixed(5)}):oh=roth(${rad.toFixed(5)})`);
       }
-      const first = rangeStart + (partStart + startFrame) / fps - c.startTime; // วินาทีของคลิปที่เฟรมแรก ติดลบได้ไม่ถึงหนึ่งเฟรม
       const opKeyframes = c.keyframes?.opacity;
       if (Array.isArray(opKeyframes) && opKeyframes.length > 0) {
         vChain.push(...opacityBy(buildKeyframeExpr(opKeyframes, 1, `max(0,T+(${first.toFixed(6)}))`), fps));
       } else if (opacity < 0.999) {
         vChain.push(`colorchannelmixer=aa=${opacity.toFixed(3)}`);
       }
-
-      // ทรานซิชันหัวและท้าย: ค่าทีละเฟรมจากสูตรเดียวกับจอพรีวิว
-      const ends = [{ transitionIn: c.transitionIn }, { transitionOut: c.transitionOut }].map((end) =>
-        Array.from({ length: frameCount }, (_, i) => transitionAt({ ...end, duration: c.duration }, Math.max(0, first + i / fps), width))
-      );
       for (const end of ends) vChain.push(...fadeBy(end.map((at) => at.opacityMul), fps));
 
-      const slide = ends[0].map((at, i) => at.slideX + ends[1][i].slideX);
-      const slideX = slide.some((x) => x !== 0) ? `+${perFrame(slide, `t*${fps}-${startFrame}`)}` : '';
-      const ox = `(W-w)/2+(${Math.round(posX * (width / seqWidth))})${slideX}`;
-      const oy = `(H-h)/2+(${Math.round(posY * (height / seqHeight))})`;
+      const ox = move ? move.x : `(W-w)/2+(${Math.round(posX * (width / seqWidth))})${slideX(`t*${fps}-${startFrame}`)}`;
+      const oy = move ? move.y : `(H-h)/2+(${Math.round(posY * (height / seqHeight))})`;
       lay(`[${idx}:v]`, vChain, ox, oy, { startFrame, endFrame });
 
       // เฟดดำและขาวเป็นชั้นสีทั้งจอเหนือคลิปนี้ เหมือนในจอพรีวิว

@@ -5,6 +5,7 @@
 import { execFile, spawn } from 'node:child_process';
 import os from 'node:os';
 import { promisify } from 'node:util';
+import { effectsAt } from '../shared/clipAt.mjs';
 import { audibleTracks, isHeard } from './music.mjs';
 import { seconds, shortOfFrame } from './projectCheck.mjs';
 
@@ -83,7 +84,7 @@ function scan(file, hasAudio) {
 /** ช่วง from–to (วินาทีของไทม์ไลน์) ภาพต้นฉบับของคลิปดำที่สุดแค่ไหน เฉพาะส่วนที่เห็นบนจอ · null = เปิดไม่ได้ */
 async function sourceDark({ clip: c, asset }, from, to, { width: W, height: H }) {
   const { width: w, height: h } = asset;
-  const { scale = 100, posX = 0, posY = 0, speed = 1 } = c.effects ?? {};
+  const { scale = 100, posX = 0, posY = 0, speed = 1 } = effectsAt({ ...c, effects: c.effects ?? {} }, (from + to) / 2 - c.startTime);
   const k = (Math.min(W / w, H / h) * scale) / 100;
   const cut = (size, frame, shift) => {
     const edge = Math.max(0, size / 2 - (frame / 2 + shift) / k);
@@ -112,7 +113,7 @@ function readTimeline({ tracks, clips, assets }, frame) {
   const moving = (c, t) => [[c.transitionIn, t - c.startTime], [c.transitionOut, endOf(c) - t]].some(([x, gone]) => x && x.type !== 'none' && gone < x.duration);
   const solid = new Set(pictures.filter((c) => {
     const [ef, asset] = [c.effects ?? {}, assets[c.assetId]];
-    return asset?.width && (ef.opacity ?? 100) >= 60 && !c.keyframes?.opacity?.length && (ef.brightness ?? 100) >= 60 && !shortOfFrame({ effects: ef }, asset, frame);
+    return asset?.width && (ef.opacity ?? 100) >= 60 && !c.keyframes?.opacity?.length && (ef.brightness ?? 100) >= 60 && !shortOfFrame({ ...c, effects: ef }, asset, frame);
   }));
   const cuts = pictures.flatMap((c) => [c.startTime, endOf(c)]);
   const audible = audibleTracks(tracks);
