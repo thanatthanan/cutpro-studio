@@ -1,6 +1,6 @@
 // ============================================================
 // คำสั่ง ./cutpro สำหรับแชตที่ช่วยตัดคลิป: ถามแอปที่เปิดอยู่ แล้วพิมพ์คำตอบสั้น ๆ พร้อมแผ่นภาพให้ดู
-// วิธีใช้อยู่ใน CLAUDE.md · อ่านอย่างเดียว ยกเว้น draft และ voice ที่สร้างไฟล์ใหม่ (ไม่ทับไฟล์ที่มีอยู่)
+// วิธีใช้อยู่ใน CLAUDE.md · อ่านอย่างเดียว ยกเว้น draft, voice และ post ที่สร้างไฟล์ใหม่ (ไม่ทับไฟล์ที่มีคนแก้)
 // ============================================================
 import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -36,6 +36,8 @@ const HELP = `วิธีใช้ (แอปต้องเปิดอยู�
   cutpro show "<โปรเจกต์.cutpro.json>" [เริ่ม] [จบ]   ดูภาพของทุกช็อตบนไทม์ไลน์ เหมือนที่จะได้ตอน Export    --count 3 (ภาพต่อช็อต ไล่จากต้นถึงท้าย)
   cutpro check "<โปรเจกต์.cutpro.json>"   ตรวจไฟล์ก่อนส่งให้ผู้ใช้
   cutpro check "<วิดีโอ.mp4>" ["<โปรเจกต์.cutpro.json>"]   ตรวจวิดีโอที่ Export แล้ว ใส่โปรเจกต์ด้วยจะเทียบกับไทม์ไลน์ให้
+  cutpro post "<วิดีโอ.mp4 หรือโปรเจกต์>"   ดูว่าชุดโพสต์ของคลิปนี้ขาดอะไร พร้อมเฟรมที่น่าทำปก เครดิตเพลง และสิ่งที่ต้องทำก่อนกดโพสต์
+  cutpro post "<วิดีโอ.mp4 หรือโปรเจกต์>" "<ชุดโพสต์.json>"   ทำปกและไฟล์แคปชันตามแผน แล้วอัปเดต PostDesk (รูปแบบอยู่ใน CLAUDE.md) แอปไม่โพสต์เอง
 ทุกคำสั่งใส่ --json ได้ (ข้อมูลดิบ) · --out <โฟลเดอร์> เลือกที่เก็บแผ่นภาพ`;
 
 process.stdout.on('error', (err) => process.exit(err.code === 'EPIPE' ? 0 : 1)); // ผู้อ่านปิดก่อนพิมพ์จบ เช่น | head
@@ -647,7 +649,62 @@ async function voice() {
   await check(saved.filePath);
 }
 
-const commands = { find, trip, look, words, draft, voice, titles, show, check };
+// ---------- ชุดโพสต์ ----------
+
+const KINDS = { affiliate: 'คลิปรีวิวสินค้า', short: 'คลิปสั้น', long: 'คลิปยาว' };
+const LEVELS = [['fix', 'ต้องแก้ก่อนโพสต์'], ['look', 'ดูอีกที อาจตั้งใจไว้แล้ว']];
+
+function printPost({ clip, songs, credits, chapters, todo, notes, cover, captionFile, product, problems }) {
+  console.log(`${clip.name} · ${KINDS[clip.kind]} ${clip.width}×${clip.height} · ${clock(clip.duration)} นาที${product ? ` · ${product.name}` : ''}`);
+  console.log(`วิดีโอ: ${clip.video ?? 'ยังไม่ได้ Export'}\nปก: ${cover ?? 'ยังไม่มี'}\nแคปชัน: ${captionFile ?? 'ยังไม่มี'}`);
+  for (const n of notes) console.log(`หมายเหตุ: ${n}`);
+  for (const s of songs) console.log(`เพลง: ${[s.name, s.ai && `AI (${s.ai})`, s.sung && 'มีเสียงร้อง', !s.known && 'ยังไม่รู้ที่มา'].filter(Boolean).join(' · ')}`);
+  if (credits.length) console.log(`เครดิตที่แอปใส่ในแคปชันทุกช่องทางให้\n${credits.map((c) => `  ${c}`).join('\n')}`);
+  if (chapters.length) console.log(`บทที่แอปใส่ในคำอธิบาย YouTube ให้: ${chapters.length} บท`);
+  for (const [level, title] of LEVELS) {
+    const list = problems.filter((p) => p.level === level);
+    if (list.length) console.log(`\n${title}\n${list.map((p) => `- ${p.text}`).join('\n')}`);
+  }
+  console.log(`\nก่อนกดโพสต์\n${todo.map((t) => `- ${t}`).join('\n')}`);
+}
+
+async function post() {
+  mustExist(target);
+  const file = path.resolve(target);
+  if (range[0]) {
+    mustExist(range[0]);
+    let plan;
+    try {
+      plan = JSON.parse(fs.readFileSync(range[0], 'utf8'));
+    } catch (err) {
+      stop(`อ่านแผนไม่ได้: ${err.message}`);
+    }
+    const made = await api('/api/post/save', { file, plan });
+    if (opt.json) return console.log(JSON.stringify(made));
+    printPost(made);
+    console.log(made.files.length ? `\nเขียนแล้ว\n${made.files.map((f) => `- ${f}`).join('\n')}` : '\nไม่มีอะไรต้องเขียนใหม่');
+    if (made.postdesk) console.log(made.postdesk.ok ? 'อัปเดต PostDesk แล้ว' : 'ยังไม่ได้อัปเดต PostDesk');
+    for (const n of made.postdesk?.notes ?? []) console.log(`- ${n}`);
+    process.exitCode = made.problems.some((p) => p.level === 'fix') ? 1 : 0;
+    return;
+  }
+  const [seen, shown] = await Promise.all([api('/api/post/look', { file }), api('/api/post/frames', { file, height: 720 })]);
+  fs.mkdirSync(opt.out, { recursive: true });
+  const pictures = shown.frames.map(({ t, jpeg }) => {
+    const picture = path.join(opt.out, `${crypto.createHash('md5').update(jpeg).digest('hex').slice(0, 12)}.jpg`);
+    fs.writeFileSync(picture, Buffer.from(jpeg, 'base64'));
+    return { file: picture, width: shown.width, height: shown.height, label: `${t}s` };
+  });
+  if (opt.json) return console.log(JSON.stringify({ ...seen, frames: pictures }));
+  printPost(seen);
+  const ready = Object.entries(seen.captions).filter(([, v]) => v);
+  if (ready.length) console.log(`\nแคปชันที่มีอยู่ (ใส่เครดิตแล้ว ยังไม่ได้เขียนไฟล์)\n${ready.map(([k, v]) => `[${k}]\n${v}`).join('\n\n')}`);
+  if (seen.headline.length) console.log(`\nพาดหัวที่เปิดคลิป: ${seen.headline.join(' / ')}`);
+  console.log('\nเฟรมที่คมที่สุดของแต่ละช็อต ตัวเลขคือวินาทีที่ใส่ใน cover.at');
+  for (const { file: sheet, labels } of await sheets(pictures, { side: 440, tall: 1340 })) console.log(`${labels.join(' · ')}\n  ${sheet}`);
+}
+
+const commands = { find, trip, look, words, draft, voice, titles, show, check, post };
 if (opt.help || !commands[command]) stop(HELP, opt.help ? 0 : 2);
 // บอกแอปเป็นระยะว่าแชตกำลังใช้งานอยู่ งานเบื้องหลังจะได้ไม่แย่งอ่าน NAS · แอปไม่ได้เปิดก็ไม่เป็นไร
 const here = () => void fetch(`${APP}/api/shots/chat`, { method: 'POST', signal: AbortSignal.timeout(2000) }).catch(() => {});

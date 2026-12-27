@@ -29,6 +29,39 @@ export const audibleTracks = (tracks) => {
 export const isHeard = (clip, asset, audible) =>
   clip.enabled !== false && !clip.effects?.muted && clip.effects?.volume !== 0 && Boolean(asset?.hasAudio) && audible.has(clip.trackId);
 
+/** เพลงที่ได้ยินในงาน เรียงตามเวลา → Map ของที่อยู่ไฟล์ → คลิปแรกที่ใช้ */
+export function songsIn({ tracks, clips, assets }) {
+  const audible = audibleTracks(tracks);
+  const songs = new Map();
+  for (const c of [...clips].sort((a, b) => a.startTime - b.startTime)) {
+    const a = assets[c.assetId];
+    if (c.type === 'audio' && isSong(a) && isHeard(c, a, audible) && !songs.has(a.path)) songs.set(a.path, c);
+  }
+  return songs;
+}
+
+/** รายการเพลงของคลังที่จดว่าเพลงไหนเป็นของ AI: "7. ชื่อ.wav (1:30 นาที) - [เพลง AI: Google Flow Music] …" → Map ของชื่อเพลง → ผู้สร้าง */
+const catalogs = new Map(); // ไฟล์รายการ → { stamp, songs }
+function aiSongsOf(song) {
+  const at = song.indexOf(LIBRARY);
+  if (at < 0) return new Map();
+  const file = path.join(song.slice(0, at + LIBRARY.length), 'BGM_CATALOG_README.txt');
+  try {
+    const stamp = fs.statSync(file).mtimeMs;
+    if (catalogs.get(file)?.stamp !== stamp) {
+      const lines = fs.readFileSync(file).toString('utf8').matchAll(/^\s*\d+\.\s+(.+?\.\w{3,4})\s*(?:\(.*?)?\[เพลง AI:\s*([^\]]+)\]/gm);
+      catalogs.set(file, { stamp, songs: new Map([...lines].map(([, name, maker]) => [keyOf(name), maker.trim()])) });
+    }
+    return catalogs.get(file).songs;
+  } catch {
+    return new Map();
+  }
+}
+/** ใครสร้างเพลงนี้ ถ้าเป็นเพลง AI · null = ไม่ได้จดไว้ว่าเป็น (ไม่ได้แปลว่าไม่ใช่) */
+export const aiMaker = (song) => aiSongsOf(song).get(keyOf(song)) ?? (/gemini|suno|udio|flow[ _]?music/i.test(songName(song)) ? 'AI' : null);
+/** เพลงในหมวดเพลงร้อง คนฟังจะได้ยินเสียงคนร้อง */
+export const isSung = (song) => /\/[^/]*vocal[^/]*\//i.test(song);
+
 /** งานเดียวกันคนละเวอร์ชันนับเป็นงานเดียว */
 const jobOf = (file) => path.join(path.dirname(file).replace(/\/_Old_Versions(\/.*)?$/, ''), path.basename(file).replace(/\.cutpro\.json$|\.json$/, '').replace(/_v\d+$/i, ''));
 
@@ -89,15 +122,13 @@ export function createMusic({ projectsDir, file }) {
   // ---------- งานล่าสุด ----------
 
   const seen = new Map(); // ไฟล์โปรเจกต์ → { stamp, vertical, songs }
-  function songsIn(project, stamp) {
+  function readJob(project, stamp) {
     const saved = seen.get(project);
     if (saved?.stamp === stamp) return saved;
     let entry = { stamp, vertical: null, songs: new Set() };
     try {
       const { sequence, tracks = [], clips = [], assets = {} } = parseProject(readProjectText(project));
-      const audible = audibleTracks(tracks);
-      const songs = clips.filter((c) => c.type === 'audio' && isSong(assets[c.assetId]) && isHeard(c, assets[c.assetId], audible));
-      entry = { stamp, vertical: sequence.height > sequence.width, songs: new Set(songs.map((c) => keyOf(assets[c.assetId].path))) };
+      entry = { stamp, vertical: sequence.height > sequence.width, songs: new Set([...songsIn({ tracks, clips, assets }).keys()].map(keyOf)) };
     } catch {
       /* ไฟล์ที่อ่านไม่ได้ไม่นับ */
     }
@@ -133,7 +164,7 @@ export function createMusic({ projectsDir, file }) {
       const group = groupOf(job);
       const full = groups.size === RECENT && !groups.has(group) && !(own && group === groupOf(own));
       if (full || !stat || job === own || jobs.has(job)) continue;
-      const { vertical: v, songs } = songsIn(f, `${stat.birthtimeMs}:${stat.mtimeMs}:${stat.size}`);
+      const { vertical: v, songs } = readJob(f, `${stat.birthtimeMs}:${stat.mtimeMs}:${stat.size}`);
       if (v !== vertical) continue;
       jobs.set(job, { name: path.basename(job), songs });
       if (!own || group !== groupOf(own)) groups.add(group);

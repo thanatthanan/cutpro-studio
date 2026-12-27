@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Bot, ChevronDown, Wand2, Subtitles, CheckCircle2, Crop, Wrench, Circle, Sparkles, Palette, AudioLines, Layers, Music2, ScrollText, Smartphone, ZoomIn, Mic } from 'lucide-react';
+import { Bot, ChevronDown, Wand2, Subtitles, CheckCircle2, Crop, Wrench, Circle, Sparkles, Palette, AudioLines, Layers, Music2, ScrollText, Smartphone, ZoomIn, Mic, Send } from 'lucide-react';
 
 interface AiLocalMenuProps {
   selectedVideoCount: number;
@@ -8,6 +8,7 @@ interface AiLocalMenuProps {
   onPolish: () => void;
   onSubtitles: () => void;
   onFinishJob: () => void;
+  onPostKit: () => void;
   onCropSelected: () => void;
   onCropAll: () => void;
   onColorMatch: () => void;
@@ -53,6 +54,7 @@ export const AiLocalMenu: React.FC<AiLocalMenuProps> = ({
   onPolish,
   onSubtitles,
   onFinishJob,
+  onPostKit,
   onCropSelected,
   onCropAll,
   onColorMatch,
@@ -289,6 +291,12 @@ export const AiLocalMenu: React.FC<AiLocalMenuProps> = ({
             title="ปิดงาน"
             desc="บันทึกโปรเจกต์ + Post_Caption.md + Export ลง NAS + อัปเดต Sheet"
             onClick={run(onFinishJob)}
+          />
+          <Item
+            icon={<Send size={15} />}
+            title="เตรียมชุดโพสต์"
+            desc="เลือกเฟรมทำปกพร้อมพาดหัว แคปชันแยกช่องทางที่มีเครดิตเพลงแล้ว และรายการที่ต้องทำก่อนโพสต์"
+            onClick={run(onPostKit)}
           />
 
           <Section label="ระบบ" />

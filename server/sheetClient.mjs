@@ -89,13 +89,22 @@ async function callSheet(params, method = 'GET') {
   }
 }
 
+// สคริปต์รุ่นแรกนับคอลัมน์เป็นเลขตายตัว พอชีตมีคอลัมน์ค่าคอมเพิ่ม แคปชันจึงเลื่อนไปผิดช่อง และสถานะถูกเขียนลงช่องค่าคอม
+// รุ่น 2 หาคอลัมน์จากหัวตารางและส่ง version มาด้วย · เจอรุ่นแรกให้ใช้แค่ชื่อกับลิงก์ (สองช่องนี้ไม่เคยขยับ)
+const isOldScript = (data) => !(data.version >= 2);
+const OLD_SCRIPT = 'สคริปต์ในชีตเป็นรุ่นเก่าและอ่านคอลัมน์ผิดช่อง แอปจึงไม่ใช้แคปชันจากชีตและไม่แก้สถานะให้ วางโค้ดใหม่ได้ที่ AI Local › ปิดงาน › ตั้งค่า';
+
+/** ข้อมูลสินค้าหนึ่งแถว · outdated = เหตุผลที่ไม่มีแคปชันกับสถานะ */
 export async function getProduct(no) {
   const data = await callSheet({ action: 'get', no: String(no) });
-  return data.product;
+  return isOldScript(data) ? { ...data.product, status: '', captions: {}, outdated: OLD_SCRIPT } : data.product;
 }
 
+/** ตั้งสถานะเป็น "ตัดต่อแล้ว" · สคริปต์รุ่นแรกไม่รู้จักคำสั่งนี้ จึงแค่ตอบข้อมูลสินค้ากลับมา ไม่เขียนอะไรลงชีต */
 export async function markEdited(no) {
-  return callSheet({ action: 'setStatus', no: String(no), status: 'ตัดต่อแล้ว' }, 'POST');
+  const data = await callSheet({ action: 'markEdited', no: String(no) }, 'POST');
+  if (isOldScript(data)) throw new Error(OLD_SCRIPT);
+  return data;
 }
 
 export const CATEGORY_MAP = {

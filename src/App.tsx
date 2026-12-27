@@ -18,6 +18,7 @@ import { ShortcutsModal } from './components/ShortcutsModal';
 import { SubtitlesModal } from './components/SubtitlesModal';
 import { AutoDraftModal } from './components/AutoDraftModal';
 import { FinishJobModal } from './components/FinishJobModal';
+import { PostKitModal } from './components/PostKitModal';
 import { AiLocalMenu } from './components/AiLocalMenu';
 import { PolishModal } from './components/PolishModal';
 import { ColorMatchModal } from './components/ColorMatchModal';
@@ -84,6 +85,8 @@ export default function App() {
   const [showSubtitles, setShowSubtitles] = useState(false);
   const [showAutoDraft, setShowAutoDraft] = useState(false);
   const [showFinishJob, setShowFinishJob] = useState(false);
+  /** คลิปที่กำลังเตรียมชุดโพสต์ · null ใน file = งานที่ยังไม่เคยเซฟ */
+  const [postKit, setPostKit] = useState<{ file: string | null } | null>(null);
   const [showPolish, setShowPolish] = useState(false);
   const [showSilenceCut, setShowSilenceCut] = useState(false);
   const [showAutoDuck, setShowAutoDuck] = useState(false);
@@ -1563,6 +1566,10 @@ export default function App() {
             onPolish={() => setShowPolish(true)}
             onSubtitles={() => setShowSubtitles(true)}
             onFinishJob={() => setShowFinishJob(true)}
+            onPostKit={() => {
+              store.setIsPlaying(false);
+              setPostKit({ file: currentProjectPath });
+            }}
             onCropSelected={() => handleAutoCrop(true)}
             onCropAll={() => handleAutoCrop(false)}
             onColorMatch={() => openColorMatch('menu')}
@@ -2091,9 +2098,15 @@ export default function App() {
             store.setPlayhead(t);
           }}
           onReloadFootage={handleReloadFootage}
+          onPostKit={(video) => {
+            setShowFinishJob(false);
+            setPostKit({ file: video });
+          }}
           onClose={() => setShowFinishJob(false)}
         />
       )}
+
+      {postKit && <PostKitModal file={postKit.file} onClose={() => setPostKit(null)} />}
 
       {showAutoDraft && (
         <AutoDraftModal

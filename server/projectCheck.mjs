@@ -9,7 +9,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { LOOPS, MOVES, PIECES, resolveTitle, SHAPES } from '../shared/titleScene.mjs';
 import { fontsOf, templateOf } from '../shared/titleTemplates.mjs';
-import { audibleTracks, isHeard, isSong, songName } from './music.mjs';
+import { audibleTracks, isHeard, songName, songsIn } from './music.mjs';
 import { extremesOf } from './pictureMotion.mjs';
 import { readPictureSize } from './pictureSize.mjs';
 import { relinkAssets } from './relink.mjs';
@@ -113,6 +113,12 @@ function youtubeChapters(markers, end) {
     .sort((a, b) => a.time - b.time);
   if (end < LONG || !(named[0]?.time < 1)) return [];
   return named.map((m, i) => ({ time: i ? m.time : 0, label: m.label.replace(/\s+/g, ' ').trim(), length: (named[i + 1]?.time ?? end) - m.time }));
+}
+const chapterLine = (m) => `${chapterTime(m.time)} ${m.label}`;
+/** บรรทัดบทของ YouTube จากโปรเจกต์ · น้อยกว่า 3 บทหรือมีบทสั้นกว่า 10 วินาที YouTube ไม่ขึ้นให้ จึงได้ [] */
+export function chapterLines({ sequence, clips, markers }) {
+  const marks = sequence.width > sequence.height ? youtubeChapters(markers, Math.max(0, ...clips.map(endOf))) : [];
+  return marks.length >= 3 && marks.every((m) => m.length >= 10) ? marks.map(chapterLine) : [];
 }
 
 /**
@@ -345,11 +351,7 @@ export async function checkProject(project, { file = null, uploadDir, roots, fon
   });
 
   // ---------- เพลง ----------
-  const songs = new Map(); // ที่อยู่ไฟล์ → คลิปแรกที่ใช้
-  for (const c of [...shown].sort((a, b) => a.startTime - b.startTime)) {
-    const a = assets[c.assetId];
-    if (c.type === 'audio' && isSong(a) && isHeard(c, a, audible) && !songs.has(a.path)) songs.set(a.path, c);
-  }
+  const songs = songsIn({ tracks, clips: shown, assets });
   const jobs = songs.size && music ? await music.recentJobs(file, H > W) : [];
   for (const [song, c] of music ? songs : []) {
     const used = music.usedIn(jobs, song);
@@ -362,7 +364,7 @@ export async function checkProject(project, { file = null, uploadDir, roots, fon
   // ---------- บทใน YouTube ----------
   const marks = youtubeChapters(project.markers, end);
   if (W > H && marks.length && !forExport) {
-    chapters = marks.map((m) => `${chapterTime(m.time)} ${m.label}`);
+    chapters = marks.map(chapterLine);
     if (marks.length < 3) say('look', 'YouTube ขึ้นบทให้เมื่อมีอย่างน้อย 3 บท', `ตอนนี้มี ${marks.length} บท`);
     for (const m of marks) if (m.length < 10) say('look', 'บทสั้นกว่า 10 วินาที YouTube จะไม่ขึ้นบทให้ทั้งคลิป', { text: `${chapterTime(m.time)} ${m.label} ยาว ${seconds(m.length)} วิ`, at: m.time });
   }

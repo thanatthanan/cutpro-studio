@@ -1,10 +1,12 @@
 // ============================================================
-// ปิดงาน (กดครั้งเดียว): โฟลเดอร์ NAS → บันทึกโปรเจกต์ → Post_Caption.md → Export → อัปเดต Sheet
+// ปิดงาน (กดครั้งเดียว): โฟลเดอร์ NAS → บันทึกโปรเจกต์ → Post_Caption.md → Export → อัปเดต Sheet → PostDesk
 // ============================================================
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { aiStatus, aiGenerateJson, sanitizeText } from './autoDraft.mjs';
+import { sanitizeText } from './autoDraft.mjs';
+import { CHANNELS, reviewCaptions, splitYoutube, withCredits, writeCaptions } from './captions.mjs';
+import { writeMissing } from './captionWriter.mjs';
 import { writeFileAtomic } from './projectFile.mjs';
 import { OLD_VERSIONS } from './versions.mjs';
 
@@ -49,77 +51,13 @@ function nextVersion(dirs) {
   return max + 1;
 }
 
-const stripTags = (s) => String(s || '').replace(/#[^\s#]+/g, '').replace(/\s+\n/g, '\n').trim();
-
-export function buildCaptionMd({ nnn, name, link, lazada, captions }) {
-  const c = captions;
-  const firstLine = stripTags(c.shopee || c.tiktok).split(/(?<=[!?.])\s|\n/)[0].trim();
-  const twoLine = `${firstLine}\n🛒 ${link || '(ลิงก์ในตะกร้า)'}`;
-  const sec = (title, body) => `## ${title}\n\n\`\`\`\n${String(body || '(ว่าง)').trim()}\n\`\`\`\n`;
-  return [
-    `# ${nnn} ${name}`,
-    '',
-    `- ลิงก์ Shopee: ${link || '-'}`,
-    lazada ? `- ลิงก์ Lazada: ${lazada}` : null,
-    `- สร้างโดย CutPro Studio: ${new Date().toLocaleString('th-TH', { timeZone: 'Asia/Bangkok' })}`,
-    '',
-    sec('1. Shopee Video (≤150 ตัวอักษร)', c.shopee),
-    sec('2. TikTok', c.tiktok),
-    sec('3. Facebook Reels', c.facebook),
-    sec('4. Instagram Reels', c.instagram),
-    sec('5. YouTube Shorts (Title + Description)', c.youtube),
-    sec('6. ข้อความปักหมุดคอมเมนต์ (FB / IG / YT)', c.pinned),
-    sec('7. สั้น 2 บรรทัด', twoLine),
-    sec('8. สั้น 1 บรรทัด', firstLine),
-  ]
-    .filter((x) => x !== null)
-    .join('\n');
-}
-
-const CAPTION_RULES =
-  'กติกา: ห้ามใส่ยี่ห้อสินค้า (ระบุรุ่นรถ/รุ่นอุปกรณ์ที่ใช้ได้ได้) ห้ามใส่ราคา งบ ส่งฟรี หรือโปรโมชัน ' +
-  'ไม่แต่งสเปกเอง ใช้น้ำเสียงผู้ชายลงท้าย "ครับ" เป็นกันเอง\n' +
-  '- shopee: ไม่เกิน 150 ตัวอักษร จุดขาย + "เช็กที่ตะกร้าส้ม" + 2-3 hashtag (มี #Shopeeถูกชัวร์)\n' +
-  '- facebook: เล่าเรื่อง ปัญหา → สินค้าแก้ยังไง → ดียังไง แล้วขึ้นบรรทัด "." + "พิกัดลิงก์ปักหมุดไว้ในคอมเมนต์เรียบร้อยนะครับ 👇" + 3-5 hashtag\n' +
-  '- youtube: Title ≤100 ตัวอักษร ลงท้าย "| พิกัดในคอมเมนต์ #Shorts" → บรรทัด --- → คำอธิบาย 1-2 บรรทัด → "🛒 ลิงก์สินค้า: <LINK>" → #Shorts + 2 hashtag\n' +
-  '- instagram: บรรทัดแรกภาษาอังกฤษสั้น + อีโมจิ → คำบรรยาย → "." → "พิกัดลิงก์อยู่ที่หน้าโปรไฟล์ (Link in Bio) หรือคอมเมนต์เลยครับ 🛒👇" → "." → 10-15 hashtag\n' +
-  '- tiktok: Hook สั้น + คีย์เวิร์ด + "พิกัดตะกร้าเหลืองซ้ายล่างเลยครับ" + 4-6 hashtag (มี #TikTokช้อปปิ้ง)\n' +
-  '- pinned: "พิกัด<ชื่อสินค้าแบบสั้น> กดตรงนี้เลยครับ 👇" ขึ้นบรรทัดใหม่ "🛒 <LINK>"';
-
-async function fillMissingCaptions(product, bannedWords, notes) {
-  const keys = ['shopee', 'facebook', 'youtube', 'instagram', 'tiktok', 'pinned'];
-  const missing = keys.filter((k) => !String(product.captions[k] || '').trim());
-  if (missing.length === 0) return;
-  const st = await aiStatus();
-  if (!st.ollama || !st.modelInstalled) {
-    notes.push(`แคปชันในชีตยังว่าง (${missing.join(', ')}) และไม่มี Local AI — เว้นว่างไว้`);
-    return;
-  }
-  const prompt =
-    'เขียนแคปชันโพสต์คลิปรีวิวสินค้าภาษาไทย ตอบ JSON เท่านั้น มีคีย์: ' +
-    missing.map((k) => `"${k}"`).join(', ') +
-    '\n' +
-    CAPTION_RULES +
-    `\nสินค้า: ${product.name}\nLINK: ${product.link || '(ลิงก์ในตะกร้า)'}`;
-  try {
-    const j = await aiGenerateJson(prompt);
-    for (const k of missing) {
-      const v = String(j[k] || '').replace(/<LINK>/g, product.link || '');
-      if (v) product.captions[k] = sanitizeText(v, bannedWords);
-    }
-    notes.push(`AI ร่างแคปชันที่ยังว่างให้: ${missing.join(', ')} (ควรตรวจก่อนโพสต์)`);
-  } catch {
-    notes.push('AI ร่างแคปชันไม่สำเร็จ — เว้นว่างไว้');
-  }
-}
-
 /**
  * past = ขั้นที่ทำไปแล้วก่อนแอปเริ่มใหม่ · keep(more) จดเพิ่มทันทีที่แต่ละขั้นเสร็จ
  *   spot = โฟลเดอร์กับเลขเวอร์ชันที่จองไว้ · ready = เซฟโปรเจกต์และแคปชันแล้ว · exportId = สั่ง Export แล้ว
  */
 async function runFinishJob(opts, deps, report, past, keep) {
-  const { nasRoot, sheetConfigured, markEdited, startExport, exportState } = deps;
-  const { productNo, project, exportSettings = {}, steps = { project: true, captions: true, export: true, sheet: true } } = opts;
+  const { nasRoot, sheetConfigured, markEdited, startExport, exportState, updatePostDesk } = deps;
+  const { productNo, project, exportSettings = {}, steps = { project: true, captions: true, export: true, sheet: true, postdesk: true } } = opts;
 
   if (!productNo || !/^\d+$/.test(String(productNo).trim())) throw new Error('ใส่เลขลำดับสินค้า (คอลัมน์ A ในชีต)');
   if (!fs.existsSync(nasRoot)) throw new Error(`ไม่พบ NAS (${nasRoot}) — เชื่อมต่อ Media_Library ก่อน`);
@@ -192,11 +130,20 @@ async function runFinishJob(opts, deps, report, past, keep) {
       await markEdited(productNo);
       sheetUpdated = true;
     } catch (err) {
-      notes.push(`อัปเดต Sheet ไม่สำเร็จ: ${err.message}`);
+      if (!notes.includes(err.message)) notes.push(`อัปเดต Sheet ไม่สำเร็จ: ${err.message}`);
     }
   }
 
-  return { projDir, exportDir, version, fileBase, files, exportPath, loudness, check, sheetUpdated, notes };
+  // 7) PostDesk
+  let postdesk = false;
+  if (steps.postdesk) {
+    report(97, 'อัปเดต PostDesk...');
+    const desk = await updatePostDesk(productNo);
+    postdesk = desk.ok;
+    notes.push(...desk.notes);
+  }
+
+  return { projDir, exportDir, version, fileBase, files, exportPath, loudness, check, sheetUpdated, postdesk, notes };
 }
 
 /** ขั้นที่ 1–4 → { notes, files } */
@@ -209,7 +156,7 @@ async function prepare(opts, steps, deps, report, past, keep) {
     bannedWords = [],
     autosaveId = null,
   } = opts;
-  const { nasProjectsDir, nasExportsDir, getProduct, sheetConfigured, onProjectSaved } = deps;
+  const { nasProjectsDir, nasExportsDir, getProduct, sheetConfigured, songNotes, onProjectSaved } = deps;
   const notes = [];
   const files = [];
   const nnn = pad3(productNo);
@@ -220,6 +167,7 @@ async function prepare(opts, steps, deps, report, past, keep) {
   if (sheetConfigured()) {
     try {
       product = await getProduct(productNo);
+      if (product.outdated) notes.push(product.outdated);
     } catch (err) {
       notes.push(`อ่าน Sheet ไม่สำเร็จ: ${err.message}`);
     }
@@ -251,12 +199,23 @@ async function prepare(opts, steps, deps, report, past, keep) {
   // 4) Post_Caption.md
   if (steps.captions) {
     report(12, 'สร้าง Post_Caption.md...');
-    const prod = product
-      ? { ...product, captions: { ...product.captions } }
-      : { name: baseName.replace(/_/g, ' '), link: '', lazada: '', captions: {} };
-    await fillMissingCaptions(prod, bannedWords, notes);
-    for (const k of Object.keys(prod.captions)) prod.captions[k] = sanitizeText(prod.captions[k], bannedWords);
-    const md = buildCaptionMd({ nnn, name: prod.name, link: prod.link, lazada: prod.lazada, captions: prod.captions });
+    const { name, link = '', lazada = '' } = product ?? { name: baseName.replace(/_/g, ' ') };
+    const captions = { ...product?.captions };
+    [captions.title, captions.youtube] = splitYoutube(captions.youtube);
+    // อ่านแคปชันจากชีตไม่ได้ ไม่ได้แปลว่าในชีตว่าง จึงไม่ให้ AI ร่างแทน
+    const written = product?.outdated ? 'ไฟล์แคปชันจึงยังว่างอยู่ เติมได้ในหน้าต่าง "เตรียมชุดโพสต์"' : await writeMissing(captions, { kind: 'affiliate', about: { name, link }, bannedWords });
+    if (written) notes.push(written);
+    const { songs, credits, todo } = await songNotes(project);
+    for (const k of Object.keys(captions)) {
+      captions[k] = sanitizeText(captions[k], bannedWords);
+      if (CHANNELS[k]) captions[k] = withCredits(captions[k], credits, k === 'shopee');
+    }
+    if (credits.length) notes.push('ใส่เครดิตเพลงในแคปชันทุกช่องทางแล้ว ถ้าโพสต์จากข้อความในชีต ต้องเติมในชีตเอง');
+    for (const p of reviewCaptions(captions, { kind: 'affiliate', credits, link })) if (p.level === 'fix' && !p.missing) notes.push(p.text);
+    const md = writeCaptions({
+      name: `${nnn} ${name}`, kind: 'affiliate', captions, link, todo,
+      facts: [`ลิงก์ Shopee: ${link || '-'}`, ...(lazada ? [`ลิงก์ Lazada: ${lazada}`] : []), ...songs.map((s) => `เพลง: ${s.name}${s.credit ? ' · ใส่เครดิตในแคปชันแล้ว' : ''}`)],
+    });
     for (const d of [projDir, exportDir]) {
       const p = path.join(d, `Post_Caption_v${version}.md`);
       writeFileAtomic(p, md);
@@ -268,7 +227,7 @@ async function prepare(opts, steps, deps, report, past, keep) {
 
 /**
  * งาน "ปิดงาน" ทั้งหมด · จดลงไฟล์ทุกขั้น เมื่อแอปเริ่มใหม่กลางทางจึงทำต่อจากขั้นที่ค้างได้ Export เองทำต่ออยู่แล้ว (exports.mjs)
- * deps = { dir, nasRoot, nasProjectsDir, nasExportsDir, startExport, exportState, getProduct, markEdited, sheetConfigured, onProjectSaved }
+ * deps = { dir, nasRoot, nasProjectsDir, nasExportsDir, startExport, exportState, getProduct, markEdited, sheetConfigured, songNotes, updatePostDesk, onProjectSaved }
  */
 export function createFinishJobs({ dir, ...deps }) {
   fs.mkdirSync(dir, { recursive: true });

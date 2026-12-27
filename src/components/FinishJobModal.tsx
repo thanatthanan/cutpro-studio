@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, CheckCircle2, Copy, Link2, FolderOpen } from 'lucide-react';
+import { X, CheckCircle2, Copy, Link2, FolderOpen, Send } from 'lucide-react';
 import { ProjectData } from '../types/editor';
 import type { ExportLoudnessResult } from './ExportModal';
 import { loudnessSummary } from '../utils/loudness';
@@ -13,6 +13,8 @@ interface FinishJobModalProps {
   /** ปิดหน้าต่างแล้วเลื่อนหัวอ่านไปที่จุดนั้น */
   onSeek: (time: number) => void;
   onReloadFootage: () => Promise<void>;
+  /** ไปทำปกและตรวจแคปชันของวิดีโอที่เพิ่ง Export */
+  onPostKit: (video: string) => void;
   onClose: () => void;
 }
 
@@ -33,6 +35,7 @@ interface FinishResult {
   loudness: ExportLoudnessResult | null;
   check: VideoCheck | null;
   sheetUpdated: boolean;
+  postdesk: boolean;
   notes: string[];
 }
 
@@ -69,7 +72,7 @@ const boxStyle: React.CSSProperties = {
   gap: 8,
 };
 
-export const FinishJobModal: React.FC<FinishJobModalProps> = ({ getProject, projectPath, onSeek, onReloadFootage, onClose }) => {
+export const FinishJobModal: React.FC<FinishJobModalProps> = ({ getProject, projectPath, onSeek, onReloadFootage, onPostKit, onClose }) => {
   const saved = readCurrentProduct();
   const [sheetConfigured, setSheetConfigured] = useState<boolean | null>(null);
   const [sheetUrl, setSheetUrl] = useState('');
@@ -78,7 +81,7 @@ export const FinishJobModal: React.FC<FinishJobModalProps> = ({ getProject, proj
   const [product, setProduct] = useState<SheetProduct | null>(null);
   const [folderName, setFolderName] = useState(saved.folderName || '');
   const [bannedWords, setBannedWords] = useState(() => localStorage.getItem(BANNED_WORDS_KEY) || '');
-  const [steps, setSteps] = useState({ project: true, captions: true, export: true, sheet: true });
+  const [steps, setSteps] = useState({ project: true, captions: true, export: true, sheet: true, postdesk: true });
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState(0);
   const [message, setMessage] = useState<string | null>(null);
@@ -139,7 +142,8 @@ export const FinishJobModal: React.FC<FinishJobModalProps> = ({ getProject, proj
       const fn = folderName || safeFolderName(data.product.name);
       setFolderName(fn);
       localStorage.setItem(CURRENT_PRODUCT_KEY, JSON.stringify({ no: productNo, name: data.product.name, folderName: fn }));
-      setMessage(`พบสินค้า: ${data.product.name} (สถานะ: ${data.product.status || '-'})`);
+      setMessage(`พบสินค้า: ${data.product.name} ${data.product.outdated ? `· ${data.product.outdated}` : `(สถานะ: ${data.product.status || '-'})`}`);
+      if (data.product.outdated) setShowSetup(true);
     } catch (err) {
       setMessage(`ผิดพลาด: ${(err as Error).message}`);
     }
@@ -202,6 +206,7 @@ export const FinishJobModal: React.FC<FinishJobModalProps> = ({ getProject, proj
     captions: 'สร้าง Post_Caption.md (Project + Export)',
     export: `Export ${aspectTag === '9x16' ? '1080×1920' : '1920×1080'} ลง 04_Exports (เสียง -14 LUFS)`,
     sheet: 'ตั้งสถานะใน Sheet เป็น "ตัดต่อแล้ว"',
+    postdesk: 'อัปเดต PostDesk',
   };
 
   return (
@@ -238,6 +243,10 @@ export const FinishJobModal: React.FC<FinishJobModalProps> = ({ getProject, proj
                   1) กด <b>คัดลอกโค้ด</b> → 2) เปิดชีต Affiliate Tracker → Extensions → Apps Script → ลบโค้ดเดิม วางโค้ด → Save →
                   3) Deploy → New deployment → Web app (Execute as: Me, Who has access: Anyone) → Deploy → อนุญาตสิทธิ์ →
                   4) คัดลอก Web app URL มาวางด้านล่าง
+                </div>
+                <div>
+                  <b>เคยวางไว้แล้ว จะเปลี่ยนเป็นโค้ดใหม่:</b> คัดลอกโค้ด → วางทับของเดิม → Save → Deploy → Manage deployments → กดดินสอ →
+                  Version: New version → Deploy ใช้ URL เดิมต่อได้
                 </div>
                 <div style={{ display: 'flex', gap: 6 }}>
                   <button className="btn" onClick={handleCopyScript}>
@@ -311,7 +320,7 @@ export const FinishJobModal: React.FC<FinishJobModalProps> = ({ getProject, proj
 
           {result && (
             <div style={{ fontSize: 11.5, color: '#ccc', background: '#1b1b1b', borderRadius: 4, padding: 8 }}>
-              <div>เวอร์ชัน v{result.version} · Sheet: {result.sheetUpdated ? 'อัปเดตเป็น "ตัดต่อแล้ว" ✅' : 'ไม่ได้อัปเดต'}</div>
+              <div>เวอร์ชัน v{result.version} · Sheet: {result.sheetUpdated ? 'อัปเดตเป็น "ตัดต่อแล้ว" ✅' : 'ไม่ได้อัปเดต'} · PostDesk: {result.postdesk ? 'อัปเดตแล้ว ✅' : 'ไม่ได้อัปเดต'}</div>
               {result.loudness && (result.loudness.skipped || !result.check?.facts) && <div>{loudnessSummary(result.loudness)}</div>}
               <AfterExport check={result.check} onSeek={onSeek} />
               {result.files.map((f) => (
@@ -324,6 +333,11 @@ export const FinishJobModal: React.FC<FinishJobModalProps> = ({ getProject, proj
                 <button className="btn" onClick={() => reveal(result.exportPath || result.exportDir)}>
                   <FolderOpen size={12} /> เปิดโฟลเดอร์ Export
                 </button>
+                {result.exportPath && (
+                  <button className="btn btn-primary" onClick={() => onPostKit(result.exportPath as string)}>
+                    <Send size={12} /> ทำปกและตรวจแคปชัน
+                  </button>
+                )}
               </div>
             </div>
           )}

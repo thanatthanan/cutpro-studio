@@ -25,13 +25,15 @@ import { createShorts } from './shorts.mjs';
 import { createShots } from './shots.mjs';
 import { checkProject } from './projectCheck.mjs';
 import { checkVideo } from './exportCheck.mjs';
-import { buildRangeExportArgs, denoiseFilters, dropTemp, hashId, pictureSize, titles } from './exportRender.mjs';
+import { denoiseFilters, hashId, pictureSize, titles } from './exportRender.mjs';
+import { drawStills, whenGone } from './stills.mjs';
 import { createExports, freePath } from './exports.mjs';
 import { createMusic } from './music.mjs';
 import { clipOf, isOldVersion, NO_FOLDER, OLD_VERSIONS, planNextVersion, saveNextVersion } from './versions.mjs';
 import { createCopies } from './copies.mjs';
 import { createDraft } from './draft.mjs';
-import { drawInTurn, inParallel } from './parallel.mjs';
+import { createPosting } from './posting.mjs';
+import { inParallel } from './parallel.mjs';
 
 const execFileAsync = promisify(execFile);
 const APP_VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -399,43 +401,16 @@ app.post('/api/project/check', async (req, res) => {
 });
 
 // ภาพของไทม์ไลน์ ณ เวลาต่าง ๆ วาดด้วยตัวเดียวกับ Export (คำสั่ง ./cutpro show) · อ่านอย่างเดียว
-const FRAME_LIMIT = 60; // วินาทีต่อภาพ ไฟล์ที่อ่านไม่ออกจะได้ไม่ขวางคิวของคนอื่น
 app.post('/api/project/frames', async (req, res) => {
-  // คำสั่งถูกตัดกลางทาง หรือมีภาพหนึ่งวาดไม่ได้: หยุดภาพที่เหลือทันที · ต้องฟังจาก res เพราะ req ปิดตั้งแต่อ่านคำขอจบ
-  // ปิดเองด้วย SIGKILL: ถ้าส่ง signal ให้ execFile จะได้ SIGTERM ซึ่ง FFmpeg ที่ค้างอยู่ไม่รับ และคืนที่ว่างในคิวก่อนตัวเก่าจบจริง
-  const gone = new AbortController();
-  const { signal } = gone;
-  const running = new Set();
-  res.on('close', () => {
-    gone.abort();
-    for (const child of running) child.kill('SIGKILL');
-  });
+  const signal = whenGone(res); // คำสั่งถูกตัดกลางทาง: หยุดภาพที่เหลือทันที
   try {
     const { path: file, times = [], height: tall = 960 } = req.body || {};
-    const { sequence, tracks, clips, assets } = parseProject(readProjectText(file));
-    const { width: seqWidth, height: seqHeight, fps } = sequence;
-    const [width, height] = [seqWidth, seqHeight].map((v) => 2 * Math.round((v * tall) / seqHeight / 2));
-    const draw = async (t) => {
-      const rangeStart = Math.floor(Number(t) * fps + 1e-6) / fps;
-      const { ffmpegArgs, tempFiles } = await buildRangeExportArgs({
-        tracks, clips, assets,
-        settings: { width, height, seqWidth, seqHeight, fps },
-        rangeStart, rangeEnd: rangeStart + 1 / fps, outputPath: 'pipe:1', jobId: crypto.randomUUID(), still: true,
-      });
-      try {
-        signal.throwIfAborted();
-        const ffmpeg = execFileAsync('ffmpeg', ffmpegArgs, { encoding: 'buffer', maxBuffer: 1 << 26, timeout: FRAME_LIMIT * 1000, killSignal: 'SIGKILL' });
-        running.add(ffmpeg.child);
-        const { stdout } = await ffmpeg.finally(() => running.delete(ffmpeg.child));
-        return { t: Number(t), jpeg: stdout.toString('base64') };
-      } catch (err) {
-        throw err.killed && !signal.aborted ? new Error(`ภาพที่ ${t} วิ ใช้เวลาเกิน ${FRAME_LIMIT} วินาที ไฟล์ต้นฉบับอาจอ่านไม่ได้ตอนนี้ ลองสั่งใหม่`) : err;
-      } finally {
-        dropTemp(tempFiles);
-      }
-    };
-    const frames = await inParallel(times.slice(0, 80), 4, (t) => drawInTurn(() => draw(t), signal));
-    res.json({ width, height, frames });
+    const project = parseProject(readProjectText(file));
+    const { width: w, height: h } = project.sequence;
+    const [width, height] = [w, h].map((v) => 2 * Math.round((v * tall) / h / 2));
+    const asked = times.slice(0, 80);
+    const pictures = await drawStills(project, asked, { width, height }, signal);
+    res.json({ width, height, frames: asked.map((t, i) => ({ t: Number(t), jpeg: pictures[i].toString('base64') })) });
   } catch (err) {
     if (signal.aborted) return;
     res.status(err.code === 'ENOENT' ? 404 : 400).json({ error: `วาดภาพจากโปรเจกต์นี้ไม่ได้: ${err.message.split('\n')[0]}` });
@@ -1605,6 +1580,36 @@ app.get('/api/sheet/product/:no', async (req, res) => {
   }
 });
 
+// ============================================================
+// เตรียมชุดโพสต์: ปก แคปชันแยกช่องทาง และ PostDesk (คำสั่ง ./cutpro post และหน้าต่าง "เตรียมชุดโพสต์" ดู posting.mjs) · แอปไม่โพสต์เอง
+// ============================================================
+const posting = createPosting({
+  importMedia, titles, music, getProduct,
+  library: () => shorts.library(),
+  sheetConfigured: () => sheetStatus().configured,
+  projectsDir: NAS_PROJECTS_DIR,
+  exportsDir: NAS_EXPORTS_DIR,
+  postdesk: path.join(path.dirname(NAS_PROJECTS_DIR), '.agents/tools/postdesk/build.py'),
+  cacheDir: path.join(CACHE_DIR, 'posting'),
+});
+const postRoutes = {
+  look: ({ file }) => posting.look(file),
+  frames: ({ file, most, height }, signal) => posting.frames(file, { most, height }, signal),
+  cover: ({ file, cover, height }, signal) => posting.cover(file, cover, height, signal),
+  write: ({ file, captions }) => posting.write(file, captions ?? {}),
+  save: ({ file, plan }, signal) => posting.save(file, plan, signal),
+};
+for (const [name, run] of Object.entries(postRoutes)) {
+  app.post(`/api/post/${name}`, async (req, res) => {
+    const signal = whenGone(res);
+    try {
+      res.json(await run(req.body || {}, name === 'save' ? undefined : signal)); // เริ่มเขียนไฟล์แล้วทำให้จบ แม้ปิดหน้าต่างไป
+    } catch (err) {
+      if (!signal.aborted) res.status(400).json({ error: err.message });
+    }
+  });
+}
+
 const finishJobs = createFinishJobs({
   dir: path.join(CACHE_DIR, 'finish_jobs'),
   nasRoot: path.dirname(NAS_PROJECTS_DIR),
@@ -1615,6 +1620,8 @@ const finishJobs = createFinishJobs({
   getProduct,
   markEdited,
   sheetConfigured: () => sheetStatus().configured,
+  songNotes: posting.songNotes,
+  updatePostDesk: posting.updatePostDesk,
   onProjectSaved: (filePath, text, project, autosaveId) => {
     autosave.markSaved(filePath, project, autosaveId);
     copies.keep(filePath, text);

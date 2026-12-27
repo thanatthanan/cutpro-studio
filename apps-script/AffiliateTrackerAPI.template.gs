@@ -2,12 +2,29 @@
  * CutPro Studio ↔ ตารางติดตามสินค้ารีวิว Affiliate
  * วางโค้ดนี้ใน Extensions → Apps Script ของชีต แล้ว Deploy → New deployment → Web app
  *   Execute as: Me   |   Who has access: Anyone
- * ทำได้แค่ 2 อย่าง: อ่านข้อมูลสินค้า 1 แถว และตั้งสถานะงาน (คอลัมน์ H) เป็น "ตัดต่อแล้ว"
+ * เคยวางไว้แล้ว: วางทับของเดิม กด Save แล้ว Deploy → Manage deployments → ดินสอ → Version: New version → Deploy (URL เดิม)
+ * ทำได้แค่ 2 อย่าง: อ่านข้อมูลสินค้า 1 แถว และตั้งสถานะงานเป็น "ตัดต่อแล้ว"
+ * หาคอลัมน์จากชื่อหัวตารางในแถวแรก จะแทรกหรือสลับคอลัมน์ก็ได้ แต่อย่าเปลี่ยนคำขึ้นต้นของหัวตารางใน HEADERS
  * ต้องมี TOKEN ถูกต้องเท่านั้น (อย่าแชร์ไฟล์นี้หรือ URL ให้คนอื่น)
  */
 const TOKEN = '__CUTPRO_TOKEN__';
 const SHEET_NAME = 'รายการสินค้า Affiliate ทั้งหมด';
-const ALLOWED_STATUS = ['ตัดต่อแล้ว'];
+const VERSION = 2;
+const EDITED = 'ตัดต่อแล้ว';
+const HEADERS = {
+  no: 'ลำดับ',
+  name: 'ชื่อสินค้า',
+  category: 'ประเภทสินค้า',
+  link: 'ลิงก์ Affiliate',
+  lazada: 'ลิงก์ Lazada',
+  status: 'สถานะงาน',
+  shopee: 'แคปชัน Shopee',
+  facebook: 'แคปชัน Facebook',
+  youtube: 'ชื่อคลิป & คำอธิบาย',
+  instagram: 'แคปชัน IG',
+  tiktok: 'แคปชัน TikTok',
+  pinned: 'ข้อความปักหมุด',
+};
 
 function doGet(e) {
   return handle_(e.parameter || {});
@@ -26,37 +43,44 @@ function handle_(p) {
   const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAME);
   if (!sh) return out_({ ok: false, error: 'ไม่พบแท็บ ' + SHEET_NAME });
   const values = sh.getDataRange().getValues();
+  const head = values[0].map((h) => String(h).replace(/\s+/g, ' ').trim());
+  const col = {};
+  for (const key in HEADERS) {
+    const hits = head.map((h, i) => (h.indexOf(HEADERS[key]) === 0 ? i : -1)).filter((i) => i >= 0);
+    if (hits.length !== 1) return out_({ ok: false, error: (hits.length ? 'มีหลายคอลัมน์ที่ขึ้นต้นด้วย "' : 'ไม่พบคอลัมน์ที่ขึ้นต้นด้วย "') + HEADERS[key] + '"' });
+    col[key] = hits[0];
+  }
   const no = String(p.no || '').trim();
   let idx = -1;
   for (let i = 1; i < values.length; i++) {
-    if (String(values[i][0]).trim() === no) { idx = i; break; }
+    if (String(values[i][col.no]).trim() === no) { idx = i; break; }
   }
   if (idx < 0) return out_({ ok: false, error: 'ไม่พบสินค้าลำดับ ' + no });
 
-  if (p.action === 'setStatus') {
-    if (ALLOWED_STATUS.indexOf(p.status) < 0) return out_({ ok: false, error: 'status not allowed' });
-    sh.getRange(idx + 1, 8).setValue(p.status);
-    return out_({ ok: true, row: idx + 1, status: p.status });
+  if (p.action === 'markEdited') {
+    sh.getRange(idx + 1, col.status + 1).setValue(EDITED);
+    return out_({ ok: true, version: VERSION, row: idx + 1, status: EDITED });
   }
 
-  const r = values[idx];
+  const text = (key) => String(values[idx][col[key]] || '');
   return out_({
     ok: true,
+    version: VERSION,
     row: idx + 1,
     product: {
-      no: String(r[0]),
-      name: String(r[1] || ''),
-      category: String(r[3] || ''),
-      link: String(r[4] || ''),
-      lazada: String(r[5] || ''),
-      status: String(r[7] || ''),
+      no: no,
+      name: text('name'),
+      category: text('category'),
+      link: text('link'),
+      lazada: text('lazada'),
+      status: text('status'),
       captions: {
-        shopee: String(r[9] || ''),
-        facebook: String(r[11] || ''),
-        youtube: String(r[13] || ''),
-        instagram: String(r[15] || ''),
-        tiktok: String(r[17] || ''),
-        pinned: String(r[18] || ''),
+        shopee: text('shopee'),
+        facebook: text('facebook'),
+        youtube: text('youtube'),
+        instagram: text('instagram'),
+        tiktok: text('tiktok'),
+        pinned: text('pinned'),
       },
     },
   });
