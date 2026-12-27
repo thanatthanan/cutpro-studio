@@ -1441,12 +1441,12 @@ app.get('/api/shots/thumb/:name', (req, res) => {
 const minus = (timeVar, at) => `${timeVar}${at < 0 ? '+' : '-'}${Math.abs(at).toFixed(3)}`;
 
 /**
- * ตัวกรองที่เปลี่ยนค่าไปตามเวลา (keyframe และเฟดเสียง) นับเวลาจากต้นคลิป · offset = ช่วงที่ Export เริ่มหลังต้นคลิปกี่วินาที
- * ค่าจึงต่อจากที่ควรเป็นเมื่อเริ่มกลางคลิป ไม่เริ่มใหม่ที่ต้นช่วง · a = 'a' สำหรับเสียง
+ * ตัวกรองเสียงที่เปลี่ยนค่าไปตามเวลา (keyframe และเฟด) นับเวลาจากต้นคลิป · offset = ช่วงที่ Export เริ่มหลังต้นคลิปกี่วินาที
+ * ค่าจึงต่อจากที่ควรเป็นเมื่อเริ่มกลางคลิป ไม่เริ่มใหม่ที่ต้นช่วง
  */
-const inClipTime = (filters, offset, a = '') =>
+const inClipTime = (filters, offset) =>
   offset > 0 && filters.length
-    ? [`${a}setpts=PTS+round(${offset.toFixed(6)}/TB)`, ...filters, `${a}setpts=PTS-round(${offset.toFixed(6)}/TB)`]
+    ? [`asetpts=PTS+round(${offset.toFixed(6)}/TB)`, ...filters, `asetpts=PTS-round(${offset.toFixed(6)}/TB)`]
     : filters;
 
 // Helper: build FFmpeg piecewise linear keyframe expression (for volume or opacity) · เวลานับจากต้นคลิป
@@ -1486,18 +1486,16 @@ function perFrame(values, n = 'N') {
 }
 
 /**
- * คูณความทึบของภาพทีละเฟรมด้วย values (0–1 ขึ้นหรือลงทางเดียว) · ตัวกรอง fade ของ FFmpeg เร็วแต่ไล่ด้วยความเร็วคงที่ตามเวลาของเฟรม
+ * คูณความทึบของภาพทีละเฟรมด้วยสูตร opacity (0–1) · ตัวกรอง fade ของ FFmpeg เร็วแต่ไล่ด้วยความเร็วคงที่ตามเวลาของเฟรม
  * จึงเลื่อนเวลาของแต่ละเฟรมไปตรงที่ได้ค่าที่ต้องการ (1000 วินาที = เต็ม) แล้วคืนเวลาเดิมจากลำดับเฟรม
+ * ค่าที่ปัดเศษแล้วเกิน 1 หรือติดลบแม้เฟรมเดียว fade จะค้างที่เต็มไปจนจบ จึงต้องกันไว้
  */
-function fadeBy(values, fps) {
-  if (values.every((v) => v === 1)) return [];
-  const up = values.at(-1) >= values[0];
-  return [
-    `setpts='round(1000*${perFrame(up ? values : values.map((v) => 1 - v))}/TB)'`,
-    `fade=t=${up ? 'in' : 'out'}:d=1000:alpha=1`,
-    `setpts='round(N/(${fps}*TB))'`,
-  ];
-}
+const opacityBy = (opacity, fps) => [
+  `setpts='round(1000*clip(${opacity},0,1)/TB)'`,
+  'fade=t=in:d=1000:alpha=1',
+  `setpts='round(N/(${fps}*TB))'`,
+];
+const fadeBy = (values, fps) => (values.every((v) => v === 1) ? [] : opacityBy(perFrame(values), fps));
 
 // ภาพทุกชั้นใน Export เป็นสี Rec.709 · FFmpeg ใช้ระบบสีของชั้นล่างกับทุกชั้น พื้นดำที่ไม่ติดป้ายจึงทำให้งานที่ขึ้นต้นด้วยรูปถ่ายสีเพี้ยนทั้งงาน
 const REC709 = 'setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709:chroma_location=left';
@@ -1929,16 +1927,15 @@ async function buildRangeExportArgs({
         const rad = (rotation * Math.PI) / 180;
         vChain.push(`rotate=${rad.toFixed(5)}:c=none:ow=rotw(${rad.toFixed(5)}):oh=roth(${rad.toFixed(5)})`);
       }
+      const first = rangeStart + (partStart + startFrame) / fps - c.startTime; // วินาทีของคลิปที่เฟรมแรก ติดลบได้ไม่ถึงหนึ่งเฟรม
       const opKeyframes = c.keyframes?.opacity;
       if (Array.isArray(opKeyframes) && opKeyframes.length > 0) {
-        const alpha = `geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*(${buildKeyframeExpr(opKeyframes, 1, 'T')})'`;
-        vChain.push(...inClipTime([alpha], trimOffset + skipped / fps));
+        vChain.push(...opacityBy(buildKeyframeExpr(opKeyframes, 1, `max(0,T+(${first.toFixed(6)}))`), fps));
       } else if (opacity < 0.999) {
         vChain.push(`colorchannelmixer=aa=${opacity.toFixed(3)}`);
       }
 
       // ทรานซิชันหัวและท้าย: ค่าทีละเฟรมจากสูตรเดียวกับจอพรีวิว
-      const first = rangeStart + (partStart + startFrame) / fps - c.startTime;
       const ends = [{ transitionIn: c.transitionIn }, { transitionOut: c.transitionOut }].map((end) =>
         Array.from({ length: frameCount }, (_, i) => transitionAt({ ...end, duration: c.duration }, Math.max(0, first + i / fps), width))
       );
@@ -2028,7 +2025,7 @@ async function buildRangeExportArgs({
       } else if (c.duration <= seenUntil + 0.001 && sourceEnd(c) < (asset.duration || Infinity) - 0.01 && !clips.some((x) => continues(c, x))) {
         changing.push(`afade=t=out:st=${(c.duration - DECLICK).toFixed(4)}:d=${DECLICK}`);
       }
-      aChain.push(...inClipTime(changing, trimOffset, 'a'));
+      aChain.push(...inClipTime(changing, trimOffset));
       const delay = sampleAt(clipRelStart);
       if (delay > 0) aChain.push(`adelay=${delay}S:all=1`);
 

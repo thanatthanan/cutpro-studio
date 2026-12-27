@@ -13,6 +13,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.26.2',
+    date: '2026-12-27',
+    items: [
+      'แก้: Export ไม่ช้าแล้วเมื่อภาพหรือวิดีโอมี keyframe ความทึบ ช่วงที่มีคลิปแบบนี้เร็วขึ้น 2–4 เท่าในงานจริงที่ลอง คลิป 58 วินาทีที่เคยใช้ 6 นาทีเหลือไม่ถึง 2 นาที',
+      'แก้: ความทึบที่เปลี่ยนตาม keyframe ใน Export ตรงกับจอ Program ทุกเฟรม เดิมคลาดกันได้ราวครึ่งเฟรม',
+    ],
+  },
+  {
     version: '1.26.1',
     date: '2026-12-27',
     items: [
