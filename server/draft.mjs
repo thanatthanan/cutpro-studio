@@ -83,8 +83,8 @@ function arrange(texts) {
 const LEVEL = { song: -16, loud: -15, soft: -27 }; // LUFS
 /** เสียงจริงที่เด่นต้องดังกว่าเพลงเท่านี้ (dB) จึงฟังออก: เสียงจริงยิ่งเบา เพลงยิ่งต้องเบา */
 const UNDER_LOUD = { clear: 6, range: [0.12, 0.28] };
-const SUBSCRIBE = { seconds: 4, posY: 200, volume: 60 };
-const BESIDE_BUTTON = { main: 578, small: 270 }; // ข้อความของช็อตที่ปุ่มติดตามขึ้น หลบไปใต้และเหนือปุ่ม
+const SUBSCRIBE = { seconds: 4, volume: 60 };
+const UNDER_BUTTON = 578; // ข้อความหลักของช็อตที่ปุ่มติดตามขึ้น หลบไปใต้ปุ่ม ส่วนบรรทัดเล็กอยู่เหนือปุ่ม
 
 /** app = { importMedia, shots, shorts, music, transcripts, titles } ของแอปตัวที่เปิดอยู่ */
 export function createDraft(app) {
@@ -180,9 +180,9 @@ export function createDraft(app) {
     write('heading1', plan.heading?.[0], headed, total, 'v4');
     write('heading2', plan.heading?.[1], headed, total, 'v7');
     for (const s of timeline) {
-      const at = (look) => (s.end > buttonAt ? { posY: BESIDE_BUTTON[look] } : {});
-      write('main', s.text, s.start, s.end, 'v3', { ...at('main'), ...(s.strong && { color: YELLOW }) });
-      if (s !== first || !opening.titleBig) write('small', s.small, s.start, s.end, 'v5', at('small'));
+      const beside = s.end > buttonAt;
+      write('main', s.text, s.start, s.end, 'v3', { ...(beside && { posY: UNDER_BUTTON }), ...(s.strong && { color: YELLOW }) });
+      if (s !== first || !opening.titleBig) write('small', s.small, s.start, s.end, 'v5', beside ? { posY: button.above } : {});
       const speed = (letters(s.text) + letters(s.small)) / (s.end - s.start);
       if (speed > READ) note(s, `ข้อความยาวไปสำหรับ ${r1(s.end - s.start)} วิ อ่านไม่ทัน`);
     }
@@ -215,8 +215,8 @@ export function createDraft(app) {
       add('a2', 'audio', 0, end, song.asset, { sourceStart: begins, keyframes: quiet.length ? { volume: duck(volume, quiet, end) } : undefined }, { volume, fadeIn: 0.02, fadeOut: 0.7 });
     }
     if (button) {
-      add('v6', 'video', buttonAt, total, button.video, {}, { posY: SUBSCRIBE.posY, muted: true });
-      add('a3', 'audio', buttonAt, total, button.audio, {}, { volume: SUBSCRIBE.volume });
+      add('v6', 'video', buttonAt, total, button.video, {}, { posY: button.posY, muted: true });
+      if (button.audio) add('a3', 'audio', buttonAt, total, button.audio, {}, { volume: SUBSCRIBE.volume });
     }
     return {
       project: project(file, FRAME, [7, 3]),

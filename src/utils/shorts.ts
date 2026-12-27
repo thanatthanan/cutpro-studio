@@ -399,6 +399,13 @@ export function styleOf(projects: ProjectData[]): ShortStyle {
 
 // ---------- สร้างโปรเจกต์ ----------
 
+/** ปุ่มติดตามจาก server/shorts.mjs · audio = null คือปุ่มไม่มีเสียง */
+export interface SubscribeButton {
+  video: MediaAsset;
+  audio: MediaAsset | null;
+  posY: number;
+}
+
 export interface ShortOptions {
   name: string;
   headline: string;
@@ -407,14 +414,14 @@ export interface ShortOptions {
   boxes: boolean; // กล่องตัวเลขของคลิปยาว
   broll: boolean; // ภาพแทรกของคลิปยาว
   song?: { asset: MediaAsset; lufs: number } | null;
-  subscribe?: { video: MediaAsset; audio: MediaAsset } | null;
+  subscribe?: SubscribeButton | null;
   measure?: typeof measurer; // วิธีวัดความกว้างข้อความ
 }
 
 const ZOOM = { zoomPercent: 12, focus: 'upper' as const };
 const LONG_SHOT = 8; // ภาพเดิมนานกว่านี้แบ่งที่ต้นบรรทัดเพื่อสลับซูม
 const SHORTEST_INSERT = 1; // ภาพแทรกที่เหลือสั้นกว่านี้จะแค่แวบผ่าน ไม่เอา
-const SUBSCRIBE = 4; // ปุ่มติดตามขึ้น 4 วินาทีท้าย
+const SUBSCRIBE = 4; // ปุ่มติดตามขึ้นท้ายคลิป ไม่เกิน 4 วินาที
 const MUSIC_UNDER_VOICE = 15; // dB
 const TEXT_WIDTH = 860; // พื้นที่วางข้อความที่ปุ่มของแพลตฟอร์มไม่บัง (px ของจอกว้าง 1080)
 
@@ -706,8 +713,8 @@ export function buildShort(source: ShortSource, markers: Marker[], plan: ShortPl
     }
   }
   if (subscribe && buttonAt < total) {
-    extras.push(media(subscribe.video, 'v6', buttonAt, total - buttonAt, 0, { posY: 200, volume: 60, muted: true }));
-    extras.push(media(subscribe.audio, 'a3', buttonAt, Math.min(total - buttonAt, subscribe.audio.duration), 0, { volume: 60 }));
+    extras.push(media(subscribe.video, 'v6', buttonAt, total - buttonAt, 0, { posY: subscribe.posY, volume: 60, muted: true }));
+    if (subscribe.audio) extras.push(media(subscribe.audio, 'a3', buttonAt, Math.min(total - buttonAt, subscribe.audio.duration), 0, { volume: 60 }));
   }
 
   const pictures = [...shots, ...onFrames(overlay), ...voice].map(({ role: _role, z: _z, from: _from, ...c }): TimelineClip => c);

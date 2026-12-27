@@ -100,14 +100,20 @@ export function createShorts({ assetsDir, projectsRoot, projectsDir, probeMedia 
     return found.flat();
   }
 
-  /** ปุ่มติดตามของช่อง: ภาพโปร่งใสที่เบราว์เซอร์เล่นได้ (.webm) กับเสียงจากไฟล์ต้นฉบับ (.mov) */
+  /**
+   * ปุ่มติดตามของช่อง: ภาพโปร่งใสที่เบราว์เซอร์เล่นได้ (.webm)
+   * ใช้ปุ่มภาษาอังกฤษแบบที่ลงได้ทุกแพลตฟอร์มก่อน (จัดตำแหน่งไว้ในไฟล์แล้ว ไม่มีเสียง) ไม่มีจึงใช้ชุดแรกสุด ซึ่งเสียงอยู่ในไฟล์ต้นฉบับ (.mov)
+   * posY = ตำแหน่งของปุ่ม · above = ตำแหน่งของข้อความบรรทัดเล็กที่หลบขึ้นไปเหนือปุ่ม
+   */
   async function subscribeButton() {
     const dir = path.join(assetsDir, 'May2Go_Brand');
     const files = (await orNone(entries(dir))).map((e) => e.name).filter((n) => /subscribe.*9x16/i.test(n));
-    const [picture, sound] = [/\.webm$/i, /\.mov$/i].map((ext) => files.find((n) => ext.test(n)));
+    const latest = files.find((n) => /_new_en_allplatforms_.*\.webm$/i.test(n));
+    if (latest) return { video: await probeMedia(path.join(dir, latest)), audio: null, posY: 0, above: -70 };
+    const [picture, sound] = [/\.webm$/i, /\.mov$/i].map((ext) => files.find((n) => ext.test(n) && !/_new_/i.test(n)));
     if (!picture || !sound) return null;
     const [video, audio] = await Promise.all([picture, sound].map((n) => probeMedia(path.join(dir, n))));
-    return { video, audio };
+    return { video, audio, posY: 200, above: 270 };
   }
 
   return {

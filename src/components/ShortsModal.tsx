@@ -21,6 +21,7 @@ import {
   usedWords,
   type MadeShort,
   type ShortSource,
+  type SubscribeButton,
   type Topic,
 } from '../utils/shorts';
 import { request } from '../utils/useTranscripts';
@@ -45,7 +46,7 @@ interface Library {
   lastNumber: number; // เลข Short มากสุดของช่อง
   categories: string[]; // หมวดที่เก็บได้ ([] = โฟลเดอร์แบบเดิม ไม่แยกหมวด)
   songs: { folder: string; name: string; path: string }[];
-  subscribe: { video: MediaAsset; audio: MediaAsset } | null;
+  subscribe: SubscribeButton | null;
 }
 
 type Song = { asset: MediaAsset; lufs: number };
@@ -411,7 +412,7 @@ export const ShortsModal: React.FC<ShortsModalProps> = ({ source, lines: allLine
                   <Switch on={options.tight} set={(tight) => setOption({ tight })} label="ตัดจังหวะเงียบให้กระชับ" />
                   <Switch on={options.zoom} set={(zoom) => setOption({ zoom })} label="ซูมสลับที่รอยตัด" />
                   <Switch on={options.boxes} set={(boxes) => setOption({ boxes })} label="กล่องตัวเลขจากคลิปยาว" />
-                  {library.subscribe && <Switch on={options.subscribe} set={(subscribe) => setOption({ subscribe })} label="ปุ่ม Subscribe 4 วิท้าย" />}
+                  {library.subscribe && <Switch on={options.subscribe} set={(subscribe) => setOption({ subscribe })} label="ปุ่มติดตามท้ายคลิป" />}
                   <Switch on={options.broll} set={(broll) => setOption({ broll })} label="ภาพแทรกจากคลิปยาว (ครอปกลางภาพ)" />
                 </div>
 
