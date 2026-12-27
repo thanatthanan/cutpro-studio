@@ -48,6 +48,15 @@ import { ClipEffects, MediaAsset, ProjectData, TimelineClip } from './types/edit
 
 const ACTIVE_EXPORT_KEY = 'cutpro_active_export_v1';
 
+/** ส่งคำสั่งยกเลิกจนถึง · ช่วงที่ API กำลังเริ่มใหม่ Export ยังทำอยู่ ถ้าส่งครั้งเดียวแล้วพลาด งานที่ยกเลิกจะทำต่อจนเสร็จ */
+async function sendCancel(jobId: string) {
+  for (let i = 0; i < 60; i++) {
+    const res = await fetch(`/api/export/${jobId}/cancel`, { method: 'POST' }).catch(() => null);
+    if (res?.ok || res?.status === 404) return;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+}
+
 export default function App() {
   const store = useEditorStore();
   const [leftTab, setLeftTab] = useState<'project' | 'titles' | 'effects' | 'nas' | 'source' | 'speech' | 'shots'>('project');
@@ -184,8 +193,9 @@ export default function App() {
     const timer = window.setInterval(async () => {
       try {
         const res = await fetch(`/api/export/${activeJobId}`);
+        if (!res.ok && res.status !== 404) return; // API กำลังเริ่มใหม่ งานยังทำอยู่ ถามใหม่รอบหน้า
         if (checkingExport) {
-          const { check = null } = res.ok ? await res.json() : {}; // 404 = เซิร์ฟเวอร์เริ่มใหม่ ผลตรวจหายไป แต่วิดีโอเสร็จแล้ว
+          const { check = null } = res.ok ? await res.json() : {};
           if (check?.running) return;
           window.clearInterval(timer);
           setExportJob((prev) => (prev.jobId === activeJobId ? { ...prev, check } : prev));
@@ -200,7 +210,6 @@ export default function App() {
           window.clearInterval(timer);
           return;
         }
-        if (!res.ok) return;
         const data = await res.json();
         if (data.status === 'done') {
           try {
@@ -437,11 +446,7 @@ export default function App() {
   };
 
   const handleCancelExport = async () => {
-    if (exportJob.jobId) {
-      try {
-        await fetch(`/api/export/${exportJob.jobId}/cancel`, { method: 'POST' });
-      } catch {}
-    }
+    if (exportJob.jobId) void sendCancel(exportJob.jobId);
     try {
       localStorage.removeItem(ACTIVE_EXPORT_KEY);
     } catch {}

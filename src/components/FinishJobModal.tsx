@@ -170,7 +170,9 @@ export const FinishJobModal: React.FC<FinishJobModalProps> = ({ getProject, proj
       if (!jobId) throw new Error(error || 'เริ่มงานไม่สำเร็จ');
       pollRef.current = window.setInterval(async () => {
         try {
-          const job = await (await fetch(`/api/finish-job/${jobId}`)).json();
+          const res = await fetch(`/api/finish-job/${jobId}`);
+          if (!res.ok && res.status !== 404) return; // API กำลังเริ่มใหม่ งานทำต่อเอง
+          const job = res.ok ? await res.json() : { status: 'error', error: 'ไม่พบงานนี้ในแอปแล้ว ดูไฟล์ในโฟลเดอร์สินค้าก่อนสั่งใหม่' };
           setProgress(job.progress || 0);
           setMessage(job.message || null);
           if (job.status === 'done' || job.status === 'error') {
