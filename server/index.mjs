@@ -17,7 +17,7 @@ import { matchColors } from './colorMatch.mjs';
 import { detectSilences } from './silence.mjs';
 import { normalizeLoudness } from './loudness.mjs';
 import { loadInsertProject, projectSummary, readProjectFile } from './insertProject.mjs';
-import { parseProject, readProjectText, tracksUp, writeFileAtomic } from './projectFile.mjs';
+import { parseProject, readProjectText, writeFileAtomic } from './projectFile.mjs';
 import { createAutosaveStore } from './autosave.mjs';
 import { createLastFolders, firstExisting, matchingExportDir } from './lastFolders.mjs';
 import { PHONE_BACKUP_DIR, relinkAssets, uploadName } from './relink.mjs';
@@ -32,7 +32,7 @@ import { createMusic } from './music.mjs';
 import { clipOf, isOldVersion, NO_FOLDER, OLD_VERSIONS, planNextVersion, saveNextVersion } from './versions.mjs';
 import { createCopies } from './copies.mjs';
 import { createDraft } from './draft.mjs';
-import { inParallel } from './parallel.mjs';
+import { inBudget, inParallel } from './parallel.mjs';
 
 const execFileAsync = promisify(execFile);
 const APP_VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -46,6 +46,7 @@ const THUMB_DIR = path.join(CACHE_DIR, 'thumbs');
 const UPLOAD_DIR = path.join(CACHE_DIR, 'uploads');
 const UPLOAD_SUBDIRS = ['video', 'audio', 'image', 'other'];
 const TEMP_TEXT_DIR = path.join(CACHE_DIR, 'text');
+const PARTS_DIR = path.join(CACHE_DIR, 'exports_tmp'); // ชิ้นส่วนของ Export ที่แบ่งทำ งานละโฟลเดอร์
 const PHOTO_DIR = path.join(CACHE_DIR, 'photos'); // รูปที่แปลงสีเป็น sRGB แล้ว
 const WAVEFORM_DIR = path.join(CACHE_DIR, 'waveforms');
 const PROXY_DIR = path.join(CACHE_DIR, 'proxies');
@@ -65,6 +66,7 @@ for (const d of [
   UPLOAD_DIR,
   ...UPLOAD_SUBDIRS.map((sub) => path.join(UPLOAD_DIR, sub)),
   TEMP_TEXT_DIR,
+  PARTS_DIR,
   PHOTO_DIR,
   WAVEFORM_DIR,
   PROXY_DIR,
@@ -1498,7 +1500,7 @@ function fadeBy(values, fps) {
 }
 
 // ภาพทุกชั้นใน Export เป็นสี Rec.709 · FFmpeg ใช้ระบบสีของชั้นล่างกับทุกชั้น พื้นดำที่ไม่ติดป้ายจึงทำให้งานที่ขึ้นต้นด้วยรูปถ่ายสีเพี้ยนทั้งงาน
-const REC709 = 'setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709';
+const REC709 = 'setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709:chroma_location=left';
 
 /** จำผลของ read(file, id) ไว้จนไฟล์เปลี่ยน · อ่านไม่ได้ให้ otherwise(file) แล้วลองใหม่ครั้งหน้า */
 function oncePerFile(read, otherwise) {
@@ -1519,17 +1521,25 @@ function oncePerFile(read, otherwise) {
 }
 
 /**
- * ระบบสีของไฟล์วิดีโอ · hdr = BT.2020
+ * ระบบสี อัตราเฟรม และขนาดหนึ่งเฟรมที่ถอดแล้วของไฟล์วิดีโอ · hdr = BT.2020 · steady = ทุกเฟรมห่างเท่ากัน
  * plainHd = ไฟล์ไม่บอกระบบสี แต่ Chrome บน macOS แสดงเป็น BT.709 (วัดจากของจริง) ส่วน FFmpeg ถือเป็น BT.601
  * ที่ Chrome ถือเป็น BT.601 เหมือน FFmpeg อยู่แล้วคือไฟล์ที่กว้างไม่เกิน 704 และสูงไม่เกิน 576 กับวิดีโอพื้นใส
  */
 const videoColor = oncePerFile(
   async (file) => {
-    const entries = 'stream=width,height,pix_fmt,color_space,color_primaries:stream_tags=alpha_mode';
+    const entries = 'stream=width,height,pix_fmt,color_space,color_primaries,avg_frame_rate,r_frame_rate:stream_tags=alpha_mode';
     const { stdout } = await execFileAsync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', entries, '-of', 'default=noprint_wrappers=1', file]);
     const is = Object.fromEntries(stdout.trim().split('\n').map((line) => line.split('=')));
     const opaque = /^yuvj?4/.test(is.pix_fmt) && is['TAG:alpha_mode'] !== '1';
-    return { hdr: stdout.includes('bt2020'), plainHd: is.color_space === 'unknown' && opaque && (is.width > 704 || is.height > 576) };
+    const [frames, per] = is.avg_frame_rate.split('/').map(Number);
+    const bytes = (/444|rgb/.test(is.pix_fmt) ? 3 : /422/.test(is.pix_fmt) ? 2 : 1.5) * (/1\d[lb]e$/.test(is.pix_fmt) ? 2 : 1);
+    return {
+      hdr: stdout.includes('bt2020'),
+      plainHd: is.color_space === 'unknown' && opaque && (is.width > 704 || is.height > 576),
+      rate: frames / per || undefined,
+      steady: is.avg_frame_rate === is.r_frame_rate,
+      frameMB: (is.width * is.height * bytes) / 1e6,
+    };
   },
   () => ({})
 );
@@ -1553,6 +1563,21 @@ const srgbPhoto = oncePerFile(
   },
   (file) => file
 );
+
+// FFmpeg เปิดฟุตเทจทุกไฟล์ในคำสั่งพร้อมกัน และเก็บภาพเต็มขนาดของแต่ละไฟล์ไว้ราว 4 + 2.5 × THREADS เฟรม
+// Export จึงแบ่งภาพเป็นช่วง ให้ช่วงหนึ่งเปิดไฟล์ที่หนึ่งเฟรมหนักรวมกันไม่เกิน PART_MB (4K 10-bit หนัก 25, 4K 8-bit 12, HD 3) และไม่เกิน 50 คลิป
+const THREADS = 4;
+const PART_MB = 30;
+const PART_CLIPS = 50;
+const PART_SECONDS = 10; // ช่วงสั้นพอให้งานหลายช่วงที่ทำพร้อมกันเสร็จไล่เลี่ยกัน
+const TOTAL_MB = 140; // ทุกช่วงที่ทำพร้อมกัน ซึ่งไม่เกิน LANES ช่วง
+const LANES = 4;
+const X264 = { lanes: 2, threads: 8 }; // libx264 ใช้ CPU และหน่วยความจำมากกว่าตัวเข้ารหัสในชิป สองช่วงพร้อมกันก็เร็วเท่าเดิมแล้ว
+const SOUND_CLIPS = 24; // เสียงก็แบ่งช่วง คลิปเสียงที่เปิดพร้อมกันใช้ตัวละราว 4 MB งานที่ตัดคำออกมีได้หลายร้อยคลิป
+const SOUND_SECONDS = 120;
+const SOUND_RATE = 48000;
+/** วินาทีบนไทม์ไลน์ → ลำดับตัวอย่างเสียง · ทุกคลิปวางตรงตัวอย่าง เสียงที่หั่นไว้จึงต่อกันสนิท และเสียงที่แบ่งทำตรงกันทุกช่วง */
+const sampleAt = (sec) => Math.round(sec * SOUND_RATE);
 
 // Helper: build chained atempo filters (FFmpeg atempo supports 0.5..2.0 per filter)
 function buildAtempoChain(speed) {
@@ -1605,12 +1630,131 @@ function dropTemp(files) {
   }
 }
 
-/** ลบภาพข้อความที่ค้างเกินหนึ่งวัน จาก Export ที่ถูกตัดกลางทางเพราะแอปหรือเครื่องปิดไป */
-function dropOldWords() {
-  for (const { name } of fs.readdirSync(TEMP_TEXT_DIR, { withFileTypes: true }).filter((d) => d.isDirectory())) {
-    const dir = path.join(TEMP_TEXT_DIR, name);
-    if (Date.now() - fs.statSync(dir).mtimeMs > 24 * 3600 * 1000) dropTemp([dir]);
+/** ลบโฟลเดอร์ชั่วคราวที่ค้างเกินหนึ่งวัน จาก Export ที่ถูกตัดกลางทางเพราะแอปหรือเครื่องปิดไป */
+function dropLeftovers() {
+  for (const root of [TEMP_TEXT_DIR, PARTS_DIR]) {
+    for (const { name } of fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory())) {
+      const dir = path.join(root, name);
+      if (Date.now() - fs.statSync(dir).mtimeMs > 24 * 3600 * 1000) dropTemp([dir]);
+    }
   }
+}
+
+/** คลิปที่มีภาพในช่วงเวลานี้ เรียงจากชั้นล่างขึ้นบน */
+function visualClips(tracks, clips, rangeStart, rangeEnd) {
+  return tracks
+    .filter((t) => t.type === 'video' && !t.muted)
+    .sort((a, b) => a.order - b.order)
+    .flatMap((tr) =>
+      clips
+        .filter((c) => c.trackId === tr.id && c.enabled !== false)
+        .filter((c) => c.startTime + c.duration > rangeStart && c.startTime < rangeEnd)
+        .sort((a, b) => a.startTime - b.startTime)
+    );
+}
+
+/** คลิปที่มีเสียงในช่วงเวลานี้ */
+function audibleClips(tracks, clips, assets, rangeStart, rangeEnd) {
+  const trackMap = new Map(tracks.map((t) => [t.id, t]));
+  const anyAudioSolo = tracks.some((t) => t.type === 'audio' && t.solo);
+  return clips.filter((c) => {
+    const tr = trackMap.get(c.trackId);
+    if (c.enabled === false || c.startTime + c.duration <= rangeStart || c.startTime >= rangeEnd) return false;
+    if (!tr || tr.muted || (anyAudioSolo && !(tr.type === 'audio' && tr.solo))) return false;
+    return c.type !== 'text' && !c.effects?.muted && Boolean(assets[c.assetId]?.hasAudio);
+  });
+}
+
+/**
+ * แบ่ง 0 ถึง end เป็นช่วง [เริ่ม, จบ] ที่ขอบของรายการ ให้รายการในช่วงหนึ่งหนักรวมกันไม่เกิน limit · items = [{ from, to, weight }]
+ * ช่วงที่สั้นกว่า least ยอมให้เกินได้ ที่ยาวกว่า long ตัดที่ขอบแรกที่เจอ และเลือกขอบที่ตัดผ่ากลางรายการน้อยที่สุดในครึ่งหลังของช่วง
+ * ตรงที่รายการซ้อนกันหนักเกิน limit อยู่แล้ว แบ่งถี่แค่ไหนก็หนักเท่าเดิม เสียแต่เวลาเปิดไฟล์ใหม่ จึงยอมให้เพิ่มได้อีกครึ่งเท่า แต่ไม่เกิน most
+ */
+function splitAtEdges(items, end, limit, least, long = end, most = limit) {
+  const edges = [...new Set([...items.flatMap((c) => [c.from, c.to]), end])].filter((e) => e > 0 && e <= end).sort((a, b) => a - b);
+  const parts = [];
+  for (let from = 0; from < end; from = parts.at(-1).to) {
+    const inside = (to) => items.reduce((sum, c) => (c.from < to && c.to > from ? sum + c.weight : sum), 0);
+    const stacked = inside(edges.find((e) => e > from));
+    const enough = stacked > limit ? Math.max(stacked, Math.min(1.5 * stacked, most)) : limit;
+    const reach = [];
+    for (const e of edges) {
+      if (e <= from) continue;
+      if (reach.length && reach.at(-1) - from >= least && (inside(e) > enough || e - from > long)) break;
+      reach.push(e);
+    }
+    const through = (e) => items.reduce((sum, c) => (c.from < e && c.to > e ? sum + c.weight : sum), 0);
+    const later = reach.filter((e) => e - from >= Math.max(least, (reach.at(-1) - from) / 2));
+    const to = reach.at(-1) === end ? end : later.reduce((best, e) => (through(e) <= through(best) ? e : best));
+    parts.push({ from, to, weight: inside(to) });
+  }
+  return parts;
+}
+
+/** ช่วงภาพของ Export [{ from: เฟรมแรก, to: เฟรมถัดจากเฟรมสุดท้าย, weight: MB ต่อเฟรมของทุกไฟล์ที่เปิด }] */
+async function pictureParts({ tracks, clips, assets, settings, rangeStart, rangeEnd }) {
+  const fps = Number(settings.fps) || 30;
+  const { totalFrames, framesIn } = exportFrames(fps, rangeStart, rangeEnd);
+  const weigh = async ({ type, assetId }) => {
+    const asset = assets[assetId];
+    if (type === 'text' || !asset || !fs.existsSync(asset.path)) return 0;
+    if (asset.mediaType === 'image') return ((asset.width || 4000) * (asset.height || 3000) * (/\.png$/i.test(asset.path) ? 4 : 1)) / 1e6;
+    return (await videoColor(asset.path)).frameMB ?? 25;
+  };
+  const items = await inParallel(visualClips(tracks, clips, rangeStart, rangeEnd), 4, async (c) => {
+    const { startFrame: from, endFrame: to } = framesIn(c, 0, totalFrames);
+    return { from, to, weight: Math.max(PART_MB / PART_CLIPS, await weigh(c)) };
+  });
+  return splitAtEdges(items.filter((c) => c.to > c.from), totalFrames, PART_MB, fps, PART_SECONDS * fps, TOTAL_MB);
+}
+
+/**
+ * งานที่มีคลิปเสียงเยอะทำเสียงเป็นช่วง ลง .wav ใน dir · ช่วงหลังเริ่มก่อนรอยต่อ 2 วินาที ให้ตัวถอดเสียงและตัวลดเสียงรบกวนเข้าที่แล้วตัดทิ้ง
+ * เหลือ 20 ms ก่อนรอยต่อที่สองช่วงมีเสียงเดียวกัน ให้ joinSoundArgs เกลี่ยเข้าหากัน จึงไม่มีรอยให้ได้ยิน · skip = จำนวนตัวอย่างเสียงที่ตัดทิ้ง
+ */
+const SOUND_BLEND = 0.02 * SOUND_RATE;
+function soundParts({ tracks, clips, assets, rangeStart, rangeEnd }, dir) {
+  const origin = sampleAt(rangeStart);
+  const heard = audibleClips(tracks, clips, assets, rangeStart, rangeEnd).map((c) => ({ from: sampleAt(c.startTime) - origin, to: sampleAt(c.startTime + c.duration) - origin, weight: 1 }));
+  return splitAtEdges(heard, sampleAt(rangeEnd) - origin, SOUND_CLIPS, SOUND_RATE, SOUND_SECONDS * SOUND_RATE).map(({ from, to }, i) => {
+    const lead = Math.min(2 * SOUND_RATE, from);
+    return {
+      rangeStart: (origin + from - lead) / SOUND_RATE,
+      rangeEnd: (origin + to) / SOUND_RATE,
+      skip: i ? lead - SOUND_BLEND : 0,
+      outputPath: path.join(dir, `sound_${i}.wav`),
+    };
+  });
+}
+
+function joinSoundArgs(parts, file) {
+  const chain = parts.map(({ skip }, i) => `[${i}:a]atrim=start_sample=${skip},asetpts=PTS-STARTPTS[s${i}]`);
+  for (let i = 1; i < parts.length; i++) chain.push(`[${i > 1 ? `j${i - 1}` : 's0'}][s${i}]acrossfade=ns=${SOUND_BLEND}:c1=tri:c2=tri[j${i}]`);
+  const codec = file.endsWith('.wav') ? ['-c:a', 'pcm_f32le'] : ['-c:a', 'aac', '-b:a', '192k'];
+  return ['-y', ...parts.flatMap((p) => ['-i', p.outputPath]), '-filter_complex', chain.join(';'), '-map', `[j${parts.length - 1}]`, ...codec, file];
+}
+
+/**
+ * เลขเฟรมของ Export หนึ่งครั้ง · totalFrames = จำนวนเฟรมที่พื้นดำ (color=…:d=) สร้างจริง คลิปที่จบท้ายสุดต้องคลุมให้ถึงเฟรมสุดท้าย
+ * framesIn(คลิป, a, b) = ส่วนของคลิปที่อยู่ในเฟรม a ถึงก่อน b นับจาก a · skipped = เฟรมของคลิปที่ผ่านไปก่อนถึง a
+ *
+ * ขอบคลิปเป็นเลขเฟรมเต็ม — เวลาที่ปัดเหลือ 4 ตำแหน่งทำให้เฟรมแรก/เฟรมสุดท้ายหลุดเป็นสีดำตรงจุดตัด
+ * เผื่อขอบด้านละ 5 ms: ช่องว่างไม่เกิน 10 ms ที่ Timeline ไม่ถือเป็นช่องว่าง (GAP_EPSILON) จะปิดสนิท
+ */
+function exportFrames(fps, rangeStart, rangeEnd) {
+  const totalDuration = Math.max(0.1, rangeEnd - rangeStart);
+  const totalFrames = Math.ceil((Number(totalDuration.toFixed(4)) - 5e-7) * fps);
+  const snap = Math.min(0.005 * fps, 0.3);
+  const framesIn = (c, a, b) => {
+    const from = Math.max(0, c.startTime - rangeStart);
+    const to = Math.min(totalDuration, c.startTime + c.duration - rangeStart);
+    const start = Math.max(0, Math.round(from * fps - snap));
+    const end = to > totalDuration - 0.9 / fps ? totalFrames : Math.round(to * fps + snap);
+    const startFrame = Math.max(start, a) - a;
+    const endFrame = Math.min(end, b) - a;
+    return { startFrame, endFrame, frameCount: endFrame - startFrame, skipped: startFrame + a - start };
+  };
+  return { totalFrames, framesIn };
 }
 
 async function buildRangeExportArgs({
@@ -1623,6 +1767,8 @@ async function buildRangeExportArgs({
   outputPath,
   jobId,
   still = false, // ภาพนิ่งภาพเดียวที่ rangeStart (JPEG) ไม่มีเสียง
+  part = null, // [เฟรมแรก, เฟรมถัดจากเฟรมสุดท้าย] = ภาพของงานเฉพาะช่วงนี้ ไม่มีเสียง · ทุกเฟรมเหมือนเรนเดอร์ทั้งงานรวดเดียว
+  soundOnly = false, // เสียงอย่างเดียว ลง .m4a หรือ .wav
   onProcess, // รับโปรเซสที่กำลังวาดข้อความ ไว้หยุดเมื่อผู้ใช้ยกเลิก
 }) {
   const width = Number(settings.width) || 1920;
@@ -1633,59 +1779,24 @@ async function buildRangeExportArgs({
   const codec = settings.codec || 'h264_videotoolbox';
   const bitrate = settings.bitrate || '20M';
   const totalDuration = Math.max(0.1, rangeEnd - rangeStart);
-  // จำนวนเฟรมที่พื้นดำ (color=…:d=) สร้างจริง — คลิปที่จบท้ายช่วงต้องคลุมให้ถึงเฟรมสุดท้าย
-  const totalFrames = Math.ceil((Number(totalDuration.toFixed(4)) - 5e-7) * fps);
+  const { totalFrames, framesIn } = exportFrames(fps, rangeStart, rangeEnd);
+  const [partStart, partEnd] = part ?? [0, totalFrames];
+  const framesOf = (c) => framesIn(c, partStart, partEnd);
 
-  const trackMap = new Map(tracks.map((t) => [t.id, t]));
-  const anyAudioSolo = tracks.some((t) => t.type === 'audio' && t.solo);
+  const activeVisualClips = soundOnly ? [] : visualClips(tracks, clips, rangeStart, rangeEnd).filter((c) => framesOf(c).frameCount > 0);
 
-  const videoTracks = tracks
-    .filter((t) => t.type === 'video' && !t.muted)
-    .sort((a, b) => a.order - b.order);
-
-  const activeVisualClips = [];
-  for (const tr of videoTracks) {
-    const trClips = clips
-      .filter((c) => c.trackId === tr.id && c.enabled !== false)
-      .filter((c) => c.startTime + c.duration > rangeStart && c.startTime < rangeEnd)
-      .sort((a, b) => a.startTime - b.startTime);
-    activeVisualClips.push(...trClips);
-  }
-
-  const activeAudioClips = [];
-  for (const c of clips) {
-    if (c.enabled === false) continue;
-    if (c.startTime + c.duration <= rangeStart || c.startTime >= rangeEnd) continue;
-    const tr = trackMap.get(c.trackId);
-    if (!tr || tr.muted) continue;
-    if (tr.type === 'audio' && anyAudioSolo && !tr.solo) continue;
-    if (c.type === 'text') continue;
-    if (c.effects?.muted) continue;
-    const asset = assets[c.assetId];
-    if (!asset || !asset.hasAudio) continue;
-    if (tr.type === 'video' && anyAudioSolo) continue;
-    activeAudioClips.push(c);
-  }
+  const activeAudioClips = part ? [] : audibleClips(tracks, clips, assets, rangeStart, rangeEnd);
 
   const inputArgs = [];
   const filterParts = [];
   const tempFiles = [];
 
-  filterParts.push(`color=c=black:s=${width}x${height}:r=${fps}:d=${totalDuration.toFixed(4)},format=yuv420p,${REC709}[base0]`);
+  const seconds = part ? ((partEnd - partStart) / fps).toFixed(6) : totalDuration.toFixed(4);
+  if (!soundOnly) filterParts.push(`color=c=black:s=${width}x${height}:r=${fps}:d=${seconds},format=yuv420p,${REC709}[base0]`);
   let currentVideoLabel = 'base0';
   let overlayIdx = 0;
   let inputIndex = 0;
 
-  // วางขอบคลิปเป็นเลขเฟรมเต็ม — เวลาที่ปัดเหลือ 4 ตำแหน่งทำให้เฟรมแรก/เฟรมสุดท้ายหลุดเป็นสีดำตรงจุดตัด
-  // เผื่อขอบด้านละ 5 ms: ช่องว่างไม่เกิน 10 ms ที่ Timeline ไม่ถือเป็นช่องว่าง (GAP_EPSILON) จะปิดสนิท
-  const framesOf = (c) => {
-    const from = Math.max(0, c.startTime - rangeStart);
-    const to = Math.min(totalDuration, c.startTime + c.duration - rangeStart);
-    const snap = Math.min(0.005 * fps, 0.3);
-    const startFrame = Math.max(0, Math.round(from * fps - snap));
-    const endFrame = to > totalDuration - 0.9 / fps ? totalFrames : Math.round(to * fps + snap);
-    return { startFrame, endFrame, frameCount: endFrame - startFrame };
-  };
   /** วางภาพของคลิปทับภาพที่ซ้อนไว้แล้ว · ถอยขอบทั้งสองด้านครึ่งเฟรม: รวมเฟรมแรก ไม่รวมเฟรมแรกของคลิปถัดไป */
   const lay = (source, chain, x, y, { startFrame, endFrame }) => {
     const [label, next] = [`vc${overlayIdx}`, `vcomp${++overlayIdx}`];
@@ -1704,7 +1815,7 @@ async function buildRangeExportArgs({
     .draw(
       words.map((clip) => {
         const { startFrame, frameCount } = framesOf(clip);
-        const at = (i) => Math.max(0, Math.min(clip.duration, rangeStart + (startFrame + i) / fps - clip.startTime));
+        const at = (i) => Math.max(0, Math.min(clip.duration, rangeStart + (partStart + startFrame + i) / fps - clip.startTime));
         return { clip, times: Array.from({ length: frameCount }, (_, i) => at(i)) };
       }),
       { width, height, seqWidth, seqHeight, fps },
@@ -1749,30 +1860,40 @@ async function buildRangeExportArgs({
       const asset = assets[c.assetId];
       if (!asset || !fs.existsSync(asset.path)) continue;
 
-      const { startFrame, endFrame, frameCount } = framesOf(c);
+      const { startFrame, endFrame, frameCount, skipped } = framesOf(c);
       if (frameCount <= 0) continue;
 
       const idx = inputIndex++;
-      const { hdr, plainHd, photo = asset.path } = colors.get(asset) ?? {};
+      const { hdr, plainHd, rate = 1000, steady, photo = asset.path } = colors.get(asset) ?? {};
+      const lasts = Math.min(clipVisibleDur - skipped / fps, frameCount / fps + 0.3); // ช่วงที่จบก่อนคลิปไม่ต้องอ่านต่อ
+      let passed = 0;
+      if (part) inputArgs.push('-threads', String(THREADS));
       if (asset.mediaType === 'image') {
-        inputArgs.push('-loop', '1', '-t', clipVisibleDur.toFixed(4), '-i', photo);
+        inputArgs.push('-loop', '1', '-t', lasts.toFixed(4), '-i', photo);
       } else {
-        const srcSeek = (c.sourceStart || 0) + trimOffset * speed;
-        const srcDur = clipVisibleDur * speed;
-        if (asset.path.toLowerCase().endsWith('.webm')) {
-          inputArgs.push('-c:v', 'libvpx-vp9');
-        }
-        inputArgs.push('-ss', srcSeek.toFixed(4), '-t', srcDur.toFixed(4), '-i', asset.path);
+        // ช่วงที่เริ่มกลางคลิป: ข้ามต้นฉบับไปเป็นจำนวนเฟรมเต็ม เฟรมที่ได้จึงตรงกับเมื่อเรนเดอร์รวดเดียว · เหลือท้ายไฟล์ไว้เสมอเผื่อต้องค้างภาพสุดท้าย
+        // ไฟล์ที่เฟรมห่างไม่เท่ากัน (มือถือบางรุ่น) และ webm (เก็บเวลาละเอียดแค่ 1 ms) นับเป็นเฟรมไม่ได้ ข้ามไม่ถึง 10 วินาทีจึงเล่นมาจากต้นคลิป
+        const srcSeek = Number(((c.sourceStart || 0) + trimOffset * speed).toFixed(4));
+        const webm = asset.path.toLowerCase().endsWith('.webm');
+        const skip = Math.min((skipped / fps) * speed, (asset.duration || Infinity) - srcSeek - 0.5);
+        if ((steady && !webm) || skip > 10) passed = Math.max(0, Math.floor(skip * rate) - 1) / rate;
+        const srcDur = (lasts + skipped / fps) * speed - passed;
+        if (webm) inputArgs.push('-c:v', 'libvpx-vp9');
+        inputArgs.push('-ss', passed ? (srcSeek + passed).toFixed(6) : srcSeek.toFixed(4), '-t', srcDur.toFixed(4), '-i', asset.path);
       }
 
       const vChain = plainHd ? ['setparams=colorspace=bt709'] : [];
+      const clock = passed ? `PTS-STARTPTS+round(${passed.toFixed(6)}/TB)` : 'PTS-STARTPTS';
       if (asset.mediaType !== 'image' && Math.abs(speed - 1) > 0.001) {
-        vChain.push(`setpts=(PTS-STARTPTS)/${speed.toFixed(4)}`);
+        vChain.push(`setpts=(${clock})/${speed.toFixed(4)}`);
       } else {
-        vChain.push(`setpts=PTS-STARTPTS`);
+        vChain.push(`setpts=${clock}`);
       }
       // ให้ได้เฟรมพอดีช่องของคลิป: ต้นทางหมดก่อนให้ค้างภาพสุดท้าย เกินมาให้ตัดทิ้ง
-      vChain.push(`fps=${fps}`, `tpad=stop_mode=clone:stop=${frameCount}`, `trim=end_frame=${frameCount}`);
+      const until = asset.mediaType === 'image' ? frameCount : skipped + frameCount;
+      vChain.push(`fps=${fps}`, `tpad=stop_mode=clone:stop=${until}`);
+      if (until > frameCount) vChain.push(`trim=start_pts=${skipped}:end_pts=${until}`, 'setpts=PTS-STARTPTS');
+      else vChain.push(`trim=end_frame=${frameCount}`);
 
       // Fit within sequence frame preserving aspect ratio (even dimensions for yuv420p/colorspace)
       const targetW = Math.max(2, Math.round((width * scalePct) / 2) * 2);
@@ -1811,13 +1932,13 @@ async function buildRangeExportArgs({
       const opKeyframes = c.keyframes?.opacity;
       if (Array.isArray(opKeyframes) && opKeyframes.length > 0) {
         const alpha = `geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*(${buildKeyframeExpr(opKeyframes, 1, 'T')})'`;
-        vChain.push(...inClipTime([alpha], trimOffset));
+        vChain.push(...inClipTime([alpha], trimOffset + skipped / fps));
       } else if (opacity < 0.999) {
         vChain.push(`colorchannelmixer=aa=${opacity.toFixed(3)}`);
       }
 
       // ทรานซิชันหัวและท้าย: ค่าทีละเฟรมจากสูตรเดียวกับจอพรีวิว
-      const first = rangeStart + startFrame / fps - c.startTime;
+      const first = rangeStart + (partStart + startFrame) / fps - c.startTime;
       const ends = [{ transitionIn: c.transitionIn }, { transitionOut: c.transitionOut }].map((end) =>
         Array.from({ length: frameCount }, (_, i) => transitionAt({ ...end, duration: c.duration }, Math.max(0, first + i / fps), width))
       );
@@ -1862,22 +1983,23 @@ async function buildRangeExportArgs({
       const asset = assets[c.assetId];
       if (!asset || !fs.existsSync(asset.path)) continue;
 
-      const clipRelStart = Math.max(0, c.startTime - rangeStart);
-      const clipRelEnd = Math.min(totalDuration, c.startTime + c.duration - rangeStart);
+      const at = (sec) => (sampleAt(sec) - sampleAt(rangeStart)) / SOUND_RATE;
+      const clipRelStart = Math.max(0, at(c.startTime));
+      const clipRelEnd = Math.min(totalDuration, at(c.startTime + c.duration));
       const clipVisibleDur = clipRelEnd - clipRelStart;
       if (clipVisibleDur <= 0.01) continue;
 
-      const trimOffset = Math.max(0, rangeStart - c.startTime);
+      const trimOffset = Math.max(0, -at(c.startTime));
       const ef = c.effects || {};
       const speed = Math.max(0.25, Math.min(4.0, ef.speed || 1));
       const volume = Math.max(0, Math.min(200, ef.volume ?? 100)) / 100;
       const fadeIn = Math.max(0, Number(ef.fadeIn || 0));
       const fadeOut = Math.max(0, Number(ef.fadeOut || 0));
 
-      const srcSeek = (c.sourceStart || 0) + trimOffset * speed;
+      const srcSeek = sampleAt((c.sourceStart || 0) + trimOffset * speed) / SOUND_RATE;
       const srcDur = clipVisibleDur * speed;
       const idx = inputIndex++;
-      inputArgs.push('-ss', srcSeek.toFixed(4), '-t', srcDur.toFixed(4), '-i', asset.path);
+      inputArgs.push('-ss', srcSeek.toFixed(6), '-t', srcDur.toFixed(6), '-i', asset.path);
 
       const aChain = [
         'asetpts=PTS-STARTPTS',
@@ -1907,11 +2029,8 @@ async function buildRangeExportArgs({
         changing.push(`afade=t=out:st=${(c.duration - DECLICK).toFixed(4)}:d=${DECLICK}`);
       }
       aChain.push(...inClipTime(changing, trimOffset, 'a'));
-      const delayMs = Math.round(clipRelStart * 1000);
-      if (delayMs > 0) {
-        aChain.push(`adelay=${delayMs}|${delayMs}`);
-      }
-      aChain.push(`apad=whole_dur=${totalDuration.toFixed(4)}`);
+      const delay = sampleAt(clipRelStart);
+      if (delay > 0) aChain.push(`adelay=${delay}S:all=1`);
 
       const aLabel = `ac${i}`;
       filterParts.push(`[${idx}:a]${aChain.join(',')}[${aLabel}]`);
@@ -1919,30 +2038,32 @@ async function buildRangeExportArgs({
     }
 
     let mapAudioArgs = [];
-    if (audioLabels.length > 0) {
+    if (part) {
+      // เสียงเรนเดอร์แยกเป็นเส้นเดียวทั้งงาน
+    } else if (audioLabels.length > 0) {
       filterParts.push(
-        `anullsrc=r=48000:cl=stereo,aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=0:${totalDuration.toFixed(4)},asetpts=PTS-STARTPTS[abase]`,
-        `[abase]${audioLabels.join('')}amix=inputs=${audioLabels.length + 1}:duration=first:normalize=0:dropout_transition=0,atrim=0:${totalDuration.toFixed(4)},asetpts=PTS-STARTPTS[aout]`
+        `anullsrc=r=48000:cl=stereo,aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=end_sample=${sampleAt(totalDuration)}[abase]`,
+        `[abase]${audioLabels.join('')}amix=inputs=${audioLabels.length + 1}:duration=first:normalize=0:dropout_transition=0[aout]`
       );
       mapAudioArgs = ['-map', '[aout]', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000'];
     } else {
       // Silent audio track for broad player compatibility
-      filterParts.push(`anullsrc=r=48000:cl=stereo,atrim=0:${totalDuration.toFixed(4)}[aout]`);
+      filterParts.push(`anullsrc=r=48000:cl=stereo,atrim=end_sample=${sampleAt(totalDuration)}[aout]`);
       mapAudioArgs = ['-map', '[aout]', '-c:a', 'aac', '-b:a', '128k'];
     }
 
+    const wav = outputPath.endsWith('.wav');
+    if (wav) mapAudioArgs = ['-map', '[aout]', '-c:a', 'pcm_f32le', '-ar', '48000'];
+
     // ติดป้ายสี Rec.709 ที่เฟรมด้วย — ffmpeg รุ่นใหม่ใช้ค่าจากเฟรม (unknown) แทน -color_trc ทำให้ QuickTime แสดงโทนเพี้ยน
-    filterParts.push(
-      `[${currentVideoLabel}]${REC709}[vtagged]`
-    );
-    currentVideoLabel = 'vtagged';
+    if (!soundOnly) filterParts.push(`[${currentVideoLabel}]${REC709}[vtagged]`);
     const colorTagArgs = ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv'];
     const vCodecArgs =
       codec === 'h264_videotoolbox'
         ? ['-c:v', 'h264_videotoolbox', '-b:v', bitrate, '-pix_fmt', 'yuv420p', ...colorTagArgs]
         : codec === 'hevc_videotoolbox'
         ? ['-c:v', 'hevc_videotoolbox', '-b:v', bitrate, '-tag:v', 'hvc1', '-pix_fmt', 'yuv420p', ...colorTagArgs]
-        : ['-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-pix_fmt', 'yuv420p', ...colorTagArgs];
+        : ['-c:v', 'libx264', '-preset', 'medium', '-crf', '18', ...(part ? ['-threads', String(X264.threads)] : []), '-pix_fmt', 'yuv420p', ...colorTagArgs];
 
   return {
     ffmpegArgs: [
@@ -1950,12 +2071,9 @@ async function buildRangeExportArgs({
       ...inputArgs,
       '-filter_complex',
       filterParts.join(';'),
-      '-map',
-      `[${currentVideoLabel}]`,
-      ...vCodecArgs,
+      ...(soundOnly ? [] : ['-map', '[vtagged]', ...vCodecArgs]),
       ...mapAudioArgs,
-      '-movflags',
-      '+faststart',
+      ...(wav ? [] : ['-movflags', '+faststart']),
       '-progress',
       'pipe:1',
       '-nostats',
@@ -2007,6 +2125,13 @@ function placeExport(job, mayReplace) {
   }
 }
 
+/** จำโปรเซสที่งาน Export กำลังใช้ ไว้หยุดเมื่อผู้ใช้ยกเลิก */
+function watchProcess(job, proc) {
+  job.running.add(proc);
+  proc.once('close', () => job.running.delete(proc));
+  if (job.status === 'cancelled') proc.kill();
+}
+
 // หลังเรนเดอร์เสร็จ: ถ้าเปิด "ปรับความดังมาตรฐาน" ให้วัดและปรับเสียงทั้งไฟล์ แล้วเปลี่ยนเป็นชื่อจริงก่อนบอกว่าเสร็จ
 async function finishExport(job, settings) {
   let error = null;
@@ -2014,9 +2139,7 @@ async function finishExport(job, settings) {
     job.phase = 'loudness';
     job.progress = 99;
     try {
-      job.loudness = await normalizeLoudness(job.workPath, settings.loudnormI, (p) => {
-        job.proc = p;
-      });
+      job.loudness = await normalizeLoudness(job.workPath, settings.loudnormI, (proc) => watchProcess(job, proc));
     } catch (err) {
       error = err.message;
     }
@@ -2091,11 +2214,6 @@ app.post('/api/export', (req, res) => {
     // เรนเดอร์ลงชื่อชั่วคราวก่อน ยกเลิกหรือพังกลางทาง ไฟล์เดิมชื่อเดียวกันจึงยังอยู่ครบ
     const workPath = path.join(path.dirname(outputPath), `${path.parse(outputPath).name.slice(0, 40)}.rendering-${jobId}.mp4`);
 
-    // Count active clips in range to decide single-pass vs chunked export (avoids macOS FD/decoder limits)
-    const activeInRange = clips.filter(
-      (c) => c.enabled !== false && c.startTime + c.duration > rangeStart && c.startTime < rangeEnd
-    );
-
     const job = {
       id: jobId,
       status: 'running',
@@ -2108,69 +2226,83 @@ app.post('/api/export', (req, res) => {
       totalDuration,
       startedAt: Date.now(),
       error: null,
-      proc: null,
+      running: new Set(),
     };
     exportJobs.set(jobId, job);
 
     res.json({ jobId, outputPath });
 
+    const project = { tracks, clips, assets, settings, rangeStart, rangeEnd };
     const cancelled = () => job.status === 'cancelled';
-    const onProcess = (proc) => {
-      job.proc = proc;
-      if (cancelled()) proc.kill();
-    };
-    const temp = [];
+    const onProcess = (proc) => watchProcess(job, proc);
+    const showProgress = (sec, most) => (job.progress = Math.min(most, Math.max(0, Math.round((sec / totalDuration) * most))));
+    const partsDir = path.join(PARTS_DIR, jobId);
+    const temp = [partsDir];
+    let failure = null;
     let rendered = false;
     /** รัน FFmpeg หนึ่งครั้ง ไม่สำเร็จให้หยุดทั้งงาน */
     const run = async (args, what, onSeconds) => {
       const { code, log } = await runFfmpeg(args, { onProcess, onSeconds });
       if (code !== 0) throw new Error(log.slice(-600) || `${what} exited with code ${code}`);
     };
-    /** เรนเดอร์ช่วง from–to ลง file */
-    const render = async (from, to, file, id, onSeconds) => {
-      const { ffmpegArgs, tempFiles } = await buildRangeExportArgs({ tracks, clips, assets, settings, rangeStart: from, rangeEnd: to, outputPath: file, jobId: id, onProcess });
+    /** เรนเดอร์ลงไฟล์เดียว · options = ตัวเลือกของ buildRangeExportArgs */
+    const render = async (options, onSeconds) => {
+      const { ffmpegArgs, tempFiles } = await buildRangeExportArgs({ ...project, jobId, onProcess, ...options });
       temp.push(...tempFiles);
-      if (cancelled()) return;
+      if (cancelled() || failure) return;
       await run(ffmpegArgs, 'FFmpeg', onSeconds);
       dropTemp(tempFiles);
     };
 
-    // เกิน 50 คลิปแบ่งเรนเดอร์ทีละช่วง ช่วงละราว 20 คลิปบน V1 แล้วต่อกันโดยไม่เข้ารหัสใหม่
-    const renderInParts = async () => {
-      const v1 = tracksUp(tracks, 'video')[0]?.id;
-      const v1Clips = activeInRange.filter((c) => c.trackId === v1).sort((a, b) => a.startTime - b.startTime);
-      const PART = 20;
-      const parts = [];
-      let from = rangeStart;
-      for (let i = PART - 1; i < v1Clips.length - 1; i += PART) {
-        const boundary = Math.min(rangeEnd, v1Clips[i].startTime + v1Clips[i].duration);
-        if (boundary > from + 0.1 && boundary < rangeEnd - 0.1) {
-          parts.push([from, boundary]);
-          from = boundary;
-        }
+    /** เสียงทั้งงานเป็นเส้นเดียว ไม่แบ่งตามภาพ จึงไม่มีรอยต่อ */
+    const renderSound = async (file) => {
+      const parts = soundParts(project, partsDir);
+      if (parts.length === 1) return render({ soundOnly: true, outputPath: file });
+      for (const part of parts) {
+        await render({ soundOnly: true, ...part });
+        if (cancelled() || failure) return;
       }
-      parts.push([from, rangeEnd]);
+      await run(joinSoundArgs(parts, file), 'Sound');
+      dropTemp(parts.map((p) => p.outputPath));
+    };
 
-      const partDir = path.join(CACHE_DIR, 'exports_tmp');
-      fs.mkdirSync(partDir, { recursive: true });
-      const files = parts.map((_, i) => path.join(partDir, `${jobId}_chunk_${i}.mp4`));
-      const list = path.join(partDir, `${jobId}_concat.txt`);
-      temp.push(...files, list);
-      let done = 0;
-      for (const [i, [start, end]] of parts.entries()) {
-        await render(start, end, files[i], `${jobId}_c${i}`, (sec) => (job.progress = Math.min(95, Math.max(0, Math.round(((done + sec) / totalDuration) * 95)))));
-        if (cancelled()) return;
-        done += Math.max(0.1, end - start);
-      }
+    /** งานที่หนัก: เรนเดอร์ภาพทีละช่วงกับเสียงอีกเส้น พร้อมกันเท่าที่หน่วยความจำพอ แล้วรวมกันโดยไม่เข้ารหัสใหม่ */
+    const renderInParts = async (parts) => {
+      fs.mkdirSync(partsDir, { recursive: true });
+      const sound = path.join(partsDir, 'sound.m4a');
+      const files = parts.map((_, i) => path.join(partsDir, `part_${i}.mp4`));
+      const done = parts.map(() => 0);
+      const pictures = parts.map(({ from, to, weight }, i) => ({
+        weight,
+        start: () =>
+          render({ part: [from, to], outputPath: files[i], jobId: `${jobId}_${i}` }, (sec) => {
+            done[i] = sec;
+            showProgress(done.reduce((a, b) => a + b), 95);
+          }),
+      }));
+      // ช่วงหนักก่อน ช่วงเบาจะได้แทรกทำไปพร้อมกัน
+      const tasks = [{ weight: 0, start: () => renderSound(sound) }, ...pictures.sort((a, b) => b.weight - a.weight)];
+      await inBudget(tasks, TOTAL_MB, settings.codec === 'libx264' ? X264.lanes : LANES, async (task) => {
+        if (cancelled() || failure) return;
+        await task.start().catch((err) => {
+          failure ??= err;
+          for (const proc of job.running) proc.kill();
+        });
+      });
+      if (failure) throw failure;
+      if (cancelled()) return;
+      const list = path.join(partsDir, 'list.txt');
       fs.writeFileSync(list, files.map((f) => `file '${f.replace(/'/g, "'\\''")}'`).join('\n'), 'utf8');
-      await run(['-y', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', '-movflags', '+faststart', workPath], 'Concat');
+      await run(['-y', '-f', 'concat', '-safe', '0', '-i', list, '-i', sound, '-map', '0:v', '-map', '1:a', '-c', 'copy', '-movflags', '+faststart', workPath], 'Concat');
     };
 
     (async () => {
       try {
-        dropOldWords();
-        if (activeInRange.length > 50) await renderInParts();
-        else await render(rangeStart, rangeEnd, workPath, jobId, (sec) => (job.progress = Math.min(99, Math.max(0, Math.round((sec / totalDuration) * 100)))));
+        dropLeftovers();
+        const clipCount = clips.filter((c) => c.enabled !== false && c.startTime + c.duration > rangeStart && c.startTime < rangeEnd).length;
+        const parts = await pictureParts(project);
+        if (parts.length > 1 || clipCount > PART_CLIPS) await renderInParts(parts);
+        else await render({ outputPath: workPath }, (sec) => showProgress(sec, 99));
         rendered = true;
         if (!cancelled()) await finishExport(job, settings);
       } catch (err) {
@@ -2205,9 +2337,7 @@ app.post('/api/export/:jobId/cancel', (req, res) => {
   const job = exportJobs.get(req.params.jobId);
   if (!job) return res.status(404).json({ error: 'Job not found' });
   job.status = 'cancelled';
-  if (job.proc) {
-    try { job.proc.kill('SIGTERM'); } catch {}
-  }
+  for (const proc of job.running) proc.kill();
   res.json({ ok: true });
 });
 
