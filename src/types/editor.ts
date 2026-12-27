@@ -50,6 +50,7 @@ export interface MediaAsset {
   streamUrl: string;
   proxyUrl?: string | null;
   binFolder?: string;
+  voice?: boolean; // เสียงที่วางด้วย "วางเสียงพากย์" ไม่นับเป็นเพลง (server/music.mjs)
 }
 
 export interface ClipEffects {

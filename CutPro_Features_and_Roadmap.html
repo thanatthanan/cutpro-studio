@@ -11,6 +11,7 @@
   2) ปรับตาราง "ตอนนี้ทำอะไรได้บ้าง" และลบข้อจำกัดที่แก้ไปแล้ว ถ้าเครื่องมือไหนเพิ่มหรือเปลี่ยน AI ให้ปรับหัวข้อ "เครื่องมือ AI ใช้ AI ตัวไหน" ด้วย
   3) ข้อในแผนที่ทำเสร็จแล้ว ย่อเหลือบรรทัดเดียวพร้อมเลขเวอร์ชัน อย่าเปลี่ยนเลขข้อ เพราะผู้ใช้สั่งงานด้วยเลขนี้
   4) แก้เลขเวอร์ชัน จำนวนเวอร์ชัน และวันที่ด้านบน
+  5) เมื่อออก 2.0 ลบภาพร่างหน้างานคลิป (#v2-page) และแก้แถบภาพรวมซึ่งตอนนี้นับเฉพาะเวอร์ชัน 1.x
   ต้นทางของประวัติคือ CHANGELOG ใน src/version.ts
   repo นี้เปิดสาธารณะ อย่าใส่ตัวเลขของช่อง ที่อยู่เครือข่าย หรือลิงก์ส่วนตัวในไฟล์นี้
 -->
@@ -163,6 +164,61 @@ a.number:hover { color: var(--link); text-decoration: underline; }
 .care tr:first-child > * { border-top: 1px solid var(--line); }
 .care th { font-weight: 600; width: 32%; }
 .care td:last-child { width: 4.5rem; padding-right: 0; color: var(--ink-3); font-size: 0.9375rem; white-space: nowrap; }
+.path th { width: 38%; }
+.path th a { display: block; }
+.from td:last-child { width: auto; color: var(--ink-2); font-size: 1rem; white-space: normal; }
+.found td a { white-space: nowrap; }
+.after { margin-top: 16px; }
+.mini { margin-top: 32px; }
+.mini + .prose, .mini + .plain { margin-top: 4px; }
+
+/* ภาพร่างหน้างานคลิป ใช้สีของแอปซึ่งเป็นพื้นมืดเสมอ */
+.mock { margin: 20px 0 0; }
+.mock figcaption { margin-top: 8px; font-size: 0.875rem; color: var(--ink-3); }
+.screen { --s-line: #323232; --s-mut: #a3a3a3; --s-ok: #6fd09a; --s-wait: #f2c04d; background: #1b1b1b; color: #e6e6e6; border: 1px solid #323232; border-radius: 8px; overflow: hidden; font-size: 0.8125rem; line-height: 1.45; }
+.screen small { font-size: 0.75rem; color: var(--s-mut); }
+.screen .bar { display: flex; align-items: center; gap: 4px; padding: 8px 14px; background: #262626; border-bottom: 1px solid var(--s-line); }
+.screen .bar > b { margin-right: 14px; }
+.screen .bar > span:not(.b) { padding: 5px 12px; border-radius: 5px; color: var(--s-mut); }
+.screen .bar > .on { background: #3a3a3a; color: #fff !important; }
+.screen .bar > .b { margin-left: auto; }
+.screen .b { display: inline-block; padding: 5px 10px; border: 1px solid #4a4a4a; border-radius: 5px; background: #2b2b2b; font-weight: 600; line-height: 1.35; }
+.screen .b.main { background: #1f73c4; border-color: #1f73c4; color: #fff; }
+.sift { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding: 10px 14px 2px; color: var(--s-mut); }
+.sift .on { color: #fff; font-weight: 600; }
+.sift small { margin-left: auto; }
+.screen table { width: 100%; border-collapse: collapse; }
+.screen th, .screen td { text-align: left; vertical-align: middle; font-weight: 400; padding: 9px 10px 9px 0; border-top: 1px solid #2a2a2a; }
+.screen tr > :first-child { padding-left: 14px; }
+.screen tr > :last-child { padding-right: 14px; }
+.screen thead th { padding: 8px 10px 8px 0; font-size: 0.75rem; color: var(--s-mut); border: 0; }
+.screen .g th { padding-top: 16px; font-size: 0.875rem; font-weight: 700; border-top: 0; }
+.screen .g span { font-weight: 400; color: var(--s-mut); margin-left: 4px; }
+.screen .g small { font-weight: 400; margin-left: 10px; }
+.screen .shut th { padding: 10px 14px; border-top: 1px solid var(--s-line); }
+.screen .shut th::before { content: "▸"; color: var(--s-mut); margin-right: 8px; }
+.screen th div { display: flex; align-items: center; gap: 10px; min-width: 10.5rem; }
+.screen th div b, .screen th div small { display: block; }
+.screen th i, .more i { flex: none; display: block; border-radius: 3px; background: radial-gradient(120% 60% at 70% 105%, var(--c) 60%, transparent 61%), radial-gradient(90% 55% at 20% 100%, var(--b) 60%, transparent 61%), var(--a); }
+.screen i.w { width: 46px; height: 26px; }
+.screen i.t { width: 26px; height: 46px; margin: 0 10px; }
+.screen td[data-l] { white-space: nowrap; }
+.screen .ok { color: var(--s-ok); }
+.screen .wait { color: var(--s-wait); }
+.screen .no { color: #8d8d8d; }
+.screen .ok::before { content: "✓ "; }
+.screen .wait::before { content: "● "; font-size: 0.7em; vertical-align: 0.12em; }
+.screen .go { width: 9.5rem; }
+.screen .go small:last-child { margin: 0; }
+.screen .go small { display: block; margin-bottom: 3px; }
+.screen .open > *, .screen .more > * { background: #242a31; }
+.screen .more td { border-top: 0; padding: 2px 14px 14px; }
+.more td div { display: flex; gap: 14px 28px; align-items: flex-start; }
+.screen .more i.t { width: 62px; height: 110px; margin: 0; border-radius: 5px; }
+.more dl { flex: 1; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5px 12px; margin: 0; }
+.more dt { color: var(--s-mut); }
+.more dd { margin: 0; }
+.more u { text-underline-offset: 3px; margin-right: 10px; white-space: nowrap; }
 .choice { margin-top: 20px; max-width: 46rem; }
 .choice p { margin-top: 2px; }
 footer { margin-top: 72px; padding-top: 20px; border-top: 1px solid var(--line); color: var(--ink-3); font-size: 0.9375rem; }
@@ -190,6 +246,21 @@ footer { margin-top: 72px; padding-top: 20px; border-top: 1px solid var(--line);
   .care tr:first-child > * { border-top: 0; }
   .version, .item { grid-template-columns: minmax(0, 1fr); row-gap: 4px; }
   .index { display: flex; align-items: baseline; gap: 10px; }
+  .screen thead { display: none; }
+  .screen table, .screen tbody, .screen tr, .screen td { display: block; }
+  .screen .g th { display: block; }
+  .screen tr:not(.g):not(.more) { padding: 10px 14px; border-top: 1px solid #2a2a2a; }
+  .screen tr.open { background: #242a31; }
+  .screen tr:not(.g):not(.more) > * { padding: 0 !important; border: 0; background: none !important; }
+  .screen th[scope="row"] { display: block; margin-bottom: 6px; }
+  .screen td[data-l] { display: grid; grid-template-columns: 5.5rem auto 1fr; column-gap: 5px; align-items: center; }
+  .screen td[data-l]::after { content: attr(data-l); order: -1; color: var(--s-mut); }
+  .screen td.no { display: none; }
+  .screen .go { width: auto; margin-top: 8px; }
+  .more td div { flex-wrap: wrap; }
+  .more dl { flex: 1 1 100%; }
+  .screen .more i.t { display: none; }
+  .sift small { margin-left: 0; }
   .item dl { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .item dd + dt { margin-top: 8px; }
 }
@@ -221,7 +292,9 @@ footer { margin-top: 72px; padding-top: 20px; border-top: 1px solid var(--line);
     </li>
     <li><a href="#plan">แผนพัฒนาต่อ</a>
       <ul>
-        <li><a href="#order">ลำดับที่แนะนำ</a></li>
+        <li><a href="#v2">เวอร์ชัน 2.0</a></li>
+        <li><a href="#v2-page">ภาพร่างหน้างานคลิป</a></li>
+        <li><a href="#order">รายละเอียดแต่ละข้อ</a></li>
         <li><a href="#care">งานดูแลระบบ</a></li>
         <li><a href="#later">ยังไม่แนะนำให้ทำ</a></li>
         <li><a href="#decide">เรื่องที่ต้องตัดสินใจ</a></li>
@@ -238,9 +311,9 @@ footer { margin-top: 72px; padding-top: 20px; border-top: 1px solid var(--line);
     CutPro Studio
   </div>
   <h1>ฟีเจอร์ทุกเวอร์ชัน และแผนพัฒนาต่อ</h1>
-  <p class="asof">เวอร์ชันล่าสุด 1.29.0 · ข้อมูล ณ 27 ธันวาคม 2026</p>
-  <p class="prose">CutPro Studio คือโปรแกรมตัดต่อที่ทำงานในเครื่อง Mac ของคุณ ต่อกับฟุตเทจและคลังเพลงบน NAS ตั้งแต่ 27 พฤศจิกายนออกมาแล้ว 45 เวอร์ชัน ไฟล์นี้รวมไว้ว่าตอนนี้ทำอะไรได้ <a href="#ai">เครื่องมือ AI แต่ละตัวใช้ AI อะไร</a> แต่ละเวอร์ชันเพิ่มหรือแก้อะไร และควรทำอะไรต่อ</p>
-  <p class="prose">งานถัดไปที่แนะนำคือ<a href="#plan-8">วางเสียงพากย์ให้ตรงบทและภาพ</a> ต่อด้วย<a href="#plan-7">ใช้ฟุตเทจ 360 ได้</a> เพราะคลิปยาวที่กำลังทำต้องใช้ทั้งสองอย่าง</p>
+  <p class="asof">เวอร์ชันล่าสุด 1.30.0 · ข้อมูล ณ 27 ธันวาคม 2026</p>
+  <p class="prose">CutPro Studio คือโปรแกรมตัดต่อที่ทำงานในเครื่อง Mac ของคุณ ต่อกับฟุตเทจและคลังเพลงบน NAS ตั้งแต่ 27 พฤศจิกายนออกมาแล้ว 46 เวอร์ชัน ไฟล์นี้รวมไว้ว่าตอนนี้ทำอะไรได้ <a href="#ai">เครื่องมือ AI แต่ละตัวใช้ AI อะไร</a> แต่ละเวอร์ชันเพิ่มหรือแก้อะไร และควรทำอะไรต่อ</p>
+  <p class="prose">แผนต่อจากนี้คือ<a href="#v2">เวอร์ชัน 2.0</a> ที่ดูแลคลิปตั้งแต่ฟุตเทจจนพร้อมโพสต์ งานถัดไปที่แนะนำคือ<a href="#plan-6">เตรียมชุดโพสต์</a></p>
 </header>
 
 <section class="top" id="now">
@@ -317,6 +390,7 @@ footer { margin-top: 72px; padding-top: 20px; border-top: 1px solid var(--line);
 
     <tbody>
       <tr class="group"><th colspan="3" scope="rowgroup">เสียง</th></tr>
+      <tr><th scope="row"><strong>วางเสียงพากย์ให้ตรงบทและภาพ</strong> <span>ส่งไฟล์ที่อัดรวดเดียวมาได้เลย แอปเลือกรอบที่พูดล่าสุด วางทีละข้อ ปรับช็อตให้พอดีเสียง เบาเพลง ใส่ซับตามบท และบอกข้อที่ขาดหรือพูดไม่ตรงบท</span></th><td>เมนู AI Local หรือส่งไฟล์เสียงให้แชต</td><td><a href="#v1-30-0">1.30.0</a></td></tr>
       <tr><th scope="row"><strong>ลดเสียงรบกวน</strong> <span>เลือกเบา กลาง หรือแรง แล้วฟังผลในพรีวิวได้</span></th><td>Effect Controls › Audio</td><td><a href="#v1-5-0">1.5.0</a></td></tr>
       <tr><th scope="row"><strong>หรี่เพลงตอนมีคนพูด</strong> <span>เพลงเบาลงเฉพาะช่วงที่มีเสียงพูด แล้วค่อย ๆ ดังกลับ</span></th><td>เมนู AI Local › Auto Ducking</td><td><a href="#v1-5-0">1.5.0</a><a href="#v1-17-0">1.17.0</a></td></tr>
       <tr><th scope="row"><strong>ความดังมาตรฐาน</strong> <span>วัดทั้งไฟล์แล้วปรับให้ตรงเป้า เช่น −14 LUFS</span></th><td>หน้า Export</td><td><a href="#v1-7-0">1.7.0</a></td></tr>
@@ -354,6 +428,7 @@ footer { margin-top: 72px; padding-top: 20px; border-top: 1px solid var(--line);
       <tr class="group"><th colspan="2" scope="rowgroup">เครื่องมือที่ใช้ AI ในเครื่อง</th></tr>
       <tr><th scope="row"><strong>ตัดจากบทพูด และซับทั้งไทม์ไลน์</strong> <span>ถอดเสียงทุกคลิปเป็นคำพร้อมเวลา แล้วลบคำหรือใส่ซับได้เลย</span></th><td>ตัวถอดเสียงของ macOS</td></tr>
       <tr><th scope="row"><strong>ซับทีละคลิป</strong> <span>ถอดเสียงทีละไฟล์เป็นซับ .srt</span></th><td>ตัวถอดเสียงของ macOS</td></tr>
+      <tr><th scope="row"><strong>วางเสียงพากย์ให้ตรงบทและภาพ</strong> <span>ถอดเสียงที่อัด แล้วเทียบกับบททีละคำว่าเป็นข้อไหนและพูดครบไหม ส่วนการปรับช็อตกับความดังคำนวณตามกฎ</span></th><td>ตัวถอดเสียงของ macOS</td></tr>
       <tr><th scope="row"><strong>ทำ Shorts จากคลิปยาว</strong> <span>ถอดเสียงให้เลือกช่วง และเสนอพาดหัวเมื่อกดขอ</span></th><td>ตัวถอดเสียงของ macOS + Gemma</td></tr>
       <tr><th scope="row"><strong>Auto Draft คลิปรีวิว 9:16</strong> <span>ดูภาพตัวอย่างของทุกคลิปเพื่อเลือกช็อต แล้วร่างพาดหัว ข้อความปิดท้าย และแคปชัน ถ้าเปิด “หา Hook จากเสียงพูด” จะเลือกประโยคเด็ดมาเปิดคลิปด้วย</span></th><td>Gemma และใช้ตัวถอดเสียงของ macOS เมื่อหา Hook</td></tr>
       <tr><th scope="row"><strong>ตกแต่งไทม์ไลน์</strong> <span>เลือกประโยคเด็ดจากเสียงพูดมาทำพาดหัว และร่างข้อความปิดท้าย ส่วนเพลงกับ SFX เลือกตามกฎเหมือน Auto Draft</span></th><td>ตัวถอดเสียงของ macOS + Gemma</td></tr>
@@ -393,15 +468,27 @@ footer { margin-top: 72px; padding-top: 20px; border-top: 1px solid var(--line);
 
 <section class="top" id="versions">
   <h2>สรุปทีละเวอร์ชัน</h2>
-  <p class="prose">ช่วงแรกวางฐานโปรแกรมตัดต่อ แล้วเพิ่มเครื่องมือ AI ภาพ และเสียง ต่อด้วยการทำให้ไฟล์งานไม่หายไม่ทับกัน จนมาถึงการตัดจากคำพูด ทำ Shorts หาช็อต ให้แชต Claude ใช้แอปได้ ตรวจคลิปให้ก่อนและหลัง Export ขึ้นเวอร์ชันใหม่ในปุ่มเดียว และร่างคลิปสั้นกับคลิปยาวจากฟุตเทจทริป ล่าสุดคือเทมเพลตข้อความภาษาไทย เวอร์ชันล่าสุดอยู่บนสุด</p>
+  <p class="prose">ช่วงแรกวางฐานโปรแกรมตัดต่อ แล้วเพิ่มเครื่องมือ AI ภาพ และเสียง ต่อด้วยการทำให้ไฟล์งานไม่หายไม่ทับกัน จนมาถึงการตัดจากคำพูด ทำ Shorts หาช็อต ให้แชต Claude ใช้แอปได้ ตรวจคลิปให้ก่อนและหลัง Export ขึ้นเวอร์ชันใหม่ในปุ่มเดียว และร่างคลิปสั้นกับคลิปยาวจากฟุตเทจทริป จากนั้นเป็นเทมเพลตข้อความภาษาไทย และล่าสุดคือวางเสียงพากย์ให้ตรงบทและภาพ เวอร์ชันล่าสุดอยู่บนสุด</p>
   <div class="strip" id="strip" hidden>
     <div class="strip-scroll" tabindex="0" role="region" aria-label="ภาพรวมว่าแต่ละเวอร์ชันแก้เรื่องไหน"></div>
     <p class="strip-read">กดเลขเวอร์ชันหรือช่องสีฟ้าเพื่อไปที่รายละเอียด</p>
   </div>
 
   <div class="phase" id="phase-4" data-short="คำพูด Shorts หาช็อต">
-    <h3>ตัดจากคำพูด ทำ Shorts หาช็อต ต่อกับแชต ตรวจคลิป ร่างคลิปจากทริป และเทมเพลตข้อความ</h3>
-    <p class="range">1.11.0 ถึง 1.29.0 · 23–27 ธันวาคม 2026</p>
+    <h3>ตัดจากคำพูด ทำ Shorts หาช็อต ต่อกับแชต ตรวจคลิป ร่างคลิปจากทริป เทมเพลตข้อความ และวางเสียงพากย์</h3>
+    <p class="range">1.11.0 ถึง 1.30.0 · 23–27 ธันวาคม 2026</p>
+
+    <article class="version" id="v1-30-0" data-areas="audio text auto">
+      <div class="index"><a class="number" href="#v1-30-0">1.30.0</a><small>27 ธ.ค.</small></div>
+      <div><h4>วางเสียงพากย์ให้ตรงบทและภาพ</h4>
+        <ul>
+          <li>ส่งเสียงพากย์ที่อัดรวดเดียวมาได้เลย แอปฟังแล้วจับคู่กับบท ตัดเป็นประโยค และวางให้ตรงภาพของแต่ละข้อ ประโยคที่พูดซ้ำใช้รอบล่าสุด ข้อที่อัดเพิ่มทีหลังส่งมารวมกันได้</li>
+          <li>ช็อตยาวขึ้นหรือสั้นลงให้พอดีเสียง โดยข้อความ Marker และเพลงขยับตาม ช็อตที่มีคนพูดอยู่ในคลิปไม่ถูกยืด</li>
+          <li>เพลงและเสียงบรรยากาศเบาลงใต้เสียงพากย์ และใส่ซับที่สะกดตามบทให้</li>
+          <li>ก่อนวางบอกข้อที่ยังไม่ได้พูด ข้อที่ได้ยินไม่ตรงบท และที่พูดเพิ่ม วางแล้วกดเวลาของข้อไหนก็ไปฟังตรงนั้นได้ และ Undo ได้ในครั้งเดียว</li>
+          <li>อยู่ในเมนู AI Local หรือส่งไฟล์เสียงให้แชตก็ได้ งานที่ไม่มีไฟล์โปรเจกต์ เช่นแอนิเมชัน สั่งในแชตแล้วได้ไฟล์เสียงที่จัดเวลาตรงบท</li>
+        </ul></div>
+    </article>
 
     <article class="version" id="v1-29-0" data-areas="auto files">
       <div class="index"><a class="number" href="#v1-29-0">1.29.0</a><small>27 ธ.ค.</small></div>
@@ -890,17 +977,95 @@ footer { margin-top: 72px; padding-top: 20px; border-top: 1px solid var(--line);
 
 <section class="top" id="plan">
   <h2>แผนพัฒนาต่อ</h2>
-  <p class="prose">แผนวันที่ 24 ธันวาคมทำเสร็จแล้ว 5 จาก 7 ข้อ ข้อที่เหลือเรียงใหม่เมื่อ 25 ธันวาคมตามงานจริง 4 วันล่าสุด และเพิ่มข้อ 8 กับข้อ 9 เลขข้อเดิมไม่เปลี่ยน</p>
+  <p class="prose">แผนวันที่ 24 ธันวาคมทำเสร็จแล้ว 5 จาก 7 ข้อ วันที่ 27 ธันวาคมเรียงข้อที่เหลือใหม่ให้ไปถึงเวอร์ชัน 2.0 และเพิ่มข้อ 10 กับข้อ 11 เลขข้อเดิมไม่เปลี่ยน ตอนนี้ข้อ 8 เสร็จแล้ว เหลืออีก 3 ข้อก่อนถึง 2.0</p>
+
+  <h3 class="sub" id="v2">เวอร์ชัน 2.0: ดูแลคลิปตั้งแต่ฟุตเทจจนพร้อมโพสต์</h3>
+  <p class="prose">เวอร์ชัน 1.x ทำให้ตัดคลิปได้เร็วขึ้น แต่เวลาของแชตราวครึ่งหนึ่งอยู่นอกการตัดต่อ คือโพสต์ 27% กับจัดไฟล์และอ่านกติกา 24% เวอร์ชัน 2.0 จึงเพิ่มหน้าใหม่หนึ่งหน้าที่บอกว่าแต่ละคลิปอยู่ขั้นไหน และใครต้องทำอะไรต่อ</p>
+  <table class="care path">
+    <tbody>
+      <tr><th scope="row">1.30 <a href="#plan-8">ข้อ 8 วางเสียงพากย์</a></th><td>ออกแล้วเมื่อ 27 ธ.ค. คลิปยาวที่มีบทแล้วรออัดเสียงใช้ได้ทันที</td><td>เสร็จ</td></tr>
+      <tr><th scope="row">1.31 <a href="#plan-6">ข้อ 6 เตรียมชุดโพสต์</a></th><td>ปก แคปชัน เครดิตเพลง และป้าย AI ต้องครบก่อน หน้างานคลิปจึงบอกได้ว่าพร้อมโพสต์</td><td>กลาง</td></tr>
+      <tr><th scope="row">1.32 <a href="#plan-11">ข้อ 11 เริ่มคลิปใหม่</a></th><td>ชื่อไฟล์และโฟลเดอร์ถูกตั้งแต่ต้น หน้างานคลิปจึงจับคู่ไฟล์ได้เอง</td><td>กลาง</td></tr>
+      <tr><th scope="row">2.0 <a href="#plan-10">ข้อ 10 หน้างานคลิป</a></th><td>รวมทุกขั้นไว้หน้าเดียว ทั้งคุณและแชตเห็นข้อมูลชุดเดียวกัน</td><td>ใหญ่</td></tr>
+      <tr><th scope="row">2.1 <a href="#choice-5">ข้อ จ ส่งขึ้น YouTube และ Facebook</a></th><td>ลดงานโพสต์ซึ่งกินเวลามากที่สุด ทำเมื่อคุณตัดสินใจแล้วเท่านั้น</td><td>ใหญ่</td></tr>
+    </tbody>
+  </table>
+  <p class="prose after">จากวันนี้ถึง 2.0 เป็นงานกลาง 2 ข้อกับงานใหญ่ 1 ข้อ รวมราว 3 ชั่วโมงครึ่งถึงเกือบ 5 ชั่วโมงที่ Claude ทำงานจริง แต่ละเวอร์ชันใช้ได้เลยโดยไม่ต้องรอข้อถัดไป ส่วน<a href="#plan-7">ฟุตเทจ 360</a> กับ<a href="#plan-9">แผนที่เส้นทาง</a>ไม่เกี่ยวกับ 2.0 แทรกก่อนหรือทำทีหลังก็ได้</p>
+
+  <h3 class="sub" id="v2-page">ภาพร่างหน้างานคลิป</h3>
+  <p class="prose">เรียงตามคนที่ต้องทำต่อ คลิปที่รอคุณอยู่บนสุด กดที่แถวเพื่อดูรายละเอียดของคลิปนั้น</p>
+  <figure class="mock">
+    <div class="screen">
+      <div class="bar"><b>CutPro Studio</b><span class="on">งานคลิป</span><span>ตัดต่อ</span><span class="b main">+ คลิปใหม่</span></div>
+      <div class="sift"><span class="on">ทั้งหมด</span><span>คลิปยาว</span><span>คลิปสั้น</span><span>รีวิวสินค้า</span><span>แอนิเมชัน</span><small>อ่านจาก NAS เมื่อ 10:42</small></div>
+      <table>
+        <thead><tr><th scope="col">คลิป</th><th scope="col">ตัดต่อ</th><th scope="col">เสียงพากย์</th><th scope="col">วิดีโอ</th><th scope="col">ชุดโพสต์</th><th scope="col">โพสต์</th><th scope="col">ต่อไป</th></tr></thead>
+        <tbody>
+        <tr class="g"><th colspan="7" scope="colgroup">รอคุณ <span>3</span></th></tr>
+        <tr><th scope="row"><div><i class="w" style="--a:#d9a27a;--b:#8fa3b8;--c:#39495a"></i><span><b>เช้าหมอกบนดอย</b><small>คลิปยาว</small></span></div></th><td class="ok" data-l="ตัดต่อ">ร่าง v3</td><td class="wait" data-l="เสียงพากย์">รออัดเสียง</td><td class="no" data-l="วิดีโอ">–</td><td class="no" data-l="ชุดโพสต์">–</td><td class="no" data-l="โพสต์">–</td><td class="go"><small>อัดเสียงตามบท</small><span class="b">เปิดบทพากย์</span></td></tr>
+        <tr class="open"><th scope="row"><div><i class="t" style="--a:#e3c79b;--b:#7fa08c;--c:#35504a"></i><span><b>กาแฟริมน้ำ</b><small>คลิปสั้น</small></span></div></th><td class="ok" data-l="ตัดต่อ">v5</td><td class="no" data-l="เสียงพากย์">ไม่มี</td><td class="ok" data-l="วิดีโอ">v5 ตรวจผ่าน</td><td class="ok" data-l="ชุดโพสต์">ครบ</td><td class="no" data-l="โพสต์">–</td><td class="go"><small>ดูครั้งสุดท้าย</small><span class="b main">ตรวจแล้ว พร้อมโพสต์</span></td></tr>
+        <tr class="more"><td colspan="7"><div>
+          <i class="t" style="--a:#e3c79b;--b:#7fa08c;--c:#35504a"></i>
+          <dl>
+            <dt>ปก</dt><dd>เฟรมที่ 0:03 พร้อมพาดหัว</dd>
+            <dt>แคปชัน</dt><dd>ครบ 4 ช่องทาง</dd>
+            <dt>เครดิตเพลง</dt><dd>อยู่ในทุกแคปชัน</dd>
+            <dt>ป้าย AI</dt><dd>ไม่ต้องติด</dd>
+          </dl>
+          <dl>
+            <dt>วิดีโอ</dt><dd>v5 · 0:38 นาที · ตรงกับโปรเจกต์ล่าสุด</dd>
+            <dt>รุ่นเก่า</dt><dd>4 รุ่น อยู่ใน _Old_Versions</dd>
+            <dt>เปิด</dt><dd><u>เล่นวิดีโอ</u> <u>แก้ในหน้าตัดต่อ</u> <u>โฟลเดอร์</u></dd>
+          </dl>
+        </div></td></tr>
+        <tr><th scope="row"><div><i class="t" style="--a:#f0b48a;--b:#5f8fb0;--c:#2b4a63"></i><span><b>ถนนเลียบทะเล</b><small>คลิปสั้น</small></span></div></th><td class="ok" data-l="ตัดต่อ">v6</td><td class="no" data-l="เสียงพากย์">ไม่มี</td><td class="wait" data-l="วิดีโอ">v5 รุ่นเก่า</td><td class="ok" data-l="ชุดโพสต์">ครบ</td><td class="no" data-l="โพสต์">–</td><td class="go"><small>แก้หลัง Export</small><span class="b">Export v6</span></td></tr>
+        <tr class="g"><th colspan="7" scope="colgroup">แชตทำต่อได้ <span>2</span></th></tr>
+        <tr><th scope="row"><div><i class="t" style="--a:#2f3f66;--b:#46608f;--c:#1d2740"></i><span><b>ค่าไฟหนึ่งคืนในแคมป์</b><small>แอนิเมชัน</small></span></div></th><td class="ok" data-l="ตัดต่อ">ทำนอกแอป</td><td class="ok" data-l="เสียงพากย์">v4</td><td class="ok" data-l="วิดีโอ">v4 ตรวจผ่าน</td><td class="wait" data-l="ชุดโพสต์">ขาดปก</td><td class="no" data-l="โพสต์">–</td><td class="go"><small>ทำปก</small><span class="b">คัดลอกคำสั่ง</span></td></tr>
+        <tr><th scope="row"><div><i class="t" style="--a:#cfd4da;--b:#a9b2bc;--c:#6d7782"></i><span><b>กล่องพับหลังรถ</b><small>รีวิวสินค้า</small></span></div></th><td class="ok" data-l="ตัดต่อ">v2</td><td class="no" data-l="เสียงพากย์">ไม่มี</td><td class="ok" data-l="วิดีโอ">v2 ตรวจผ่าน</td><td class="wait" data-l="ชุดโพสต์">ขาดแคปชัน</td><td class="no" data-l="โพสต์">–</td><td class="go"><small>เขียนแคปชัน</small><span class="b">คัดลอกคำสั่ง</span></td></tr>
+        <tr class="g"><th colspan="7" scope="colgroup">ตั้งเวลาแล้ว <span>1</span></th></tr>
+        <tr><th scope="row"><div><i class="w" style="--a:#a9cbe0;--b:#d6b45c;--c:#6f8a3f"></i><span><b>ทุ่งดอกไม้ริมทาง</b><small>คลิปยาว</small></span></div></th><td class="ok" data-l="ตัดต่อ">v4</td><td class="ok" data-l="เสียงพากย์">ครบ</td><td class="ok" data-l="วิดีโอ">v4 ตรวจผ่าน</td><td class="ok" data-l="ชุดโพสต์">ครบ</td><td class="ok" data-l="โพสต์">พรุ่งนี้ 18:30</td><td class="go"><small>รอถึงเวลา</small></td></tr>
+        <tr class="g shut"><th colspan="7" scope="colgroup">ลงแล้วใน 30 วัน <span>12</span></th></tr>
+        </tbody>
+      </table>
+    </div>
+    <figcaption>ภาพร่าง ยังไม่มีในแอป ชื่อคลิปและตัวเลขสมมติทั้งหมด</figcaption>
+  </figure>
+
+  <h4 class="mini">ข้อมูลในหน้านี้มาจากไหน</h4>
+  <p class="prose">คุณไม่ต้องกรอกสถานะ แอปดูจากไฟล์และตารางที่มีอยู่แล้ว ลองอ่านรายชื่อไฟล์งานทั้งหมดบน NAS ใช้ราว 1 วินาที</p>
+  <table class="care from">
+    <tbody>
+      <tr><th scope="row">ตัดต่อ เสียงพากย์</th><td>ไฟล์โปรเจกต์ บทพากย์ และไฟล์เสียงบน NAS คลิปแอนิเมชันที่ไม่ได้ตัดในแอปก็ขึ้นด้วย</td></tr>
+      <tr><th scope="row">วิดีโอ</th><td>วิดีโอที่ Export เทียบเลขเวอร์ชันกับโปรเจกต์ และผลของ <code>cutpro check</code></td></tr>
+      <tr><th scope="row">ชุดโพสต์</th><td>ปกและแคปชันที่อยู่ข้างวิดีโอ ตรวจเครดิตเพลงและป้าย AI ตามกติกาบน NAS</td></tr>
+      <tr><th scope="row">โพสต์</th><td>ตารางโพสต์บน NAS คลิปรีวิวสินค้าอ่านจากชีตที่คุณติ๊กใน PostDesk เหมือนเดิม</td></tr>
+      <tr><th scope="row">คุณตรวจแล้ว</th><td>ปุ่มในหน้านี้ เป็นเรื่องเดียวที่ดูจากไฟล์ไม่ได้ ถ้าคลิปถูกแก้หลังจากนั้น แอปขอให้ตรวจใหม่</td></tr>
+    </tbody>
+  </table>
+
+  <h4 class="mini">สิ่งที่ 2.0 ไม่ทำ</h4>
+  <ul class="plain">
+    <li>ไม่ Export และไม่โพสต์เอง ทั้งสองอย่างยังต้องรอคุณสั่ง</li>
+    <li>ไม่แทน PostDesk ซึ่งยังใช้คัดลอกแคปชันบนมือถือ หน้างานคลิปเปิดได้บน Mac เครื่องนี้เท่านั้น</li>
+    <li>หน้านี้ไม่แก้ตารางโพสต์และชีต แค่อ่านมาแสดง ส่วนปุ่ม “ปิดงาน” ยังอัปเดตชีตเหมือนเดิม</li>
+  </ul>
+
+  <h4 class="mini">รู้ได้อย่างไรว่าคุ้ม</h4>
+  <p class="prose">วัดเวลาของแชตแบบเดียวกับช่วง 21–24 ธันวาคมอีกครั้งหลังใช้ 2.0 ครบ 4 วัน ตั้งเป้าให้งานจัดไฟล์และอ่านกติกาลดจาก 24% เหลือไม่เกิน 12% ส่วนการโพสต์ 27% จะยังไม่ลดมากจนกว่าจะทำ 2.1</p>
 
   <h3 class="sub">การใช้งานจริงบอกอะไร</h3>
-  <p class="prose">ดูจากไฟล์บน NAS และบันทึกคำสั่งของแชตที่ทำงานกับ NAS ช่วง 21–24 ธันวาคม 2026 เวลาเป็นค่าประมาณ</p>
+  <p class="prose">ดูจากบันทึกคำสั่งของแชตที่ทำงานกับ NAS ช่วง 21–24 ธันวาคม 2026 เวลาเป็นค่าประมาณ ส่วน 4 แถวแรกนับจากไฟล์บน NAS เมื่อ 27 ธันวาคม</p>
   <table class="found">
     <thead><tr><th scope="col">สิ่งที่พบ</th><th scope="col">จึงวางแผนให้</th></tr></thead>
     <tbody>
-      <tr><td>คลิปยาว 3 เรื่องที่กำลังทำมีบทพากย์แล้ว รออัดเสียง แต่ไฟล์ที่อัดมายังต้องตัดเป็นประโยคและวางเอง วันที่ 24 ธ.ค. วันเดียว แชตต้องเขียนสคริปต์ทำขั้นตอนนี้ให้คลิปแอนิเมชัน 4 ครั้ง</td><td>วางเสียงพากย์ให้ (<a href="#plan-8">ข้อ 8</a>)</td></tr>
+      <tr><td>คลิปรีวิวสินค้าที่ทำใน 30 วันล่าสุดมี 36 เรื่อง จับคู่ไฟล์โปรเจกต์กับวิดีโอจากชื่อและเลขเวอร์ชันได้เลย 35 เรื่อง</td><td>ให้แอปดูขั้นของคลิปจากไฟล์ ไม่ต้องกรอก (<a href="#plan-10">ข้อ 10</a>)</td></tr>
+      <tr><td>คลิปแอนิเมชันที่ทำใน 30 วันล่าสุดมี 20 เรื่อง ไม่มีเรื่องไหนมีไฟล์โปรเจกต์ของแอป</td><td>หน้างานคลิปต้องรับคลิปที่ไม่ได้ตัดในแอปด้วย (<a href="#plan-10">ข้อ 10</a>)</td></tr>
+      <tr><td>ตารางโพสต์มี 36 รายการจาก 12 เรื่อง ไม่มีรายการไหนบอกว่าใช้ไฟล์ไหน และแชตต้องแก้ตารางเดียวกันสองที่ทุกครั้ง</td><td>ให้ตารางโพสต์มีที่เดียวและบอกคลิป (<a href="#choice-6">ข้อ ฉ</a>)</td></tr>
+      <tr><td>กติกาเรื่องชื่อไฟล์ เพลง แคปชัน และการโพสต์อยู่ในเอกสาร 9 ไฟล์ รวมราว 100 KB ที่แชตต้องเปิดอ่านตามงาน</td><td>ให้แอปตั้งชื่อและโฟลเดอร์ให้ (<a href="#plan-11">ข้อ 11</a>)</td></tr>
+      <tr><td>คลิปยาว 3 เรื่องที่กำลังทำมีบทพากย์แล้ว รออัดเสียง แต่ไฟล์ที่อัดมายังต้องตัดเป็นประโยคและวางเอง วันที่ 24 ธ.ค. วันเดียว แชตต้องเขียนสคริปต์ทำขั้นตอนนี้ให้คลิปแอนิเมชัน 4 ครั้ง</td><td>วางเสียงพากย์ให้ (<a href="#plan-8">ข้อ 8</a> ทำแล้วใน 1.30.0)</td></tr>
       <tr><td>ทริปใน 1 ปีล่าสุดมี 54 โฟลเดอร์ ในนั้น 18 โฟลเดอร์มีแต่ไฟล์ 360 แอปจึงมองไม่เห็นเลย ร่างคลิปยาวตัวล่าสุดใช้ช็อต 360 ถึง 11 จาก 55 ช็อต โดยแชตเขียนสคริปต์แปลงเอง</td><td>ใช้ฟุตเทจ 360 ได้ (<a href="#plan-7">ข้อ 7</a>)</td></tr>
       <tr><td>วันที่ 24 ธ.ค. วันเดียวมี 4 งานที่ใช้แผนที่เส้นทางเคลื่อนไหว ทุกงานเอาสคริปต์ของงานก่อนมาแก้ใหม่</td><td>ทำแผนที่เส้นทางในแอป (<a href="#plan-9">ข้อ 9</a>)</td></tr>
-      <tr><td>เวลาของแชตราวหนึ่งในสี่ใช้ไปกับการโพสต์ผ่านเบราว์เซอร์ ส่วนปก แคปชัน และ PostDesk รวมกันราว 7%</td><td>เลื่อนชุดโพสต์ไปทีหลัง (<a href="#plan-6">ข้อ 6</a>) และให้คุณตัดสินใจเรื่องส่งคลิปจากแอป (<a href="#choice-5">ข้อ จ</a>)</td></tr>
+      <tr><td>เวลาของแชตราวหนึ่งในสี่ใช้ไปกับการโพสต์ผ่านเบราว์เซอร์ ส่วนปก แคปชัน และ PostDesk รวมกันราว 7%</td><td>เตรียมชุดโพสต์ (<a href="#plan-6">ข้อ 6</a>) และให้คุณตัดสินใจเรื่องส่งคลิปจากแอป (<a href="#choice-5">ข้อ จ</a>)</td></tr>
       <tr><td>หลังออก 1.17.1 มี 5 แชตที่ทำงานกับ NAS ไม่มีแชตไหนเรียกคำสั่งของแอปเลย แต่ดึงภาพจากวิดีโอเอง 30 ครั้ง และถอดเสียงเอง 7 ครั้ง</td><td>เพิ่มหนึ่งบรรทัดในกติกาบน NAS (<a href="#choice-4">ข้อ ง</a>)</td></tr>
       <tr><td>คลิปสั้นตัวแรกที่ร่างในแชตแก้ 4 รอบในครึ่งชั่วโมงแล้ว Export ได้ เปลี่ยนเพลง 2 ครั้ง เปลี่ยน 2 จาก 11 ช็อต ที่เหลือขยับกรอบภาพ ข้อความไม่ได้แก้</td><td>ร่างในแชตต่อไป ยังไม่ทำปุ่มร่างในแอป (<a href="#choice-1">ข้อ ก</a>)</td></tr>
     </tbody>
@@ -920,8 +1085,8 @@ footer { margin-top: 72px; padding-top: 20px; border-top: 1px solid var(--line);
     </tbody>
   </table>
 
-  <h3 class="sub" id="order">ลำดับที่แนะนำ</h3>
-  <p class="prose">ตัดสินใจ<a href="#choice-4">ข้อ ง</a> ก่อนจะคุ้มที่สุด เพราะใช้เวลาไม่กี่นาทีแล้วทุกแชตใช้ของที่ทำเสร็จแล้วได้ จากนั้นทำข้อ 8, 7, 9 และ 6 ตามลำดับ ขนาดงานวัดจากเวลาที่ Claude ใช้ทำจริงในรอบก่อน</p>
+  <h3 class="sub" id="order">รายละเอียดแต่ละข้อ</h3>
+  <p class="prose">ตัดสินใจ<a href="#choice-4">ข้อ ง</a> ก่อนจะคุ้มที่สุด เพราะใช้เวลาไม่กี่นาทีแล้วทุกแชตใช้ของที่ทำเสร็จแล้วได้ และ 2.0 ต้องใช้ข้อนี้ด้วย จากนั้นทำข้อ 6, 11 และ 10 ตามลำดับ ขนาดงานวัดจากเวลาที่ Claude ใช้ทำจริงในรอบก่อน</p>
   <dl class="sizes">
     <div><dt>งานเล็ก</dt><dd>ราว 15–40 นาที แบบ 1.17.0, 1.19.0 และ 1.21.0</dd></div>
     <div><dt>งานกลาง</dt><dd>ราว 60–80 นาที แบบ 1.12.0 และ 1.18.0</dd></div>
@@ -929,15 +1094,39 @@ footer { margin-top: 72px; padding-top: 20px; border-top: 1px solid var(--line);
   </dl>
 
   <div class="round">
-    <h3>รอบที่ 3: ทำคลิปยาวให้จบ</h3>
-    <article class="item" id="plan-8">
-      <div class="index"><span class="number">8</span><small>งานกลาง</small></div>
-      <div><h4>วางเสียงพากย์ให้ตรงบทและภาพ</h4>
+    <h3>ไปถึง 2.0</h3>
+    <article class="item" id="plan-6">
+      <div class="index"><span class="number">6</span><small>งานกลาง</small></div>
+      <div><h4>เตรียมชุดโพสต์</h4>
         <dl>
-          <dt>ตอนนี้</dt><dd>แชตเขียนบทพากย์พร้อมเวลาให้แล้ว แต่ไฟล์ที่อัดมาต้องตัดเป็นประโยค เลือกรอบที่พูดถูก แล้ววางเองทุกประโยค</dd>
-          <dt>จะได้</dt><dd>ส่งไฟล์ที่อัดรวดเดียวมาได้เลย แอปฟังแล้วจับคู่กับบท ประโยคที่พูดซ้ำใช้รอบล่าสุด วางตามเวลา ปรับความยาวช็อตให้พอดีเสียง เบาเพลงใต้เสียงพูด และใส่ซับที่สะกดตามบท ประโยคที่ขาดหรือพูดไม่ตรงบทขึ้นเป็นรายการให้ดู ใช้กับบทที่แชตเขียนไว้ก่อนหน้านี้ได้ด้วย</dd>
+          <dt>ตอนนี้</dt><dd>ปุ่มปิดงานเขียนแคปชันได้แนวรีวิวสินค้าอย่างเดียว บรรทัดเครดิตเพลงต้องคัดลอกมาวางเอง ส่วนปกและป้าย AI ต้องทำและจำเอง</dd>
+          <dt>จะได้</dt><dd>เลือกเฟรมทำปกพร้อมพาดหัว แคปชันแยกตามแพลตฟอร์มที่ใส่เครดิตเพลงแล้ว เตือนเรื่องป้าย AI และการเปิดเผยคลิป Affiliate แล้วอัปเดต PostDesk ให้ โดยแอปไม่โพสต์เอง</dd>
+          <dt>เลื่อนขึ้นเพราะ</dt><dd>เดิมอยู่ท้ายสุด แต่ 2.0 ต้องใช้บอกว่าคลิปไหนพร้อมโพสต์</dd>
         </dl></div>
     </article>
+    <article class="item" id="plan-11">
+      <div class="index"><span class="number">11</span><small>งานกลาง</small></div>
+      <div><h4>เริ่มคลิปใหม่ให้ถูกที่ตั้งแต่ต้น</h4>
+        <dl>
+          <dt>ตอนนี้</dt><dd>แชตอ่านกติกาบน NAS แล้วหาเลขถัดไป ตั้งชื่อไฟล์ และสร้างโฟลเดอร์เองทุกคลิป</dd>
+          <dt>จะได้</dt><dd>บอกแค่ชนิดคลิปกับชื่อเรื่อง แอปหาเลขถัดไป (นับรุ่นใน <code>_Old_Versions</code> ด้วย) สร้างโฟลเดอร์งานกับโฟลเดอร์ Export แล้วตอบที่อยู่ไฟล์ให้ ใช้ได้ทั้งปุ่ม “คลิปใหม่” และคำสั่ง <code>cutpro new</code> ในแชต เมื่อคลิปมีรุ่นใหม่ แอปเก็บวิดีโอ ปก และแคปชันรุ่นเก่าเข้า <code>_Old_Versions</code> พร้อมกัน โดยย้ายอย่างเดียว ไม่ลบ</dd>
+          <dt>ต้องระวัง</dt><dd>กติกาบน NAS ยังเป็นต้นฉบับ ถ้าคุณเปลี่ยนวิธีตั้งชื่อต้องแก้ในแอปด้วย และห้ามย้ายวิดีโอที่ตั้งเวลาโพสต์ไว้แล้ว</dd>
+        </dl></div>
+    </article>
+    <article class="item" id="plan-10">
+      <div class="index"><span class="number">10</span><small>งานใหญ่</small></div>
+      <div><h4>หน้างานคลิป</h4>
+        <dl>
+          <dt>ตอนนี้</dt><dd>อยากรู้ว่าคลิปไหนค้างตรงไหน ต้องเปิดดูโฟลเดอร์ แผนโพสต์ PostDesk และชีต หรือถามแชต</dd>
+          <dt>จะได้</dt><dd>หน้าเดียวตาม<a href="#v2-page">ภาพร่าง</a> แชตดูรายการเดียวกันได้ด้วยคำสั่ง <code>cutpro clips</code> จึงทำต่อจากขั้นที่ค้างได้โดยไม่ต้องไล่เปิดโฟลเดอร์</dd>
+          <dt>ทำเป็นขั้น</dt><dd>(1) รวมคลิปและบอกขั้นจากไฟล์ (2) ต่อกับตารางโพสต์และชีต (3) ปุ่มตรวจแล้ว เปิดงาน Export และคัดลอกคำสั่งให้แชต ใช้ได้ตั้งแต่ขั้นแรก</dd>
+          <dt>ต้องระวัง</dt><dd>โพสต์ที่มีอยู่แล้วต้องจับคู่กับคลิปครั้งแรกหนึ่งครั้ง โดยแอปเสนอคู่แล้วคุณยืนยัน ไฟล์ทดลองและอินโทรต้องกดซ่อนได้ และถ้า NAS หลุด หน้านี้แสดงข้อมูลครั้งล่าสุดพร้อมบอกเวลา</dd>
+        </dl></div>
+    </article>
+  </div>
+
+  <div class="round">
+    <h3>แทรกก่อนหรือหลัง 2.0 ก็ได้</h3>
     <article class="item" id="plan-7">
       <div class="index"><span class="number">7</span><small>งานใหญ่</small></div>
       <div><h4>ใช้ฟุตเทจ 360 ได้</h4>
@@ -954,19 +1143,6 @@ footer { margin-top: 72px; padding-top: 20px; border-top: 1px solid var(--line);
         <dl>
           <dt>ตอนนี้</dt><dd>แชตเขียนสคริปต์วาดแผนที่ใหม่ทุกคลิป แล้วนำเข้าเป็นวิดีโอ ถ้าแก้ชื่อจุดหรือจังหวะต้องทำไฟล์ใหม่</dd>
           <dt>จะได้</dt><dd>บอกจุดแวะตามลำดับ แอปหาเส้นทางตามถนนจริงแล้วทำเป็นคลิปแผนที่ ใช้ได้ทั้ง 16:9 และ 9:16 หน้าตาเหมือนกันทุกคลิป แก้ชื่อจุดและความยาวทีหลังได้ ตอนหาเส้นทางต้องต่อเน็ต และต้องใส่เครดิต OpenStreetMap</dd>
-        </dl></div>
-    </article>
-  </div>
-
-  <div class="round">
-    <h3>รอบที่ 4: หลัง Export</h3>
-    <article class="item" id="plan-6">
-      <div class="index"><span class="number">6</span><small>งานกลาง</small></div>
-      <div><h4>เตรียมชุดโพสต์</h4>
-        <dl>
-          <dt>ตอนนี้</dt><dd>ปุ่มปิดงานเขียนแคปชันได้แนวรีวิวสินค้าอย่างเดียว บรรทัดเครดิตเพลงต้องคัดลอกมาวางเอง ส่วนปกและป้าย AI ต้องทำและจำเอง</dd>
-          <dt>จะได้</dt><dd>เลือกเฟรมทำปกพร้อมพาดหัว แคปชันแยกตามแพลตฟอร์มที่ใส่เครดิตเพลงแล้ว เตือนเรื่องป้าย AI และการเปิดเผยคลิป Affiliate แล้วอัปเดต PostDesk ให้ โดยแอปไม่โพสต์เอง</dd>
-          <dt>เลื่อนเพราะ</dt><dd>แชตทำส่วนนี้ได้อยู่แล้วและใช้เวลาไม่มาก ข้อ 8, 7 และ 9 ช่วยได้มากกว่า</dd>
         </dl></div>
     </article>
   </div>
@@ -993,6 +1169,10 @@ footer { margin-top: 72px; padding-top: 20px; border-top: 1px solid var(--line);
       <div class="index"><span class="number">5</span></div>
       <div><h4>ร่างคลิปยาวจากทริป</h4><p>ออกเป็น <a href="#v1-22-0">1.22.0</a> เป็นแบบร่างในแชต</p></div>
     </article>
+    <article class="item" id="plan-8">
+      <div class="index"><span class="number">8</span></div>
+      <div><h4>วางเสียงพากย์ให้ตรงบทและภาพ</h4><p>ออกเป็น <a href="#v1-30-0">1.30.0</a></p></div>
+    </article>
   </div>
 
   <h3 class="sub" id="care">งานดูแลระบบ</h3>
@@ -1012,23 +1192,28 @@ footer { margin-top: 72px; padding-top: 20px; border-top: 1px solid var(--line);
     <li>โพสต์ TikTok และ Instagram จากแอป เพราะ TikTok ให้โปรแกรมที่ยังไม่ผ่านการตรวจโพสต์ได้เฉพาะแบบส่วนตัว ส่วน Instagram ต้องวางไฟล์ไว้บนเว็บสาธารณะก่อน และคู่มือไม่มีวิธีตั้งเวลา</li>
     <li>อัปโหลดคลังฟุตเทจขึ้นคลาวด์ให้ AI อ่าน เพราะ AI ในเครื่องอ่านครบทุกคลิปแล้วโดยไฟล์ไม่ออกจากเครื่อง</li>
     <li>ปุ่มทำสองความยาวจากงานเดียว (แบบ YouTube + Facebook และแบบ TikTok + IG) ควรรอผลทดลองของช่องก่อน ว่าคุ้มทำทุกคลิปไหม</li>
+    <li>ให้ AI ในเครื่องตัดคลิปเองทั้งคลิป เพราะตอนทดสอบเลือกประโยคที่ควรเก็บถูก 73% และยังบอกรุ่นรถผิด ร่างในแชตแล้วให้คุณเลือกได้ผลดีกว่า</li>
+    <li>ย้ายแอปขึ้นคลาวด์หรือทำให้ใช้ได้หลายคน เพราะฟุตเทจอยู่บน NAS และตัดต่อใน Mac เครื่องเดียว</li>
   </ul>
 
   <h3 class="sub" id="decide">เรื่องที่ต้องให้คุณตัดสินใจ</h3>
   <div class="choice" id="choice-1"><h4>ก. ต้องมีปุ่มร่างคลิปในแอปด้วยไหม</h4><p>คุณเลือกให้ร่างในแชตก่อนเมื่อ 24 ธ.ค. แชตเล่าเรื่องและเลือกช็อตได้ดีกว่า AI ในเครื่อง แต่ใช้โควตาแชต ส่วนร่างในแอปไม่ใช้โควตาและไม่ต้องต่อเน็ต แต่ลำดับเรื่องจะเป็นสูตรมากกว่า คลิปแรกที่ร่างในแชตแก้แค่เพลง 2 ช็อต และกรอบภาพ จึงยังไม่เห็นเหตุผลให้ทำปุ่ม แนะนำให้ลองอีก 1–2 คลิปแล้วค่อยตัดสินใจ</p></div>
   <div class="choice" id="choice-2"><h4>ข. ลบสำเนาฟุตเทจในแคชได้ไหม</h4><p>เศษจาก Export เก่า 5 GB ลบแล้วเมื่อ 27 ธ.ค. ส่วนสำเนาฟุตเทจจะลบเฉพาะไฟล์ที่ยืนยันได้ว่ามีต้นฉบับ มี 73 ไฟล์ รวมไม่ถึง 1 GB ที่หาต้นฉบับไม่เจอและต้องเก็บไว้ ตอนนี้ Mac เหลือที่ว่างราว 170 GB จึงยังไม่เร่ง</p></div>
   <div class="choice" id="choice-3"><h4>ค. เพลง The Next Update และ Everything In Place มาจากไหน</h4><p>ยังไม่รู้ผู้แต่ง ถ้าคุณจำที่มาได้ก็ใช้ต่อได้ กด “รู้ที่มาแล้ว” ในหน้า Export แล้วแอปจะไม่ถามอีก ถ้าจำไม่ได้แนะนำให้เอาออกจากรายการของ Auto Draft</p></div>
-  <div class="choice" id="choice-4"><h4>ง. ให้แชตบน NAS รู้จักคำสั่งของแอปเองไหม</h4><p>คู่มืออยู่ในโฟลเดอร์แอป แต่แชตส่วนใหญ่เริ่มจากกติกาบน NAS จึงไม่รู้ว่ามีคำสั่งร่างคลิป หาช็อต และตรวจคลิป ถ้าเพิ่มหนึ่งบรรทัดในกติกาบน NAS ให้อ่าน <code>~/cutpro-studio/CLAUDE.md</code> ทุกแชตจะใช้ได้เอง ต้องได้รับอนุญาตจากคุณก่อนแก้</p></div>
-  <div class="choice" id="choice-5"><h4>จ. ให้แอปส่งคลิปขึ้น YouTube และ Facebook แบบตั้งเวลาไหม</h4><p>ตอนนี้แชตโพสต์ผ่านหน้าเว็บทีละช่องทาง ซึ่งใช้เวลาแชตมากที่สุด คู่มือของสองที่นี้บอกว่าโปรแกรมส่งคลิปและตั้งเวลาได้ แต่ยังไม่ได้ลองกับบัญชีจริง คุณยังตรวจและกดส่งเองทุกคลิป แลกกับการที่ต้องสมัครบัญชีนักพัฒนาของ Google และ Meta เอง และเก็บสิทธิ์เข้าช่องไว้ใน Mac เครื่องนี้ เป็นงานใหญ่ แนะนำให้ตัดสินใจหลังข้อ 8 และ 7</p></div>
+  <div class="choice" id="choice-4"><h4>ง. ให้แชตบน NAS รู้จักคำสั่งของแอปเองไหม</h4><p>คู่มืออยู่ในโฟลเดอร์แอป แต่แชตส่วนใหญ่เริ่มจากกติกาบน NAS จึงไม่รู้ว่ามีคำสั่งร่างคลิป หาช็อต และตรวจคลิป ถ้าเพิ่มหนึ่งบรรทัดในกติกาบน NAS ให้อ่าน <code>~/cutpro-studio/CLAUDE.md</code> ทุกแชตจะใช้ได้เอง คำสั่ง <code>cutpro new</code> และ <code>cutpro clips</code> ของ 2.0 จะได้ผลก็ต่อเมื่อแชตรู้จัก ต้องได้รับอนุญาตจากคุณก่อนแก้</p></div>
+  <div class="choice" id="choice-5"><h4>จ. ให้แอปส่งคลิปขึ้น YouTube และ Facebook แบบตั้งเวลาไหม</h4><p>ตอนนี้แชตโพสต์ผ่านหน้าเว็บทีละช่องทาง ซึ่งใช้เวลาแชตมากที่สุด คู่มือของสองที่นี้บอกว่าโปรแกรมส่งคลิปและตั้งเวลาได้ แต่ยังไม่ได้ลองกับบัญชีจริง คุณยังตรวจและกดส่งเองทุกคลิป แลกกับการที่ต้องสมัครบัญชีนักพัฒนาของ Google และ Meta เอง และเก็บสิทธิ์เข้าช่องไว้ใน Mac เครื่องนี้ เป็นงานใหญ่ แนะนำให้ตัดสินใจหลังใช้ 2.0 แล้ว</p></div>
+  <div class="choice" id="choice-6"><h4>ฉ. ให้ตารางโพสต์มีที่เดียวไหม</h4><p>ตอนนี้แชตแก้ตารางในไฟล์แผนหลัก แล้วแก้ตารางเดียวกันซ้ำในไฟล์ข้อมูลของหน้าสรุปแผน ถ้าไม่ตรงกันต้องไล่เทียบ แนะนำให้ไฟล์ข้อมูลเป็นที่เดียว แล้วให้สคริปต์เขียนตารางลงแผนหลักเอง พร้อมเพิ่มช่องบอกว่าโพสต์นี้ใช้คลิปไหน หน้าสรุปแผนที่คุณเปิดบนมือถือเหมือนเดิม ต้องแก้กติกาบน NAS ที่ทุกแชตใช้ร่วมกัน จึงต้องได้รับอนุญาตจากคุณก่อน ถ้ายังไม่ทำ ข้อ 10 ยังทำได้ แต่ต้องจับคู่โพสต์กับคลิปในแอปทุกครั้งที่มีเรื่องใหม่</p></div>
 </section>
 
 <section class="top" id="limits">
   <h2>ข้อจำกัดตอนนี้</h2>
-  <p class="prose">เรื่องที่ควรรู้ก่อนใช้ 1.29.0</p>
+  <p class="prose">เรื่องที่ควรรู้ก่อนใช้ 1.30.0</p>
   <ul class="plain">
     <li>แชตที่เริ่มจากโฟลเดอร์บน NAS ยังไม่รู้จักคำสั่งของแอปเอง ต้องบอกให้อ่าน <code>~/cutpro-studio/CLAUDE.md</code> ก่อน และต้องเปิดแอปไว้</li>
     <li>ร่างคลิปสั่งได้จากแชตเท่านั้น ข้อเท็จจริงในข้อความและบทพากย์ต้องอ่านทวนก่อนโพสต์</li>
-    <li>คลิปยาวที่ร่างให้ยังไม่มีเสียงพากย์ ต้องอัดตามบทพากย์แล้ววางลงไทม์ไลน์เอง</li>
+    <li>เสียงพากย์ต้องอัดเอง แอปวางให้แต่ไม่ได้พูดแทน ตอนอัดเว้นราว 1–2 วินาทีระหว่างข้อจะจับคู่ได้แม่นที่สุด</li>
+    <li>รายการ “ได้ยินไม่ตรงบท” มีข้อที่แอปฟังผิดเองปนอยู่ ต้องฟังทวนก่อนตัดสินใจอัดใหม่ ซับของข้อนั้นยังสะกดตามบท</li>
+    <li>เสียงพากย์ของงานที่ไม่มีไฟล์โปรเจกต์ เช่นแอนิเมชัน สั่งได้จากแชตเท่านั้น และได้เป็นไฟล์เสียง ไม่ได้ปรับภาพให้</li>
     <li>ฟุตเทจทริปที่มีอยู่ถอดเสียงครบแล้วเมื่อ 25 ธ.ค. ทริปใหม่แอปถอดให้เองตอนไม่มีใครใช้เครื่อง ถ้าสั่งแชตก่อนหน้านั้นต้องรอราว 2–20 นาทีตามปริมาณฟุตเทจ และทำเฉพาะโฟลเดอร์ทริปที่ชื่อขึ้นต้นด้วยวันที่</li>
     <li>ทริปที่มีแต่ไฟล์ 360 ไม่ขึ้นในรายชื่อทริป หาช็อตและร่างคลิปจากทริปนั้นไม่ได้จนกว่าจะแปลงไฟล์ก่อน</li>
     <li>ตัวตรวจแค่บอกให้รู้ ไม่แก้ให้เองและไม่ห้าม Export มันดูเรื่องสี ความคมชัด และเนื้อหาของคลิปแทนคุณไม่ได้</li>

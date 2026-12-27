@@ -26,6 +26,7 @@ import { TranscriptPanel } from './components/TranscriptPanel';
 import { ShotFinder, type ShotMode } from './components/ShotFinder';
 import { existingSubtitles } from './utils/subtitles';
 import { AutoDuckModal } from './components/AutoDuckModal';
+import { VoiceModal } from './components/VoiceModal';
 import { JumpZoomModal } from './components/JumpZoomModal';
 import { PriceTagModal } from './components/PriceTagModal';
 import { APP_VERSION } from './version';
@@ -86,6 +87,7 @@ export default function App() {
   const [showPolish, setShowPolish] = useState(false);
   const [showSilenceCut, setShowSilenceCut] = useState(false);
   const [showAutoDuck, setShowAutoDuck] = useState(false);
+  const [showVoice, setShowVoice] = useState(false);
   const [showJumpZoom, setShowJumpZoom] = useState(false);
   const [showShorts, setShowShorts] = useState(false);
   const [showPriceTag, setShowPriceTag] = useState(false);
@@ -1574,6 +1576,7 @@ export default function App() {
             onBlurBgSelected={() => store.addBlurBackground(store.selectedClipIds)}
             onBlurBgAll={() => store.addBlurBackground(null)}
             onAutoDuck={() => setShowAutoDuck(true)}
+            onVoice={() => setShowVoice(true)}
             onJumpZoom={() => setShowJumpZoom(true)}
           />
         }
@@ -2024,6 +2027,16 @@ export default function App() {
             store.showToast(summary);
           }}
           onClose={() => setShowAutoDuck(false)}
+        />
+      )}
+
+      {showVoice && (
+        <VoiceModal
+          getProject={store.exportProjectJson}
+          projectPath={currentProjectPath}
+          onLoadProject={replaceTimeline}
+          onSeek={store.setPlayhead}
+          onClose={() => setShowVoice(false)}
         />
       )}
 

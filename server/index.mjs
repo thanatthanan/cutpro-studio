@@ -20,6 +20,7 @@ import { createAutosaveStore } from './autosave.mjs';
 import { createLastFolders, firstExisting, matchingExportDir } from './lastFolders.mjs';
 import { PHONE_BACKUP_DIR, relinkAssets, uploadName } from './relink.mjs';
 import { createTranscripts } from './transcripts.mjs';
+import { createVoice } from './voice.mjs';
 import { createShorts } from './shorts.mjs';
 import { createShots } from './shots.mjs';
 import { checkProject } from './projectCheck.mjs';
@@ -1448,6 +1449,34 @@ app.post('/api/draft', async (req, res) => {
     res.status(400).json({ error: err.message });
   }
 });
+
+// ============================================================
+// วางเสียงพากย์ที่อัดไว้ให้ตรงบทและภาพ (คำสั่ง ./cutpro voice และหน้าต่าง "วางเสียงพากย์" ดู voice.mjs) · ส่งโปรเจกต์กลับไป ไม่เขียนทับ
+// ไม่ส่ง project มา = งานที่ไม่มีไทม์ไลน์ ได้เป็นไฟล์เสียงที่จัดเวลาแล้ว
+// ============================================================
+const voice = createVoice({ importMedia, transcripts, titles });
+
+app.post('/api/voice', async (req, res) => {
+  try {
+    const { project, ...asked } = req.body || {};
+    res.json(await (project ? voice.place({ project, ...asked }, Date.now() + 20_000) : voice.timed(asked, Date.now() + 20_000)));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+app.post('/api/voice/pick-script', async (req, res) => {
+  try {
+    const projectPath = req.body?.projectPath || null;
+    const chosen = await macDialog(
+      'POSIX path of (choose file with prompt "เลือกบทพากย์ (.md หรือ .txt)" of type {"md", "txt", "public.plain-text"} default location (POSIX file (item 1 of argv)))',
+      startFolder.import(projectPath)
+    );
+    res.json({ paths: chosen ? [chosen] : [] });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+app.post('/api/voice/script', (req, res) => res.json({ path: req.body?.file ? voice.findScript(String(req.body.file)) : null }));
 
 app.get('/api/shots/thumb/:name', (req, res) => {
   const file = shots.thumb(req.params.name);

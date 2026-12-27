@@ -15,9 +15,10 @@ const LIBRARY = '/Music & SFX/';
 export const songName = (file) => path.basename(file).replace(/^\d{13}_/, '');
 const keyOf = (file) => songName(file).replace(/\.[^.]+$/, '').normalize('NFC').toLowerCase();
 
-/** เพลง = ไฟล์เสียงล้วนในคลังเพลง หรือไฟล์เสียงยาวจากที่อื่น (ที่ไม่ใช่ SFX หรือเสียงพากย์) */
+/** เพลง = ไฟล์เสียงล้วนในคลังเพลง หรือไฟล์เสียงยาวจากที่อื่น (ที่ไม่ใช่ SFX หรือเสียงพากย์ · voice = วางด้วย "วางเสียงพากย์") */
 export const isSong = (asset) =>
   asset?.mediaType === 'audio' &&
+  !asset.voice &&
   (asset.path.includes(LIBRARY) || (asset.duration >= 20 && !asset.path.includes('/SFX/') && !/voice|narrat|พากย์|เสียงพูด|บรรยาย|(^|[_ -])vo([_ -]|\d|$)/i.test(songName(asset.path).replace(/\.[^.]+$/, ''))));
 
 /** แทร็กเสียงที่ได้ยินจริงใน Export */

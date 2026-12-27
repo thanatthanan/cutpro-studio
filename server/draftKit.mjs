@@ -80,6 +80,8 @@ export const LINE = 1.25;
 export const lineCount = (s) => s.split('\n').length;
 /** จำนวนตัวที่ต้องอ่าน (ไม่นับสระบนล่างและวรรณยุกต์) */
 export const letters = (s) => (s ?? '').replace(/[\p{M}\s\p{Extended_Pictographic}]/gu, '').length;
+/** วินาทีที่ใช้พากย์ประโยคนี้ (วัดจากเสียงพูดของช่อง) */
+export const sayTime = (text) => text.replace(/\s+/g, '').length / 12.5 + 0.5;
 export const tooWide = (t) => `ข้อความ "${oneLine(t.content)}" ยาวเกินจอ ย่อสุดแล้วยังไม่พอดี ตัดให้สั้นลงหรือใส่ \\n แบ่งบรรทัด`;
 
 // ---------- เสียง ----------

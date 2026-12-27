@@ -7,7 +7,7 @@
 import { beatsOf } from './beats.mjs';
 import {
   clamp, duck, FAINT, fields, filled, isFrom, isList, isText, isTexts, letters, levelAt, LINE, lineCount, mistakes, nameOf, newTimeline, nextCut, onFrame,
-  quieter, r1, r3, tooWide, volumeFor, WHITE, YELLOW,
+  quieter, r1, r3, sayTime, tooWide, volumeFor, WHITE, YELLOW,
 } from './draftKit.mjs';
 import { measureLufs } from './loudness.mjs';
 import { inParallel } from './parallel.mjs';
@@ -117,9 +117,6 @@ function placeCovers(s, wrong) {
     if (i && (v.from - Math.max(row[i - 1].from, s.at)) / s.speed < FLASH) wrong.push(`${v.where}: ขึ้นห่างจากภาพแทรกก่อนหน้าไม่ถึง ${FLASH} วิ เปลี่ยน on หรือเอาออกหนึ่งภาพ`);
   });
 }
-
-/** วินาทีที่ใช้พากย์ประโยคนี้ (วัดจากเสียงพูดของช่อง) */
-const sayTime = (text) => squash(text).length / 12.5 + 0.5;
 
 // ---------- ข้อความ ----------
 

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Bot, ChevronDown, Wand2, Subtitles, CheckCircle2, Crop, Wrench, Circle, Sparkles, Palette, AudioLines, Layers, Music2, ScrollText, Smartphone, ZoomIn } from 'lucide-react';
+import { Bot, ChevronDown, Wand2, Subtitles, CheckCircle2, Crop, Wrench, Circle, Sparkles, Palette, AudioLines, Layers, Music2, ScrollText, Smartphone, ZoomIn, Mic } from 'lucide-react';
 
 interface AiLocalMenuProps {
   selectedVideoCount: number;
@@ -17,6 +17,7 @@ interface AiLocalMenuProps {
   onBlurBgSelected: () => void;
   onBlurBgAll: () => void;
   onAutoDuck: () => void;
+  onVoice: () => void;
   onJumpZoom: () => void;
 }
 
@@ -61,6 +62,7 @@ export const AiLocalMenu: React.FC<AiLocalMenuProps> = ({
   onBlurBgSelected,
   onBlurBgAll,
   onAutoDuck,
+  onVoice,
   onJumpZoom,
 }) => {
   const [open, setOpen] = useState(false);
@@ -207,6 +209,12 @@ export const AiLocalMenu: React.FC<AiLocalMenuProps> = ({
             title="ตัดจากบทพูด + ซับทั้งไทม์ไลน์"
             desc="ลบประโยคในบทพูดแล้วคลิปตัดตาม ชี้คำว่าเอ่อและประโยคที่พูดซ้ำให้"
             onClick={run(onSpeech)}
+          />
+          <Item
+            icon={<Mic size={15} />}
+            title="วางเสียงพากย์ให้ตรงบทและภาพ"
+            desc="อัดรวดเดียวได้ แอปจับคู่กับบท ปรับช็อตให้พอดีเสียง เบาเพลง และใส่ซับ"
+            onClick={run(onVoice)}
           />
           <Item
             icon={<Smartphone size={15} />}

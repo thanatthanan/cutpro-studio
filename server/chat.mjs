@@ -1,6 +1,6 @@
 // ============================================================
 // คำสั่ง ./cutpro สำหรับแชตที่ช่วยตัดคลิป: ถามแอปที่เปิดอยู่ แล้วพิมพ์คำตอบสั้น ๆ พร้อมแผ่นภาพให้ดู
-// วิธีใช้อยู่ใน CLAUDE.md · อ่านอย่างเดียว ยกเว้น draft ที่สร้างไฟล์โปรเจกต์ใหม่ (ไม่ทับไฟล์ที่มีอยู่)
+// วิธีใช้อยู่ใน CLAUDE.md · อ่านอย่างเดียว ยกเว้น draft และ voice ที่สร้างไฟล์ใหม่ (ไม่ทับไฟล์ที่มีอยู่)
 // ============================================================
 import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -29,6 +29,9 @@ const HELP = `วิธีใช้ (แอปต้องเปิดอยู�
   cutpro words "<ชื่อทริปหรือวันที่>"   อ่านทุกคำพูดในทริปเรียงตามเวลาจริง
   cutpro draft "<แผน.json>"   ร่างคลิปจากแผนที่เขียนไว้ แล้วตรวจและทำแผ่นภาพให้เลย (รูปแบบของแผนอยู่ใน CLAUDE.md)
       แผนที่มี shots = คลิปสั้น 9:16    แผนที่มี chapters = คลิปยาว 16:9
+  cutpro voice "<เสียงที่อัด>" "<โปรเจกต์.cutpro.json>" ["<บทพากย์>"]   วางเสียงพากย์ให้ตรงบทและภาพ บันทึกเป็นเวอร์ชันถัดไป
+      ใส่ไฟล์เสียงได้หลายไฟล์ เรียงตามที่อัด ไฟล์หลังใช้แทนประโยคเดิม    ไม่ใส่บท = ใช้บทล่าสุดข้างไฟล์โปรเจกต์
+      ไม่ใส่โปรเจกต์ (แอนิเมชัน) = ได้ไฟล์เสียงที่จัดเวลาตรงบทแล้ว    --no-subs ไม่ใส่ซับ    --report บอกผลอย่างเดียว ไม่สร้างไฟล์
   cutpro titles ["<หมวดหรือชื่อแบบ>"]   ดูเทมเพลตข้อความทุกแบบพร้อมภาพ (วิธีใส่ในโปรเจกต์อยู่ใน CLAUDE.md)
   cutpro show "<โปรเจกต์.cutpro.json>" [เริ่ม] [จบ]   ดูภาพของทุกช็อตบนไทม์ไลน์ เหมือนที่จะได้ตอน Export    --count 3 (ภาพต่อช็อต ไล่จากต้นถึงท้าย)
   cutpro check "<โปรเจกต์.cutpro.json>"   ตรวจไฟล์ก่อนส่งให้ผู้ใช้
@@ -53,6 +56,8 @@ const readArgs = () => {
         skip: { type: 'string', multiple: true, default: [] },
         count: { type: 'string' },
         each: { type: 'boolean' },
+        'no-subs': { type: 'boolean' },
+        report: { type: 'boolean' },
         json: { type: 'boolean' },
         out: { type: 'string', default: path.join(os.tmpdir(), 'cutpro-sheets') },
         help: { type: 'boolean', short: 'h' },
@@ -75,6 +80,7 @@ async function api(route, body) {
     stop('แอป CutPro ยังไม่ได้เปิด: เปิดด้วย open ~/cutpro-studio/Start_CutPro.command แล้วสั่งใหม่');
   }
   const answer = await res.json().catch(() => ({ error: `แอปตอบกลับผิดปกติ (${res.status})` }));
+  if (answer.conflict) stop(`มีเวอร์ชันที่ใหม่กว่าไฟล์นี้แล้ว: ${answer.conflict.newer?.name ?? ''} ใช้ไฟล์นั้นแทน`);
   if (!res.ok) stop(answer.error ?? `แอปตอบกลับผิดปกติ (${res.status})`);
   return answer;
 }
@@ -586,7 +592,62 @@ async function draft() {
   await check(file);
 }
 
-const commands = { find, trip, look, words, draft, titles, show, check };
+// ---------- วางเสียงพากย์ ----------
+
+/** แอปตอบเป็นระยะว่าเหลืออีกเท่าไร และจำที่ทำแล้วไว้ */
+async function askVoice(body) {
+  const started = Date.now();
+  for (;;) {
+    const answer = await api('/api/voice', body);
+    if (!answer.left) return answer;
+    if (Date.now() - started > PATIENCE - 25000) stop(`ยัง${answer.doing}ไม่ครบ เหลืออีก ${answer.left} รายการ แอปจำที่ทำแล้วไว้ สั่งคำสั่งเดิมอีกครั้งเพื่อทำต่อ`, 3);
+    console.error(`กำลัง${answer.doing} เหลืออีก ${answer.left} รายการ …`);
+  }
+}
+
+const printVoice = ({ lines, extras, dropped, resized = [], notes }) => {
+  for (const l of lines) if (l.start !== null) console.log(`${l.n}. ${clock(l.start)}–${clock(l.end)} · ${brief(l.text, 90)}`);
+  const list = (title, items, show) => items.length && console.log(`\n${title}\n${items.map((x) => `- ${show(x)}`).join('\n')}`);
+  list('ยังไม่ได้พูด อัดเพิ่มเฉพาะข้อนี้แล้วส่งมาพร้อมไฟล์เดิม', lines.filter((l) => l.state === 'missing'), (l) => `ข้อ ${l.n}: ${l.text}`);
+  list('ได้ยินไม่ตรงบท ฟังอีกที (แอปอาจฟังผิดเองก็ได้)', lines.filter((l) => l.state === 'changed'), (l) => `ข้อ ${l.n} ${l.start === null ? '' : clock(l.start)} · บท: ${l.text}\n    แอปได้ยิน: ${l.said}`);
+  list('พูดเพิ่มจากบท วางต่อจากข้อก่อนหน้า', extras, (x) => `${clock(x.start)} · ${x.text}`);
+  list('ไม่ได้ใช้', dropped, (x) => `${x.file} ${clock(x.at)} · ${x.why} · ${brief(x.text, 70)}`);
+  list('ช็อตที่ยาวขึ้นหรือสั้นลง', resized, (x) => `${clock(x.at)} · ${x.name} · ${r1(x.before)} → ${r1(x.after)} วิ`);
+  list('ดูอีกที', notes, (x) => x);
+};
+
+async function voice() {
+  const files = positionals.slice(1).map((f) => path.resolve(f));
+  const [projects, scripts] = [/\.cutpro\.json$/i, /\.(md|txt)$/i].map((kind) => files.filter((f) => kind.test(f)));
+  const recordings = files.filter((f) => !projects.includes(f) && !scripts.includes(f));
+  if (!recordings.length || projects.length > 1 || scripts.length > 1) stop('ใส่ไฟล์เสียงที่อัด ตามด้วยไฟล์โปรเจกต์หนึ่งไฟล์ (หรือบทพากย์ ถ้างานนี้ไม่มีโปรเจกต์)');
+  files.forEach(mustExist);
+  const [[file], [script = null]] = [projects, scripts];
+  const write = !opt.report;
+  if (!file) {
+    if (!script) stop('งานที่ไม่มีโปรเจกต์ต้องบอกบทพากย์ (.md หรือ .txt) มาด้วย');
+    const made = await askVoice({ recordings, script, write });
+    if (opt.json) return console.log(JSON.stringify(made));
+    console.log(made.audio ? `เสียงที่จัดเวลาแล้ว: ${made.audio} · ${clock(made.duration)} นาที\n` : `ถ้าทำไฟล์เสียงจะยาว ${clock(made.duration)} นาที\n`);
+    return printVoice(made);
+  }
+  const { data, version } = await api('/api/project/read', { filePath: file });
+  const { project, ...made } = await askVoice({ project: data, file, recordings, script, subtitles: !opt['no-subs'], write });
+  const saved = write ? await api('/api/project/save-version', { data: project, filePath: file, version }) : null;
+  if (opt.json) return console.log(JSON.stringify({ file: saved?.filePath ?? null, ...made }));
+  const { before, after, tracks, voice: spoken } = made;
+  console.log(saved ? `วางเสียงพากย์แล้ว: ${saved.filePath}` : 'ยังไม่ได้เขียนไฟล์ (--report)');
+  console.log(`บท: ${made.script}`);
+  console.log(`เสียงพากย์ ${clock(spoken)} นาที อยู่ที่ ${tracks.voice}${tracks.subtitles ? ` · ซับอยู่ที่ ${tracks.subtitles}` : ''} · คลิปยาว ${clock(before)} → ${clock(after)} นาที`);
+  for (const { name, why } of saved?.left ?? []) console.log(`${name} ยังอยู่ที่เดิม: ${why}`);
+  console.log('');
+  printVoice(made);
+  if (!saved) return;
+  console.log('');
+  await check(saved.filePath);
+}
+
+const commands = { find, trip, look, words, draft, voice, titles, show, check };
 if (opt.help || !commands[command]) stop(HELP, opt.help ? 0 : 2);
 // บอกแอปเป็นระยะว่าแชตกำลังใช้งานอยู่ งานเบื้องหลังจะได้ไม่แย่งอ่าน NAS · แอปไม่ได้เปิดก็ไม่เป็นไร
 const here = () => void fetch(`${APP}/api/shots/chat`, { method: 'POST', signal: AbortSignal.timeout(2000) }).catch(() => {});
