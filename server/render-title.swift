@@ -462,6 +462,8 @@ struct Frame {
 
 func drawAll(_ input: Item) throws -> Int {
     var jobs: [() -> Bool] = []
+    // วาดทีละภาพ: CoreGraphics ที่วาดหลายเธรดพร้อมกันบางครั้งใส่สีของภาพอื่นให้เงา ส่วนการเขียน PNG ทำพร้อมกันได้
+    let pen = NSLock()
     for title in input["titles"] as? [Item] ?? [] {
         let faces = (title["fonts"] as? [Item] ?? []).map(face)
         let runs = (title["runs"] as? [Item] ?? []).map { r -> Run in
@@ -477,11 +479,14 @@ func drawAll(_ input: Item) throws -> Int {
                 let units = (f["units"] as? [Item] ?? []).map { u in
                     (run: Int(number(u["r"])), ink: Int(number(u["k"])), m: matrix(u["m"]), a: number(u["a"], 1), clip: numbers(u["c"]).map { CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) })
                 }
-                let sheet = Sheet(w, h)
-                let m = matrix(f["m"]) ?? .identity
-                sheet.ctx.concatenate(m)
-                Frame(runs: runs, inks: f["inks"] as? [Item] ?? [], units: units).draw(["kids": [tree], "a": number(f["a"], 1)], on: sheet, m)
-                guard let image = sheet.ctx.makeImage(), let out = CGImageDestinationCreateWithURL(URL(fileURLWithPath: file) as CFURL, "public.png" as CFString, 1, nil) else { return false }
+                let image = pen.withLock { () -> CGImage? in
+                    let sheet = Sheet(w, h)
+                    let m = matrix(f["m"]) ?? .identity
+                    sheet.ctx.concatenate(m)
+                    Frame(runs: runs, inks: f["inks"] as? [Item] ?? [], units: units).draw(["kids": [tree], "a": number(f["a"], 1)], on: sheet, m)
+                    return sheet.ctx.makeImage()
+                }
+                guard let image, let out = CGImageDestinationCreateWithURL(URL(fileURLWithPath: file) as CFURL, "public.png" as CFString, 1, nil) else { return false }
                 CGImageDestinationAddImage(out, image, nil)
                 return CGImageDestinationFinalize(out)
             }

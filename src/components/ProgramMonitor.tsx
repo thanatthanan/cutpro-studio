@@ -57,6 +57,8 @@ interface ProgramMonitorProps {
   onUpdateClipText: (clipId: string, patch: Partial<TextStyle>) => void;
   onCaptureHistory: () => void;
   onSetClipTransformAbsolute?: (clipId: string, patch: Partial<ClipEffects>) => void;
+  /** วิดีโอทุกตัวบนจอขึ้นภาพของเวลานี้แล้ว */
+  onSettled?: () => void;
 }
 
 /** สีเข้มจนอ่านไม่ออกบนพื้นมืด */
@@ -162,6 +164,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   onUpdateClipText,
   onCaptureHistory,
   onSetClipTransformAbsolute,
+  onSettled,
 }) => {
   const stageRef = useRef<HTMLDivElement>(null);
   const selectionBoxRef = useRef<HTMLDivElement>(null);
@@ -397,6 +400,12 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       }
     }
   }, [playhead, isPlaying, playbackRate, clips, tracks, anyAudioSolo, activeVisualClips, activeAudioClips]);
+
+  const checkSettled = () => {
+    const onTheWay = (el?: HTMLMediaElement) => el && (el.seeking || el.readyState < 2);
+    if (onSettled && !activeVisualClips.some((c) => onTheWay(mediaElsRef.current.get(c.id)))) onSettled();
+  };
+  useEffect(checkSettled);
 
   const scaleFactorX = stageSize.w / sequence.width;
   const scaleFactorY = stageSize.h / sequence.height;
@@ -819,7 +828,11 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                   preload="auto"
                   onMouseDown={(e) => startDragVisualClip(e, clip)}
                   onLoadedMetadata={(e) => placeMedia(e.currentTarget, clip)}
-                  onSeeked={onJumped}
+                  onSeeked={(e) => {
+                    onJumped(e);
+                    checkSettled();
+                  }}
+                  onCanPlay={checkSettled}
                   onError={reloadMedia}
                   style={{
                     visibility: zIdx < 0 ? 'hidden' : undefined,

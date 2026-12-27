@@ -143,7 +143,8 @@ export default function App() {
   const [unsavedWork, setUnsavedWork] = useState<UnsavedWork[]>([]);
   const [recoverView, setRecoverView] = useState<RecoverView | null>(null);
   // ช็อตที่กำลังลากเลื่อนช่วงภาพ · still = คลิปที่จอ Program ค้างไว้ตอนภาพคู่บังอยู่ เครื่องจะได้ถอดภาพให้ภาพคู่อย่างเดียว
-  const [slipping, setSlipping] = useState<{ id: string; still?: TimelineClip[]; over?: boolean } | null>(null);
+  // over = เวลาบนเส้นเวลาตอนปล่อยเมาส์ ภาพคู่ยังบังต่อจนจอ Program ขึ้นภาพใหม่
+  const [slipping, setSlipping] = useState<{ id: string; still?: TimelineClip[]; over?: number } | null>(null);
   const refreshUnsavedWork = async () => {
     try {
       const res = await fetch(`/api/autosave?own=${getAutosaveId()}`);
@@ -664,15 +665,18 @@ export default function App() {
     if (shot) {
       setSlipping({ id: shot.id });
       const end = () => {
-        // จอ Program ตามมาที่ภาพใหม่ก่อน แล้วค่อยเอาภาพคู่ออก
-        setSlipping({ id: shot.id, over: true });
-        window.setTimeout(() => setSlipping((now) => (now?.over ? null : now)), 150);
+        // ภาพคู่บังอยู่: รอจอ Program ขึ้นภาพใหม่ก่อน (onSettled) แล้วค่อยเอาออก ฟุตเทจโหลดไม่ขึ้นก็รอไม่เกิน 3 วิ
+        const over = { id: shot.id, over: latestStoreRef.current.playhead };
+        setSlipping((now) => (now?.still ? over : null));
+        window.setTimeout(() => setSlipping((now) => (now === over ? null : now)), 3000);
       };
       window.addEventListener('pointerup', end, { once: true });
     }
     return group;
   };
-  const slippingClip = store.clips.find((c) => c.id === slipping?.id);
+  // ปล่อยเมาส์แล้วเล่นหรือไปที่อื่นทันที: ไม่ต้องรอ เห็นจอ Program เลย
+  const slipLeft = slipping?.over !== undefined && (store.isPlaying || store.playhead !== slipping.over);
+  const slippingClip = slipLeft ? undefined : store.clips.find((c) => c.id === slipping?.id);
   const selectedSlipGroup = selectedClip ? slipGroup(selectedClip, store.clips, store.tracks) : [];
   const selectedSlipRoom = slipRoom(selectedSlipGroup);
 
@@ -1456,6 +1460,7 @@ export default function App() {
             selectedClipIds={store.selectedClipIds}
             proxyEnabled={store.proxyEnabled}
             mediaReloadKey={mediaReloadKey}
+            onSettled={slipping?.over === undefined ? undefined : () => setSlipping(null)}
             onTogglePlay={() => {
               if (store.isPlaying) {
                 store.setIsPlaying(false);
@@ -1494,7 +1499,7 @@ export default function App() {
               assets={store.assets}
               proxyEnabled={store.proxyEnabled}
               stacked={layoutPreset === 'vertical-right' && store.sequence.width > store.sequence.height}
-              onReady={() => setSlipping((now) => (now && !now.over ? { ...now, still: store.clips } : now))}
+              onReady={() => setSlipping((now) => (now && now.over === undefined ? { ...now, still: store.clips } : now))}
             />
           )}
         </section>

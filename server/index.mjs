@@ -1431,11 +1431,23 @@ app.get('/api/shots/thumb/:name', (req, res) => {
   });
 });
 
-// Helper: build FFmpeg piecewise linear keyframe expression (for volume or opacity)
-function buildKeyframeExpr(keyframes, trimOffset, maxRatio = 2, timeVar = 't') {
+/** "เวลา ลบ at" ในสมการของ FFmpeg · at ติดลบได้ */
+const minus = (timeVar, at) => `${timeVar}${at < 0 ? '+' : '-'}${Math.abs(at).toFixed(3)}`;
+
+/**
+ * ตัวกรองที่เปลี่ยนค่าไปตามเวลา (keyframe และเฟด) นับเวลาจากต้นคลิป · offset = ช่วงที่ Export เริ่มหลังต้นคลิปกี่วินาที
+ * ค่าจึงต่อจากที่ควรเป็นเมื่อเริ่มกลางคลิป ไม่เริ่มใหม่ที่ต้นช่วง · a = 'a' สำหรับเสียง
+ */
+const inClipTime = (filters, offset, a = '') =>
+  offset > 0 && filters.length
+    ? [`${a}setpts=PTS+round(${offset.toFixed(6)}/TB)`, ...filters, `${a}setpts=PTS-round(${offset.toFixed(6)}/TB)`]
+    : filters;
+
+// Helper: build FFmpeg piecewise linear keyframe expression (for volume or opacity) · เวลานับจากต้นคลิป
+function buildKeyframeExpr(keyframes, maxRatio = 2, timeVar = 't') {
   const sorted = [...keyframes]
     .map((k) => ({
-      t: Math.max(0, Number(k.time) - trimOffset),
+      t: Number(k.time),
       v: Math.max(0, Math.min(maxRatio, (Number(k.value) || 0) / 100)),
     }))
     .sort((a, b) => a.t - b.t);
@@ -1445,7 +1457,7 @@ function buildKeyframeExpr(keyframes, trimOffset, maxRatio = 2, timeVar = 't') {
   const between = (i) => {
     if (i === 0 || i > last) return sorted[Math.min(i, last)].v.toFixed(3);
     const [a, b] = [sorted[i - 1], sorted[i]];
-    return `${a.v.toFixed(3)}+(${(b.v - a.v).toFixed(4)})*(${timeVar}-${a.t.toFixed(3)})/${Math.max(0.001, b.t - a.t).toFixed(3)}`;
+    return `${a.v.toFixed(3)}+(${(b.v - a.v).toFixed(4)})*(${minus(timeVar, a.t)})/${Math.max(0.001, b.t - a.t).toFixed(3)}`;
   };
   const pick = (from, to) => {
     if (from === to) return between(from);
@@ -1455,42 +1467,16 @@ function buildKeyframeExpr(keyframes, trimOffset, maxRatio = 2, timeVar = 't') {
   return pick(0, last + 1);
 }
 
-function buildVolumeKeyframeExpr(keyframes, trimOffset) {
-  return buildKeyframeExpr(keyframes, trimOffset, 2, 't');
-}
-
-// Helper: append FFmpeg video transition filters (dissolve / fade-black / fade-white) before PTS shift
-function appendVideoTransitionFilters(vChain, clip, clipVisibleDur, trimOffset = 0) {
-  // คำนวณตามตำแหน่งจริงของคลิป (รองรับ export บางช่วง / แบ่ง chunk ที่ตัดกลางคลิป)
-  const untilEnd = Math.max(0, Number(clip.duration) - trimOffset); // วินาทีจากจุดเริ่มที่มองเห็น ถึงปลายคลิปจริง
-  const tIn = clip.transitionIn;
-  if (tIn && tIn.type && tIn.type !== 'none' && tIn.duration > 0.01 && trimOffset < Number(tIn.duration) - 0.01) {
-    const dNum = Math.min(Number(tIn.duration) - trimOffset, clipVisibleDur);
-    const d = dNum.toFixed(3);
-    if (tIn.type === 'dissolve') {
-      vChain.push(`fade=t=in:st=0:d=${d}:alpha=1`);
-    } else if (tIn.type === 'fade-black') {
-      vChain.push(`fade=t=in:st=0:d=${d}:c=black`);
-    } else if (tIn.type === 'fade-white') {
-      vChain.push(`fade=t=in:st=0:d=${d}:c=white`);
-    }
-  }
-  const tOut = clip.transitionOut;
-  if (tOut && tOut.type && tOut.type !== 'none' && tOut.duration > 0.01) {
-    const dFull = Math.min(Number(tOut.duration), Number(clip.duration));
-    const stNum = untilEnd - dFull; // อาจติดลบถ้าเริ่มก่อนช่วงที่มองเห็น
-    if (stNum < clipVisibleDur - 0.01) {
-      const st = Math.max(0, stNum).toFixed(3);
-      const d = (untilEnd - Math.max(0, stNum)).toFixed(3);
-      if (tOut.type === 'dissolve') {
-        vChain.push(`fade=t=out:st=${st}:d=${d}:alpha=1`);
-      } else if (tOut.type === 'fade-black') {
-        vChain.push(`fade=t=out:st=${st}:d=${d}:c=black`);
-      } else if (tOut.type === 'fade-white') {
-        vChain.push(`fade=t=out:st=${st}:d=${d}:c=white`);
-      }
-    }
-  }
+/** เฟดหัวและท้ายของคลิปภาพ เฉพาะที่อยู่ในช่วง from ถึง to · เวลานับจากต้นคลิป (ดู inClipTime) */
+function fadeFilters({ duration, transitionIn, transitionOut }, from, to) {
+  const looks = { dissolve: 'alpha=1', 'fade-black': 'c=black', 'fade-white': 'c=white' };
+  const fade = (tr, side) => {
+    if (!looks[tr?.type] || !(tr.duration > 0.01)) return [];
+    const d = Math.min(Number(tr.duration), duration);
+    const st = side === 'in' ? 0 : duration - d;
+    return st < to - 0.01 && st + d > from + 0.01 ? [`fade=t=${side}:st=${st.toFixed(3)}:d=${d.toFixed(3)}:${looks[tr.type]}`] : [];
+  };
+  return [...fade(transitionIn, 'in'), ...fade(transitionOut, 'out')];
 }
 
 // Helper: build chained atempo filters (FFmpeg atempo supports 0.5..2.0 per filter)
@@ -1754,23 +1740,21 @@ async function buildRangeExportArgs({
         vChain.push(`rotate=${rad.toFixed(5)}:c=none:ow=rotw(${rad.toFixed(5)}):oh=roth(${rad.toFixed(5)})`);
       }
       const opKeyframes = c.keyframes?.opacity;
+      const changing = [];
       if (Array.isArray(opKeyframes) && opKeyframes.length > 0) {
-        const trimOffset = Math.max(0, rangeStart - c.startTime);
-        const opExpr = buildKeyframeExpr(opKeyframes, trimOffset, 1, 'T');
-        if (opExpr) {
-          vChain.push(`geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*(${opExpr})'`);
-        }
+        changing.push(`geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*(${buildKeyframeExpr(opKeyframes, 1, 'T')})'`);
       } else if (opacity < 0.999) {
         vChain.push(`colorchannelmixer=aa=${opacity.toFixed(3)}`);
       }
-      appendVideoTransitionFilters(vChain, c, clipVisibleDur, trimOffset);
+      changing.push(...fadeFilters(c, trimOffset, trimOffset + clipVisibleDur));
+      vChain.push(...inClipTime(changing, trimOffset));
 
       let ox = `(W-w)/2+(${Math.round(posX * (width / seqWidth))})`;
-      const tInSlide = c.transitionIn;
-      if (tInSlide && (tInSlide.type === 'slide-left' || tInSlide.type === 'slide-right') && tInSlide.duration > 0.01) {
-        const d = Math.min(Number(tInSlide.duration), clipVisibleDur).toFixed(3);
-        const sign = tInSlide.type === 'slide-left' ? '+' : '-';
-        ox = `${ox}${sign}if(lt(t-${clipRelStart.toFixed(3)},${d}),W*(1-(t-${clipRelStart.toFixed(3)})/${d}),0)`;
+      const slide = c.transitionIn;
+      if ((slide?.type === 'slide-left' || slide?.type === 'slide-right') && slide.duration > trimOffset + 0.01) {
+        const d = Math.min(Number(slide.duration), c.duration).toFixed(3);
+        const elapsed = minus('t', c.startTime - rangeStart);
+        ox += `${slide.type === 'slide-left' ? '+' : '-'}if(lt(${elapsed},${d}),W*(1-(${elapsed})/${d}),0)`;
       }
       const oy = `(H-h)/2+(${Math.round(posY * (height / seqHeight))})`;
       lay(idx, vChain, ox, oy, { startFrame, endFrame });
@@ -1823,37 +1807,27 @@ async function buildRangeExportArgs({
         ...denoiseFilters(ef.denoise),
         ...buildAtempoChain(speed),
       ];
+      const changing = [];
       const volKeyframes = c.keyframes?.volume;
       if (Array.isArray(volKeyframes) && volKeyframes.length > 0) {
-        const volExpr = buildVolumeKeyframeExpr(volKeyframes, trimOffset);
-        if (volExpr) {
-          aChain.push(`volume='${volExpr}':eval=frame`);
-        }
+        changing.push(`volume='${buildKeyframeExpr(volKeyframes)}':eval=frame`);
       } else if (Math.abs(volume - 1) > 0.005) {
         aChain.push(`volume=${volume.toFixed(3)}`);
       }
-      {
-        // เฟดเสียงตามตำแหน่งจริงของคลิป (ไม่เฟดซ้ำตรงรอยต่อ chunk)
-        const untilEnd = Math.max(0, c.duration - trimOffset);
-        if (fadeIn > 0.01 && trimOffset < fadeIn - 0.01) {
-          aChain.push(`afade=t=in:st=0:d=${Math.min(fadeIn - trimOffset, clipVisibleDur).toFixed(3)}`);
-        }
-        if (fadeOut > 0.01) {
-          const fo = Math.min(fadeOut, c.duration);
-          const stNum = untilEnd - fo;
-          if (stNum < clipVisibleDur - 0.01) {
-            const st = Math.max(0, stNum);
-            aChain.push(`afade=t=out:st=${st.toFixed(3)}:d=${(untilEnd - st).toFixed(3)}`);
-          }
-        }
-        if (fadeIn <= 0.01 && trimOffset === 0 && c.sourceStart > 0.01 && !clips.some((x) => continues(x, c))) {
-          aChain.push(`afade=t=in:st=0:d=${DECLICK}`);
-        }
-        const endsHere = untilEnd <= clipVisibleDur + 0.001 && sourceEnd(c) < (asset.duration || Infinity) - 0.01;
-        if (fadeOut <= 0.01 && endsHere && !clips.some((x) => continues(c, x))) {
-          aChain.push(`afade=t=out:st=${Math.max(0, untilEnd - DECLICK).toFixed(4)}:d=${DECLICK}`);
-        }
+      // เฟดเสียง เวลานับจากต้นคลิป
+      const seenUntil = trimOffset + clipVisibleDur;
+      if (fadeIn > 0.01) {
+        if (trimOffset < fadeIn - 0.01) changing.push(`afade=t=in:st=0:d=${Math.min(fadeIn, c.duration).toFixed(3)}`);
+      } else if (trimOffset === 0 && c.sourceStart > 0.01 && !clips.some((x) => continues(x, c))) {
+        changing.push(`afade=t=in:st=0:d=${DECLICK}`);
       }
+      if (fadeOut > 0.01) {
+        const d = Math.min(fadeOut, c.duration);
+        if (c.duration - d < seenUntil - 0.01) changing.push(`afade=t=out:st=${(c.duration - d).toFixed(3)}:d=${d.toFixed(3)}`);
+      } else if (c.duration <= seenUntil + 0.001 && sourceEnd(c) < (asset.duration || Infinity) - 0.01 && !clips.some((x) => continues(c, x))) {
+        changing.push(`afade=t=out:st=${(c.duration - DECLICK).toFixed(4)}:d=${DECLICK}`);
+      }
+      aChain.push(...inClipTime(changing, trimOffset, 'a'));
       const delayMs = Math.round(clipRelStart * 1000);
       if (delayMs > 0) {
         aChain.push(`adelay=${delayMs}|${delayMs}`);
