@@ -31,7 +31,12 @@ import { queueText } from '../utils/exportQueue';
 import { ExportJobState } from './ExportModal';
 import { countProblems, worstLevel } from '../utils/exportCheck';
 
+export type AppView = 'clips' | 'edit';
+
 interface TopMenuBarProps {
+  /** หน้างานคลิป หรือหน้าตัดต่อ */
+  view: AppView;
+  onView: (view: AppView) => void;
   sequence: SequenceSettings;
   currentProjectPath: string | null;
   proxyEnabled: boolean;
@@ -67,6 +72,8 @@ interface TopMenuBarProps {
 }
 
 export const TopMenuBar: React.FC<TopMenuBarProps> = ({
+  view,
+  onView,
   sequence,
   currentProjectPath,
   proxyEnabled,
@@ -172,7 +179,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
       <div className="top-bar-left">
         <div className="brand-badge">
           <div className="brand-icon">Pr</div>
-          <span>CutPro Studio</span>
+          <span className={view === 'edit' ? 'wide-only' : undefined}>CutPro Studio</span>
           <button
             onClick={() => setShowChangelog(true)}
             title="ดูว่าเวอร์ชันนี้มีอะไรใหม่"
@@ -192,6 +199,13 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
           </button>
         </div>
 
+        <nav className="view-tabs" aria-label="หน้าของแอป">
+          <button aria-current={view === 'clips' ? 'page' : undefined} onClick={() => onView('clips')} title="ทุกคลิปอยู่ขั้นไหน และใครต้องทำอะไรต่อ">งานคลิป</button>
+          <button aria-current={view === 'edit' ? 'page' : undefined} onClick={() => onView('edit')}>ตัดต่อ</button>
+        </nav>
+
+        {view === 'edit' && (
+        <>
         <button
           className="btn"
           onClick={onImportLocal}
@@ -223,8 +237,11 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
         <button className="btn-icon" onClick={onRedo} title="Redo (⌘⇧Z)">
           <Redo2 size={15} />
         </button>
+        </>
+        )}
       </div>
 
+      {view === 'edit' && (
       <div className="top-bar-center">
         <div
           title={currentProjectPath ? `ไฟล์ที่กำลังเปิดอยู่: ${currentProjectPath}` : 'โปรเจกต์ใหม่ (ยังไม่ได้บันทึกไฟล์)'}
@@ -302,10 +319,11 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
           </button>
         )}
       </div>
+      )}
 
       <div className="top-bar-right">
         <button
-          className="btn-ghost btn"
+          className={view === 'clips' ? 'btn btn-primary' : 'btn-ghost btn'}
           onClick={onNewProject}
           title="เริ่มคลิปใหม่ แอปหาเลขถัดไป ตั้งชื่อไฟล์ และสร้างโฟลเดอร์ให้"
         >
@@ -313,6 +331,8 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
           คลิปใหม่
         </button>
 
+        {view === 'edit' && (
+        <>
         <button
           className="btn-ghost btn"
           onClick={onSaveProject}
@@ -397,6 +417,8 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
             </>
           )}
         </button>
+        </>
+        )}
       </div>
     </header>
 

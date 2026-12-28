@@ -3,7 +3,8 @@ import { Folder, Sliders, HardDrive, RefreshCw, PanelRight, LayoutTemplate, Film
 
 type LayoutPreset = 'classic' | 'vertical-right';
 import { useEditorStore } from './store/useEditorStore';
-import { TopMenuBar } from './components/TopMenuBar';
+import { AppView, TopMenuBar } from './components/TopMenuBar';
+import { ClipsPage } from './components/ClipsPage';
 import { ProjectBin } from './components/ProjectBin';
 import { EffectControls } from './components/EffectControls';
 import { TitleGallery } from './components/TitleGallery';
@@ -89,6 +90,14 @@ export default function App() {
   /** คลิปที่กำลังเตรียมชุดโพสต์ · null ใน file = งานที่ยังไม่เคยเซฟ */
   const [postKit, setPostKit] = useState<{ file: string | null } | null>(null);
   const [showNewClip, setShowNewClip] = useState(false);
+  // เปิดแอปครั้งแรกหรือเปิดจากลิงก์งานได้หน้าตัดต่อ ครั้งต่อไปได้หน้าที่ใช้ล่าสุด
+  const [view, setView] = useState<AppView>(() => {
+    try {
+      return !new URLSearchParams(window.location.search).has('project') && localStorage.getItem('cutpro_view_v1') === 'clips' ? 'clips' : 'edit';
+    } catch {
+      return 'edit';
+    }
+  });
   const [showPolish, setShowPolish] = useState(false);
   const [showSilenceCut, setShowSilenceCut] = useState(false);
   const [showAutoDuck, setShowAutoDuck] = useState(false);
@@ -177,7 +186,19 @@ export default function App() {
   }, [recoverView === null]);
 
   // เปลี่ยนไปทำอีกงาน: งานเดิมที่ยังไม่ได้เซฟอยู่ในไฟล์บันทึกอัตโนมัติของมันเอง กู้คืนได้
+  const changeView = (next: AppView) => {
+    if (next === 'clips') {
+      store.setIsPlaying(false);
+      document.querySelectorAll<HTMLMediaElement>('.workspace-body video, .workspace-body audio').forEach((m) => m.pause());
+    }
+    setView(next);
+    try {
+      localStorage.setItem('cutpro_view_v1', next);
+    } catch {}
+  };
+
   const switchProject = (p: string | null, version: string | null, autosaveId?: string) => {
+    changeView('edit'); // เปิดงานจากหน้างานคลิป ต้องได้เห็นงานนั้น
     if (window.location.search) window.history.replaceState({}, '', window.location.pathname); // โหลดหน้าใหม่ต้องได้งานนี้ ไม่ใช่งานใน ?project=
     startNewAutosave(autosaveId);
     rememberProjectPath(p, version);
@@ -1165,6 +1186,22 @@ export default function App() {
     else store.showToast(`เปิด ${projectName(filePath)} ไม่ได้: ${why}`, 6000);
   };
 
+  /** เปิดงานจากหน้างานคลิป · งานที่เปิดอยู่แล้วไม่โหลดใหม่ ที่แก้ค้างไว้จะได้ไม่หาย */
+  const editClip = async (file: string, exportNow: boolean) => {
+    if (file !== currentProjectPath) {
+      let out;
+      try {
+        out = await request('/api/project/read', { filePath: file });
+      } catch (err) {
+        return openFailed(file, (err as Error).message);
+      }
+      switchProject(file, out.version);
+      store.loadProjectJson(out.data);
+    }
+    changeView('edit');
+    if (exportNow) setShowExport(true);
+  };
+
   // Open project via native macOS picker (remembers exact filePath for in-place Save!)
   const handleOpenProjectDisk = async () => {
     try {
@@ -1223,7 +1260,7 @@ export default function App() {
   // Global Premiere Pro Keyboard Shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (showShorts) return; // หน้าต่างทำ Shorts มีปุ่มลัดของตัวเอง
+      if (showShorts || view === 'clips') return; // หน้าต่างทำ Shorts มีปุ่มลัดของตัวเอง หน้างานคลิปไม่มีไทม์ไลน์ให้แก้
       const target = e.target as HTMLElement | null;
       const isInput =
         target &&
@@ -1420,7 +1457,7 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [store, currentProjectPath, showExport, showShortcuts, showShorts]);
+  }, [store, currentProjectPath, showExport, showShortcuts, showShorts, view]);
 
   const videoAssetsList = Object.values(store.assets).filter((a) => a.mediaType === 'video');
   const proxyReadyCount = videoAssetsList.filter((a) => Boolean(a.proxyUrl)).length;
@@ -1525,6 +1562,8 @@ export default function App() {
   return (
     <div className="app-shell">
       <TopMenuBar
+        view={view}
+        onView={changeView}
         sequence={store.sequence}
         currentProjectPath={currentProjectPath}
         proxyEnabled={store.proxyEnabled}
@@ -1598,7 +1637,16 @@ export default function App() {
         }
       />
 
-      <div className="workspace-body">
+      <div className="app-stage">
+      {view === 'clips' && (
+        <ClipsPage
+          openFile={currentProjectPath}
+          changed={`${exportJob.jobId}:${exportJob.status}:${checkingExport}:${Boolean(postKit)}`}
+          onEdit={editClip}
+          onPostKit={(file) => setPostKit({ file })}
+        />
+      )}
+      <div className="workspace-body" inert={view === 'clips'}>
       <div className="workspace-main-col">
       {/* Upper 2-column Premiere Workspace: Project / NAS Assets / Effect Controls (Left) + Program Monitor (Right) */}
       <div className="workspace-upper">
@@ -1983,6 +2031,7 @@ export default function App() {
           {monitorPanel}
         </>
       )}
+      </div>
       </div>
 
       {showColorMatch && (

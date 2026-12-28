@@ -3,13 +3,13 @@
  * วางโค้ดนี้ใน Extensions → Apps Script ของชีต แล้ว Deploy → New deployment → Web app
  *   Execute as: Me   |   Who has access: Anyone
  * เคยวางไว้แล้ว: วางทับของเดิม กด Save แล้ว Deploy → Manage deployments → ดินสอ → Version: New version → Deploy (URL เดิม)
- * ทำได้แค่ 2 อย่าง: อ่านข้อมูลสินค้า 1 แถว และตั้งสถานะงานเป็น "ตัดต่อแล้ว"
+ * ทำได้แค่ 3 อย่าง: อ่านข้อมูลสินค้า 1 แถว อ่านว่าสินค้าไหนโพสต์ที่ไหนแล้ว และตั้งสถานะงานเป็น "ตัดต่อแล้ว"
  * หาคอลัมน์จากชื่อหัวตารางในแถวแรก จะแทรกหรือสลับคอลัมน์ก็ได้ แต่อย่าเปลี่ยนคำขึ้นต้นของหัวตารางใน HEADERS
  * ต้องมี TOKEN ถูกต้องเท่านั้น (อย่าแชร์ไฟล์นี้หรือ URL ให้คนอื่น)
  */
 const TOKEN = '__CUTPRO_TOKEN__';
 const SHEET_NAME = 'รายการสินค้า Affiliate ทั้งหมด';
-const VERSION = 2;
+const VERSION = 3;
 const EDITED = 'ตัดต่อแล้ว';
 const HEADERS = {
   no: 'ลำดับ',
@@ -50,6 +50,8 @@ function handle_(p) {
     if (hits.length !== 1) return out_({ ok: false, error: (hits.length ? 'มีหลายคอลัมน์ที่ขึ้นต้นด้วย "' : 'ไม่พบคอลัมน์ที่ขึ้นต้นด้วย "') + HEADERS[key] + '"' });
     col[key] = hits[0];
   }
+  if (p.action === 'list') return out_({ ok: true, version: VERSION, products: list_(values, col) });
+
   const no = String(p.no || '').trim();
   let idx = -1;
   for (let i = 1; i < values.length; i++) {
@@ -83,6 +85,19 @@ function handle_(p) {
         pinned: text('pinned'),
       },
     },
+  });
+}
+
+/** ช่องติ๊กว่าโพสต์แล้วอยู่ติดด้านซ้ายของช่องแคปชันแต่ละแพลตฟอร์ม · อ่านอย่างเดียว */
+function list_(values, col) {
+  const channels = ['shopee', 'facebook', 'youtube', 'instagram', 'tiktok'];
+  return values.slice(1).filter((row) => /^\d+$/.test(String(row[col.no]).trim())).map((row) => {
+    const posted = {};
+    channels.forEach((key) => {
+      const tick = row[col[key] - 1];
+      if (typeof tick === 'boolean') posted[key] = tick;
+    });
+    return { no: String(row[col.no]).trim(), status: String(row[col.status] || ''), posted: posted, filled: channels.filter((key) => String(row[col[key]] || '').trim()) };
   });
 }
 

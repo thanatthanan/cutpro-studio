@@ -37,7 +37,7 @@ function partsOf(heading) {
   const facebook = has(/facebook|\bFB\b/i);
   const instagram = has(/instagram|\bIG\b/i) || (!facebook && has(/reels/i));
   const out = [];
-  if (has(/youtube|\bYT\b/i) || has(/^\W*คำอธิบาย/)) out.push('youtube');
+  if (has(/youtube|\bYT\b|\bshorts\b/i) || has(/^\W*คำอธิบาย/)) out.push('youtube');
   if (facebook) out.push('facebook');
   if (instagram) out.push('instagram');
   if (has(/tiktok/i)) out.push('tiktok');
@@ -78,6 +78,9 @@ export function readCaptions(text) {
     else sections.at(-1)?.lines.push(line);
   }
   for (const { heading, lines } of sections) for (const part of partsOf(heading)) put(part, bodyOf(lines));
+  // หัวข้อ "แคปชัน" ที่ไม่บอกช่องทาง ใช้กับทุกที่ที่ยังไม่มีของตัวเอง
+  const common = sections.find(({ heading }) => /^\W*\d*[.)]?\s*(?:แคปชัน|captions?\b)/i.test(heading) && !partsOf(heading).length);
+  if (common) for (const part of ['youtube', 'facebook', 'instagram', 'tiktok']) put(part, bodyOf(common.lines));
   // ไฟล์ที่มีแคปชันเดียวใช้ทุกช่องทาง (คลิปแอนิเมชัน) ไม่มีหัวข้อ มีแต่กรอบ ```
   if (!Object.keys(out).length) {
     const only = /^```[^\n]*\n([\s\S]*?)\n?```/m.exec(plain)?.[1];

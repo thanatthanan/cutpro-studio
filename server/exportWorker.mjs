@@ -5,8 +5,9 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createCheckLog } from './checkLog.mjs';
 import { checkVideo } from './exportCheck.mjs';
-import { buildRangeExportArgs, dropLeftovers, dropTemp, joinSoundArgs, LANES, PART_CLIPS, PARTS_DIR, pictureParts, soundParts, TOTAL_MB, X264 } from './exportRender.mjs';
+import { buildRangeExportArgs, CHECKS_DIR, dropLeftovers, dropTemp, joinSoundArgs, LANES, PART_CLIPS, PARTS_DIR, pictureParts, soundParts, TOTAL_MB, X264 } from './exportRender.mjs';
 import { freePath, saveState } from './exports.mjs';
 import { normalizeLoudness } from './loudness.mjs';
 import { inBudget } from './parallel.mjs';
@@ -18,7 +19,7 @@ try {
 } catch {
   process.exit(); // มีโปรเซสอื่นรับงานนี้ไปแล้ว
 }
-const { project, settings, rangeStart, rangeEnd, overwrite } = JSON.parse(fs.readFileSync(path.join(folder, 'request.json'), 'utf8'));
+const { project, settings, rangeStart, rangeEnd, overwrite, timelines = [] } = JSON.parse(fs.readFileSync(path.join(folder, 'request.json'), 'utf8'));
 const job = JSON.parse(fs.readFileSync(path.join(folder, 'state.json'), 'utf8'));
 const save = (changes) => saveState(folder, Object.assign(job, changes));
 save({ phase: null, startedAt: Date.now() });
@@ -176,4 +177,9 @@ if (job.status === 'done') {
     },
   }).catch((err) => ({ error: err.message }));
   save({ check });
+  try {
+    createCheckLog(CHECKS_DIR).save(job.outputPath, check, timelines); // หน้างานคลิปใช้บอกว่าตรวจแล้ว และรู้ว่าไทม์ไลน์ถูกแก้หลัง Export
+  } catch (err) {
+    console.error(`จดผลตรวจไม่ได้: ${err.message}`);
+  }
 }

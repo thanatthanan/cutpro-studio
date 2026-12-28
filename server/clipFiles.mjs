@@ -45,6 +45,10 @@ export function clipsIn(dir, strict = false) {
  * โฟลเดอร์สินค้าเป็นของคลิปเดียว · clips = คลิปทั้งหมดในโฟลเดอร์ที่เอามาเทียบ
  */
 export function filesOf(clip, dir, fits, clips = clipsIn(dir)) {
+  return ownFiles(clip, names(dir), fits, clips).map((f) => ({ file: path.join(dir, f.name), ...f }));
+}
+/** แบบเดียวกับ filesOf จากรายชื่อไฟล์ที่อ่านไว้แล้ว → [{ name, version }] */
+export function ownFiles(clip, list, fits, clips) {
   const words = (name) => plainName(name).replace(/\.\w+$/, '').toLowerCase().split('_');
   const shared = (a, b) => a.findIndex((w, i) => w !== b[i]) >>> 0;
   const own = words(clip.base);
@@ -55,5 +59,5 @@ export function filesOf(clip, dir, fits, clips = clipsIn(dir)) {
     const score = Math.min(w.length, shared(w, own));
     return score > 0 && others.every((o) => Math.min(w.length, shared(w, o)) < score);
   };
-  return names(dir).filter((n) => fits(n) && mine(n)).map((name) => ({ file: path.join(dir, name), name, version: versionIn(name) })).sort((a, b) => b.version - a.version);
+  return list.filter((n) => fits(n) && mine(n)).map((name) => ({ name, version: versionIn(name) })).sort((a, b) => b.version - a.version);
 }

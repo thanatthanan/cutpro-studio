@@ -35,8 +35,8 @@ const brief = (s, most = 60) => (s.length > most ? `${s.slice(0, most)}…` : s)
 
 // ---------- หาบทพากย์ ----------
 
-const isScript = (name) => /\.(md|txt)$/i.test(name) && /voice[ _-]*script|script[ _-]*voice|บทพาก|บทพูด|เสียงพาก/i.test(name);
-const versionIn = (name) => Number(/_v(\d+)(?![\d])/i.exec(name.replace(/\.[^.]+$/, ''))?.[1] ?? 0);
+export const isScript = (name) => /\.(md|txt)$/i.test(name) && /voice[ _-]*script|script[ _-]*voice|บทพาก|บทพูด|เสียงพาก/i.test(name);
+export const scriptVersion = (name) => Number(/_v(\d+)(?![\d])/i.exec(name.replace(/\.[^.]+$/, ''))?.[1] ?? 0);
 
 /** บทพากย์ข้างไฟล์โปรเจกต์: ของคลิปนี้ก่อน แล้วเลขเวอร์ชันมากสุด · ไม่มี = null */
 export function findScript(file) {
@@ -48,7 +48,7 @@ export function findScript(file) {
     return null;
   }
   const own = names.filter((n) => n.plain.startsWith(base));
-  const [best] = (own.length ? own : names).sort((a, b) => versionIn(b.plain) - versionIn(a.plain));
+  const [best] = (own.length ? own : names).sort((a, b) => scriptVersion(b.plain) - scriptVersion(a.plain));
   return best ? path.join(dir, best.name) : null;
 }
 
@@ -74,7 +74,7 @@ const timesIn = (sections) => [...new Set(sections.flatMap((s) => [s.start, ...s
 function projectOf(script, sections, file) {
   const { dir, base, version } = clipOf(file);
   const plain = path.parse(script).name.normalize('NFC');
-  const wanted = versionIn(path.basename(script));
+  const wanted = scriptVersion(path.basename(script));
   if (!wanted) return null;
   const bases = new Set([plain.replace(/_v\d+(?!.*_v\d).*$/i, '').replace(/[ _-]*(voice|script|บทพาก|บทพูด|เสียงพาก).*$/i, ''), base]);
   for (const own of bases) {

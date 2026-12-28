@@ -9,7 +9,7 @@ import crypto from 'node:crypto';
 import { spawn, execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { aiDescribe, aiGenerateJson, aiStatus, buildAutoDraft, ollamaUnload } from './autoDraft.mjs';
-import { initSheetClient, sheetStatus, setSheetUrl, getProduct, markEdited, CATEGORY_MAP } from './sheetClient.mjs';
+import { initSheetClient, sheetStatus, setSheetUrl, getProduct, getTicks, markEdited, CATEGORY_MAP } from './sheetClient.mjs';
 import { createFinishJobs } from './finishJob.mjs';
 import { runPolish } from './polish.mjs';
 import { matchColors } from './colorMatch.mjs';
@@ -25,13 +25,16 @@ import { createShorts } from './shorts.mjs';
 import { createShots } from './shots.mjs';
 import { checkProject } from './projectCheck.mjs';
 import { checkVideo } from './exportCheck.mjs';
-import { denoiseFilters, hashId, pictureSize, titles } from './exportRender.mjs';
+import { createCheckLog, timelineOf } from './checkLog.mjs';
+import { CHECKS_DIR, denoiseFilters, hashId, pictureSize, titles } from './exportRender.mjs';
 import { drawStills, whenGone } from './stills.mjs';
 import { createExports, freePath } from './exports.mjs';
 import { createNewClips } from './newClip.mjs';
 import { createOldFiles } from './oldFiles.mjs';
+import { createClips } from './clips.mjs';
+import { createSheetTicks } from './sheetTicks.mjs';
 import { createMusic } from './music.mjs';
-import { clipOf, isOldVersion, NO_FOLDER, OLD_VERSIONS, planNextVersion, saveNextVersion } from './versions.mjs';
+import { clipOf, isOldVersion, namesIn, NO_FOLDER, OLD_VERSIONS, planNextVersion, saveNextVersion, versionOf } from './versions.mjs';
 import { createCopies } from './copies.mjs';
 import { createDraft } from './draft.mjs';
 import { createPosting } from './posting.mjs';
@@ -420,13 +423,21 @@ app.post('/api/project/frames', async (req, res) => {
 });
 
 // ตรวจวิดีโอที่ Export ไว้แล้ว (คำสั่ง ./cutpro check) · project = ที่อยู่โปรเจกต์ที่ใช้ Export ถ้ารู้ จะเทียบกับไทม์ไลน์ให้ด้วย
+const checks = createCheckLog(CHECKS_DIR);
+async function checkExported(file, projectFile = null) {
+  const project = projectFile ? parseProject(readProjectText(projectFile)) : null;
+  const end = project?.clips.reduce((max, c) => Math.max(max, c.startTime + c.duration), 0);
+  const settings = project ? { sequence: project.sequence, ranges: [[0, end], [project.inPoint ?? 0, project.outPoint ?? end]] } : {};
+  const check = await checkVideo(file, { project, settings });
+  // ไฟล์งานที่ไม่ได้แก้หลังมีวิดีโอ คือไทม์ไลน์ที่วิดีโอนี้ทำมา
+  const same = project && fs.statSync(projectFile).mtimeMs <= fs.statSync(file).mtimeMs;
+  checks.save(file, check, same ? [timelineOf(project)] : []);
+  return check;
+}
 app.post('/api/video/check', async (req, res) => {
   try {
     const { path: file, project: projectFile } = req.body || {};
-    const project = projectFile ? parseProject(readProjectText(projectFile)) : null;
-    const end = project?.clips.reduce((max, c) => Math.max(max, c.startTime + c.duration), 0);
-    const settings = project ? { sequence: project.sequence, ranges: [[0, end], [project.inPoint ?? 0, project.outPoint ?? end]] } : {};
-    res.json(await checkVideo(file, { project, settings }));
+    res.json(await checkExported(file, projectFile));
   } catch (err) {
     res.status(400).json({ error: `ตรวจไฟล์นี้ไม่ได้: ${err.message}` });
   }
@@ -1393,7 +1404,55 @@ for (const action of ['context', 'song', 'headlines', 'create']) {
 // ============================================================
 const oldFiles = createOldFiles({ projectsDir: NAS_PROJECTS_DIR, exportsDir: NAS_EXPORTS_DIR, keepOut: [NAS_ASSETS_DIR, NAS_RAW_DIR] });
 
+// ============================================================
+// หน้างานคลิป (clips.mjs): ทุกคลิปอยู่ขั้นไหน ใครต้องทำอะไรต่อ
+// ============================================================
+const board = createClips({
+  root: path.dirname(NAS_PROJECTS_DIR),
+  projectsDir: NAS_PROJECTS_DIR,
+  exportsDir: NAS_EXPORTS_DIR,
+  cacheDir: path.join(CACHE_DIR, 'clips'),
+  checks,
+  sheet: createSheetTicks({ file: path.join(CACHE_DIR, 'sheet-ticks.json'), configured: () => sheetStatus().configured, getTicks }),
+  creditsOf: (project) => posting.creditsOf(project),
+  drawProject: async (file, t, tall, signal) => {
+    const project = parseProject(readProjectText(file));
+    const { width, height } = project.sequence;
+    return (await drawStills(project, [t], { width: 2 * Math.round((width * tall) / height / 2), height: tall }, signal))[0];
+  },
+});
+app.get('/api/clips/picture', async (req, res) => {
+  const signal = whenGone(res);
+  try {
+    const file = await board.picture(String(req.query.id), signal);
+    if (!file) return res.status(204).end();
+    res.set('Cache-Control', 'no-cache').sendFile(file, { dotfiles: 'allow' });
+  } catch (err) {
+    if (!signal.aborted) res.status(404).json({ error: err.message });
+  }
+});
+
+let checking = Promise.resolve();
 const clipRoutes = {
+  'clips/list': (asked) => board.list(asked),
+  'clips/review': (asked) => board.review(asked),
+  'clips/hide': (asked) => board.hide(asked),
+  'clips/match': (asked) => board.match(asked),
+  'clips/text': (asked) => board.text(asked),
+  // ตรวจทีละวิดีโอ: อ่านทั้งไฟล์จาก NAS พร้อมกันหลายคลิปทำให้ทุกคลิปช้า
+  'clips/check': ({ id }) => (checking = checking.catch(() => {}).then(async () => {
+    const { video, project } = board.find(id);
+    if (!video) throw new Error('คลิปนี้ยังไม่มีวิดีโอ');
+    await checkExported(video.file, project && (video.version === null || project.version === video.version) ? project.file : null);
+    return board.list();
+  })),
+  // รายละเอียดที่ต้องเปิดไฟล์ดู: เพลง เครดิต ป้าย AI ความยาว และจำนวนรุ่นเก่า
+  'clips/detail': async ({ id }) => {
+    const { video, project, bases } = board.find(id);
+    const file = video?.file ?? project?.file;
+    const old = countOld(bases, [video?.file, project?.file]);
+    return file ? { ...(await posting.glance(file)), old } : { old };
+  },
   'new-clip/options': () => newClips.options(),
   'new-clip/plan': (asked) => newClips.plan(asked),
   'new-clip/make': async ({ autosaveId = null, ...asked }) => {
@@ -1412,6 +1471,9 @@ const clipRoutes = {
     return { ...out, postdesk: desk };
   },
 };
+/** จำนวนเวอร์ชันของคลิปที่เก็บเข้า _Old_Versions แล้ว */
+const countOld = (bases, files) =>
+  new Set(files.filter(Boolean).flatMap((f) => namesIn(path.join(path.dirname(f), OLD_VERSIONS))).filter((n) => /\.(mp4|mov|m4v|cutpro\.json)$/i.test(n)).flatMap((n) => bases.map((b) => versionOf(n, b))).filter(Boolean)).size;
 for (const [name, run] of Object.entries(clipRoutes)) {
   app.post(`/api/${name}`, async (req, res) => {
     try {
@@ -1542,7 +1604,17 @@ function startExport({ tracks = [], clips = [], assets = {}, settings = {}, proj
   if (rangeEnd <= rangeStart) {
     rangeEnd = clips.reduce((max, c) => Math.max(max, c.startTime + c.duration), 0);
   }
-  return exportJobs.add(outputPath, { project: { tracks, clips, assets }, settings, rangeStart, rangeEnd, overwrite });
+  return exportJobs.add(outputPath, { project: { tracks, clips, assets }, settings, rangeStart, rangeEnd, overwrite, timelines: madeFrom({ tracks, clips, assets }, projectPath) });
+}
+/** ลายนิ้วมือของไทม์ไลน์ที่ Export ไป ทั้งที่อยู่ในแท็บและในไฟล์ (แอปเติมค่าให้ไฟล์ที่แชตเขียนตอนเปิด สองอันจึงต่างกันได้) */
+function madeFrom(project, projectPath) {
+  const found = [timelineOf(project)];
+  try {
+    if (projectPath) found.push(timelineOf(parseProject(readProjectText(projectPath))));
+  } catch {
+    /* ไฟล์อ่านไม่ได้ตอนนี้ ใช้ของในแท็บอย่างเดียว */
+  }
+  return found;
 }
 
 app.post('/api/export', (req, res) => {

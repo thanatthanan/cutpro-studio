@@ -21,6 +21,9 @@ const THUMBS = path.join(CACHE, 'shots', 'thumbs');
 const FONT = '/System/Library/Fonts/Helvetica.ttc';
 
 const HELP = `วิธีใช้ (แอปต้องเปิดอยู่)
+  cutpro clips   ทุกคลิปอยู่ขั้นไหน และใครต้องทำอะไรต่อ (รายการเดียวกับหน้า "งานคลิป")    --kind long|short|review|animation
+      --all  รวมคลิปที่ลงแล้วและคลิปที่ซ่อนไว้
+  cutpro clips "<ชื่อคลิป เลข หรือทริป>"   รายละเอียดของคลิปนั้น: ไฟล์ทุกอย่าง โพสต์ เพลง เครดิต ป้าย AI และขั้นต่อไป
   cutpro find "<สิ่งที่อยากเห็น>"      ค้นช็อตจากฟุตเทจทั้งหมดบน NAS ใส่ชื่อทริปรวมไปด้วยได้
       --vertical | --wide  ขอแนวตั้งหรือแนวนอนก่อน    --limit 20    --length 5 (วินาทีที่จะใช้)
       --skip <โปรเจกต์หรือโฟลเดอร์>  ไม่เอาช่วงที่ใช้ไปแล้ว (ใส่ซ้ำได้)
@@ -70,6 +73,8 @@ const readArgs = () => {
         trip: { type: 'string' },
         'trip-name': { type: 'string' },
         category: { type: 'string' },
+        kind: { type: 'string' },
+        all: { type: 'boolean' },
         move: { type: 'boolean' },
         also: { type: 'string', multiple: true, default: [] },
         json: { type: 'boolean' },
@@ -695,6 +700,62 @@ async function old() {
   if (out?.postdesk) console.log(out.postdesk.ok ? 'อัปเดต PostDesk แล้ว' : `ยังไม่ได้อัปเดต PostDesk ${out.postdesk.notes.join(' ')}`);
 }
 
+// ---------- งานคลิป ----------
+
+const CLIP_KINDS = { long: 'คลิปยาว', short: 'คลิปสั้น', review: 'รีวิวสินค้า', animation: 'แอนิเมชัน' };
+const CLIP_GROUPS = { you: 'รอผู้ใช้', chat: 'แชตทำต่อได้', scheduled: 'ตั้งเวลาแล้ว', unknown: 'รีวิวที่ยังไม่รู้ว่าโพสต์หรือยัง', posted: 'ลงแล้ว', hidden: 'ซ่อนไว้' };
+const FILES = { project: 'โปรเจกต์', video: 'วิดีโอ', script: 'บทพากย์', recording: 'เสียงที่อัด', cover: 'ปก', caption: 'แคปชัน' };
+const day = (t, timed = true) => new Intl.DateTimeFormat('th-TH', { weekday: 'short', day: 'numeric', month: 'short', ...(timed && { hour: '2-digit', minute: '2-digit' }) }).format(t);
+const cellText = ({ text, at, timed, sub, unsure }) => [text, at && day(at, timed ?? true), sub && `(${sub})`, unsure && '(แอปเดาคู่ให้ ผู้ใช้ยังไม่ยืนยัน)'].filter(Boolean).join(' ');
+
+async function clips() {
+  if (opt.kind && !CLIP_KINDS[opt.kind]) stop(`--kind ใช้ได้แค่ ${Object.keys(CLIP_KINDS).join(', ')}`);
+  const found = await api('/api/clips/list', {});
+  const flat = (text) => String(text).normalize('NFC').toLowerCase().replace(/[\s_-]+/g, ' ');
+  const wanted = (c) => (!opt.kind || c.kind === opt.kind) && (!target || flat([c.id, c.number, c.name, c.place, ...Object.values(c.files).filter(Boolean).map((f) => path.basename(f))].join(' ')).includes(flat(target)));
+  const groups = Object.entries(found.groups).map(([key, rows]) => [key, rows.filter(wanted)]);
+  const rows = groups.flatMap(([, some]) => some);
+  const exact = target ? rows.filter((c) => flat(c.name) === flat(target) || c.id === target || (c.number !== null && String(c.number) === target.replace(/^0+/, ''))) : [];
+  const one = exact.length === 1 ? exact[0] : rows.length === 1 && target ? rows[0] : null;
+  const detail = one && (await api('/api/clips/detail', { id: one.id }));
+  if (opt.json) return console.log(JSON.stringify(one ? { ...one, detail } : { ...found, groups: Object.fromEntries(groups) }));
+  console.log(found.offline ? `${found.offline} ข้อมูลนี้อ่านไว้เมื่อ ${day(found.readAt)}` : `อ่านจาก NAS เมื่อ ${day(found.readAt)}`);
+  if (found.sheet?.error) console.log(`สถานะโพสต์ของรีวิวสินค้า: ${found.sheet.error}`);
+  if (target && !rows.length) stop(`ไม่พบคลิปที่ชื่อมี "${target}"`, 1);
+  if (one) return printClip(one, detail);
+  for (const [key, some] of groups) {
+    if (!some.length) continue;
+    if (!opt.all && !target && ['posted', 'unknown', 'hidden'].includes(key)) {
+      console.log(`\n${CLIP_GROUPS[key]} ${some.length} คลิป (ใส่ --all เพื่อดู)`);
+      continue;
+    }
+    console.log(`\n${CLIP_GROUPS[key]} ${some.length} คลิป`);
+    for (const c of some) {
+      console.log(`- ${c.name} · ${CLIP_KINDS[c.kind]}${c.place && !['รีวิวสินค้า'].includes(c.place) ? ` · ${c.place}` : ''}`);
+      console.log(`  ${c.next.text}${c.next.version ? ` v${c.next.version}` : ''} · ตัดต่อ ${cellText(c.cells.edit)} · เสียง ${cellText(c.cells.voice)} · วิดีโอ ${cellText(c.cells.video)} · ชุดโพสต์ ${cellText(c.cells.kit)} · โพสต์ ${cellText(c.cells.post)}`);
+      const main = c.files.video ?? c.files.project ?? c.files.script;
+      if (main && ['you', 'chat'].includes(key)) console.log(`  ${main}`);
+    }
+  }
+}
+
+function printClip(c, { duration, songs = [], credits = [], ai, old, todo = [], notes = [] }) {
+  console.log(`\n${c.name} · ${CLIP_KINDS[c.kind]} · ${c.place}`);
+  console.log(`ต่อไป: ${c.next.text}${c.next.version ? ` v${c.next.version}` : ''} (${CLIP_GROUPS[c.group]})`);
+  console.log(`ตัดต่อ ${cellText(c.cells.edit)} · เสียงพากย์ ${cellText(c.cells.voice)} · วิดีโอ ${cellText(c.cells.video)}${duration ? ` ${clock(duration)} นาที` : ''} · ชุดโพสต์ ${cellText(c.cells.kit)}`);
+  console.log(c.reviewed ? 'ผู้ใช้ตรวจแล้ว พร้อมโพสต์' : 'ผู้ใช้ยังไม่ได้กดว่าตรวจแล้ว');
+  for (const [key, name] of Object.entries(FILES)) if (c.files[key]) console.log(`${name}: ${c.files[key]}`);
+  if (!Object.values(c.files).some(Boolean)) console.log(`โฟลเดอร์: ${c.folders[0]}`);
+  for (const p of c.posts) console.log(`โพสต์: ${p.platform} ${p.date} ${p.time ?? ''} ${{ posted: 'ลงแล้ว', scheduled: 'ตั้งเวลาแล้ว', planned: 'ในแผน' }[p.status]}${p.sure ? '' : ' (แอปเดาคู่ให้)'} ${p.url ?? ''}`.trimEnd());
+  for (const s of songs) console.log(`เพลง: ${[s.name, s.ai && `AI (${s.ai})`, s.sung && 'มีเสียงร้อง', !s.known && 'ยังไม่รู้ที่มา'].filter(Boolean).join(' · ')}`);
+  for (const k of credits) if (k.missing.length) console.log(`แคปชันที่ยังไม่มีเครดิต "${k.text}": ${k.missing.join(', ')}`);
+  if (ai) console.log(`ป้าย AI: ${{ must: 'ต้องติด', look: 'ดูเองว่ามีภาพหรือเสียงจาก AI ที่ดูเหมือนจริงหรือไม่', none: 'ไม่มีเพลงจาก AI' }[ai]}`);
+  if (old) console.log(`รุ่นเก่า ${old} รุ่น อยู่ใน _Old_Versions`);
+  for (const n of [...c.notes, ...notes]) console.log(`หมายเหตุ: ${n}`);
+  if (todo.length && c.files.video) console.log(`ก่อนกดโพสต์\n${todo.map((t) => `- ${t}`).join('\n')}`);
+  if (c.next.prompt) console.log(`\nคำสั่งของขั้นต่อไป\n${c.next.prompt}`);
+}
+
 // ---------- ชุดโพสต์ ----------
 
 const KINDS = { affiliate: 'คลิปรีวิวสินค้า', short: 'คลิปสั้น', long: 'คลิปยาว' };
@@ -750,7 +811,7 @@ async function post() {
   for (const { file: sheet, labels } of await sheets(pictures, { side: 440, tall: 1340 })) console.log(`${labels.join(' · ')}\n  ${sheet}`);
 }
 
-const commands = { find, trip, look, words, new: newClip, draft, voice, titles, show, check, post, old };
+const commands = { clips, find, trip, look, words, new: newClip, draft, voice, titles, show, check, post, old };
 if (opt.help || !commands[command]) stop(HELP, opt.help ? 0 : 2);
 // บอกแอปเป็นระยะว่าแชตกำลังใช้งานอยู่ งานเบื้องหลังจะได้ไม่แย่งอ่าน NAS · แอปไม่ได้เปิดก็ไม่เป็นไร
 const here = () => void fetch(`${APP}/api/shots/chat`, { method: 'POST', signal: AbortSignal.timeout(2000) }).catch(() => {});

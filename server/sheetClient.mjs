@@ -107,6 +107,16 @@ export async function markEdited(no) {
   return data;
 }
 
+/** สถานะโพสต์ของทุกสินค้า (ช่องที่ติ๊กในชีต) → { products: { เลข: { status, posted, filled } } } · ต้องใช้สคริปต์รุ่น 3 */
+export async function getTicks() {
+  const old = new Error('สคริปต์ในชีตเป็นรุ่นที่ยังไม่ส่งสถานะโพสต์ วางโค้ดใหม่ได้ที่ AI Local › ปิดงาน › ตั้งค่า');
+  const data = await callSheet({ action: 'list' }).catch((err) => {
+    throw /ไม่พบสินค้าลำดับ/.test(err.message) ? old : err; // รุ่น 2 ไม่รู้จักคำสั่งนี้ จึงไปหาสินค้าที่ไม่มีเลข
+  });
+  if (!(data.version >= 3) || !Array.isArray(data.products)) throw old;
+  return { products: Object.fromEntries(data.products.map(({ no, ...rest }) => [Number(no), rest])) };
+}
+
 export const CATEGORY_MAP = {
   'แก็ดเจ็ต / ไอที': 'it',
   'แต่งรถ / ยานยนต์': 'car',

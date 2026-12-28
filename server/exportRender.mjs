@@ -18,6 +18,7 @@ const execFileAsync = promisify(execFile);
 export const CACHE_DIR = path.join(process.cwd(), '.cache');
 export const TEMP_TEXT_DIR = path.join(CACHE_DIR, 'text');
 export const PARTS_DIR = path.join(CACHE_DIR, 'exports_tmp'); // ชิ้นส่วนของ Export ที่แบ่งทำ งานละโฟลเดอร์
+export const CHECKS_DIR = path.join(CACHE_DIR, 'video_checks'); // ผลตรวจวิดีโอที่ Export แล้ว (checkLog.mjs)
 const PHOTO_DIR = path.join(CACHE_DIR, 'photos'); // รูปที่แปลงสีเป็น sRGB แล้ว
 for (const d of [TEMP_TEXT_DIR, PARTS_DIR, PHOTO_DIR]) fs.mkdirSync(d, { recursive: true });
 

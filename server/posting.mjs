@@ -482,6 +482,23 @@ export function createPosting({ importMedia, titles, music, library, getProduct,
 
     updatePostDesk,
 
+    /** สรุปสำหรับหน้างานคลิป: เพลง เครดิตที่แคปชันยังไม่มี และเรื่องป้าย AI · อ่านอย่างเดียว */
+    async glance(file) {
+      const { clip, songs, sheet, written, credits, todo } = await study(file);
+      const captions = { ...written, ...sheet.captions };
+      const lacking = (credit) => Object.keys(CHANNELS).filter((p) => captions[p] && !hasCredit(captions[p], credit)).map((p) => CHANNELS[p]);
+      return {
+        duration: clip.duration, songs, todo,
+        credits: credits.map((text) => ({ text, missing: lacking(text) })),
+        // must = ต้องติดป้าย · look = แอปบอกไม่ได้ ผู้ใช้ต้องดูเอง · none = ไม่มีเพลงจาก AI
+        ai: songs.some((s) => s.ai && s.sung) ? 'must' : !clip.project || songs.some((s) => s.ai || s.sung) ? 'look' : 'none',
+        notes: sheet.error ? [sheet.error] : [],
+      };
+    },
+
+    /** บรรทัดเครดิตที่แคปชันของงานนี้ต้องมี */
+    creditsOf: async (project) => [...new Set((await songsOf(project)).map((s) => s.credit).filter(Boolean))],
+
     /** สำหรับ "ปิดงาน": เพลงในโปรเจกต์ที่ยังไม่ได้เซฟ → { songs, credits, todo } */
     async songNotes(project, kind = 'affiliate') {
       const songs = await songsOf(project);
