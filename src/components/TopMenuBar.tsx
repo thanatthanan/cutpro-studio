@@ -307,10 +307,10 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
         <button
           className="btn-ghost btn"
           onClick={onNewProject}
-          title="เริ่มโปรเจกต์ใหม่ (ล้างไทม์ไลน์ปัจจุบัน)"
+          title="เริ่มคลิปใหม่ แอปหาเลขถัดไป ตั้งชื่อไฟล์ และสร้างโฟลเดอร์ให้"
         >
           <FilePlus size={14} />
-          New
+          คลิปใหม่
         </button>
 
         <button

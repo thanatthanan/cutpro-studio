@@ -5,6 +5,7 @@ import { formatTimecode } from '../utils/timecode';
 import { queueText, type ExportQueue } from '../utils/exportQueue';
 import { loudnessSummary } from '../utils/loudness';
 import { worstLevel, type VideoCheck } from '../utils/exportCheck';
+import { OldFiles } from './OldFiles';
 import { AfterExport, BeforeExport } from './ExportCheck';
 
 export interface ExportJobState {
@@ -367,6 +368,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 </button>
               </div>
               <AfterExport check={exportJob.check} onSeek={onSeek} />
+              {/* เก็บรุ่นเก่าได้เมื่อตรวจวิดีโอใหม่แล้วว่าใช้ได้ */}
+              {outputPath && exportJob.check?.facts && worst !== 'fix' && <OldFiles file={outputPath} openFile={projectPath} />}
             </div>
           )}
 

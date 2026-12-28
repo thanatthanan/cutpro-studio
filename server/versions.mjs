@@ -27,7 +27,7 @@ export function clipOf(filePath) {
 }
 
 /** ชื่อไฟล์ในโฟลเดอร์ · ยังไม่มีโฟลเดอร์ = [] · NAS สะดุด = แจ้งข้อผิดพลาด (อย่าเข้าใจว่ายังไม่เคยมีเลขนั้น) */
-function namesIn(dir) {
+export function namesIn(dir) {
   try {
     return fs.readdirSync(dir);
   } catch (err) {
@@ -37,11 +37,15 @@ function namesIn(dir) {
 }
 
 /** เลขเวอร์ชันของไฟล์ที่เป็นของคลิป base ไม่ว่าชนิดไหน: X_v3.mp4 และ X_v3_PREVIEW.mp4 = 3, X.cutpro.json = 1, ของคลิปอื่น = 0 */
-function versionOf(fileName, base) {
+export function versionOf(fileName, base) {
   const name = fileName.normalize('NFC');
   const rest = name.startsWith(base) && /^(?:_v(\d+)(?=[._]|$)|(?:\.cutpro)?\.\w+$)/.exec(name.slice(base.length));
   return rest ? Number(rest[1] ?? 1) : 0;
 }
+
+/** เลขมากสุดที่คลิป base เคยมีในโฟลเดอร์เหล่านี้ นับที่เก็บเข้า _Old_Versions ด้วย · 0 = ยังไม่เคยมี */
+export const highestVersion = (base, dirs) =>
+  Math.max(0, ...dirs.flatMap((dir) => [dir, path.join(dir, OLD_VERSIONS)]).flatMap((d) => namesIn(d).map((n) => versionOf(n, base))));
 
 /**
  * exportDir = โฟลเดอร์วิดีโอของงานนี้ นับเลขด้วย ชื่อวิดีโอของเวอร์ชันใหม่จะได้ไม่ชนของเก่า
@@ -51,8 +55,7 @@ export function planNextVersion(filePath, exportDir = null) {
   const { dir, base, version } = clipOf(filePath);
   if (!fs.existsSync(dir)) throw new Error(NO_FOLDER);
   const opened = version || 1; // ไฟล์แรกบางไฟล์ไม่มี _v1
-  const folders = [dir, path.join(dir, OLD_VERSIONS), ...(exportDir ? [exportDir, path.join(exportDir, OLD_VERSIONS)] : [])];
-  const number = Math.max(opened, ...folders.flatMap((d) => namesIn(d).map((n) => versionOf(n, base)))) + 1;
+  const number = Math.max(opened, highestVersion(base, exportDir ? [dir, exportDir] : [dir])) + 1;
   const here = path.resolve(filePath).normalize('NFC');
   const current = namesIn(dir)
     .map((n) => ({ file: path.join(dir, n), opened: path.join(dir, n).normalize('NFC') === here }))

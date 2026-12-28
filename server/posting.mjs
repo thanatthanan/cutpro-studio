@@ -9,6 +9,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { CHANNELS, hasCredit, LIMITS, NAMES, NEEDED, PARTS, readCaptions, reviewCaptions, splitYoutube, withChapters, withCredits, writeCaptions } from './captions.mjs';
 import { writeMissing } from './captionWriter.mjs';
+import { filesOf, isCaption, isCover, isDir, names, plainName, PROJECT, projectDirOf, VIDEO } from './clipFiles.mjs';
 import { coverProject } from './cover.mjs';
 import { filled, isFrom, isList, isText, isTexts, isYesNo, mistakes } from './draftKit.mjs';
 import { matchingExportDir } from './lastFolders.mjs';
@@ -21,25 +22,8 @@ import { isOldVersion, OLD_VERSIONS, splitVersion } from './versions.mjs';
 
 const execFileAsync = promisify(execFile);
 const REVIEWS = '02_Affiliate_Reviews';
-const VIDEO = /\.(mp4|mov|m4v)$/i;
-const PROJECT = /\.cutpro\.json$/i;
-const PICTURE = /\.(jpe?g|png)$/i;
-const isCover = (name) => PICTURE.test(name) && /cover|ปก/i.test(name);
-const isCaption = (name) => /\.md$/i.test(name) && /caption|metadata|แคปชัน/i.test(name);
 
 const md5 = (data) => crypto.createHash('md5').update(data).digest('hex');
-const names = (dir) => {
-  try {
-    return fs.readdirSync(dir);
-  } catch (err) {
-    if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return [];
-    throw err; // NAS สะดุด อย่าเข้าใจว่าไม่มีไฟล์
-  }
-};
-const isDir = (p) => fs.statSync(p, { throwIfNoEntry: false })?.isDirectory() ?? false;
-const plainName = (file) => path.basename(file).normalize('NFC').replace(/\.(cutpro\.json|json|mp4|mov|m4v)$/i, '');
-/** เลขเวอร์ชันของไฟล์ปกหรือแคปชัน ไม่มีเลข = 1 */
-const versionIn = (name) => Number(/_v(\d+)(?=[._]|$)/.exec(name)?.[1] ?? 1);
 
 // ---------- แผนที่แชตหรือหน้าต่างส่งมา ----------
 
@@ -178,17 +162,6 @@ export function createPosting({ importMedia, titles, music, library, getProduct,
     }
     return out;
   }
-  /** 04_Exports/01_Travel_Vlog/ทริป → 02_Projects/01_Travel_Vlog/2026/ทริป (ฝั่งโปรเจกต์มีชั้นปีเพิ่ม) */
-  function projectDirOf(video) {
-    const rel = path.relative(exportsDir, path.dirname(video));
-    if (!rel || rel.startsWith('..')) return null;
-    let at = projectsDir;
-    for (const part of rel.split(path.sep)) {
-      const next = [path.join(at, part), ...names(at).filter((n) => /^\d{4}$/.test(n)).map((y) => path.join(at, y, part))].find(isDir);
-      if (next) at = next;
-    }
-    return at === projectsDir ? null : at;
-  }
   /** ไฟล์ของคลิป base ที่ตรงเวอร์ชันที่สุด: เวอร์ชันเดียวกันก่อน แล้วค่อยตัวใหม่สุดที่ไม่ได้เก็บเป็นรุ่นเก่า */
   function nearest(dir, base, version, ending) {
     if (!dir) return null;
@@ -203,7 +176,7 @@ export function createPosting({ importMedia, titles, music, library, getProduct,
     const [base, version] = splitVersion(plainName(file));
     const notes = [];
     const fromVideo = VIDEO.test(file);
-    const other = fromVideo ? nearest(projectDirOf(file), base, version, PROJECT) : nearest(matchingExportDir(file, projectsDir, exportsDir), base, version, VIDEO);
+    const other = fromVideo ? nearest(projectDirOf(file, projectsDir, exportsDir), base, version, PROJECT) : nearest(matchingExportDir(file, projectsDir, exportsDir), base, version, VIDEO);
     const same = other?.version === version;
     const video = fromVideo ? file : same ? other.file : null;
     const projectFile = fromVideo ? other?.file ?? null : file;
@@ -227,22 +200,6 @@ export function createPosting({ importMedia, titles, music, library, getProduct,
       width, height, duration: asset?.duration ?? to - from, offset: part ? from : 0,
       saveDir, dirs: kind === 'affiliate' && projectDir && projectDir !== saveDir ? [projectDir, saveDir] : [saveDir],
     };
-  }
-
-  /** ไฟล์ปกหรือแคปชันในโฟลเดอร์ที่เป็นของคลิปนี้ ใหม่สุดก่อน · โฟลเดอร์ทริปมีหลายคลิป ไฟล์เป็นของคลิปที่ต้นชื่อเหมือนกันมากที่สุด */
-  function filesOf(clip, dir, fits) {
-    const words = (name) => plainName(name).replace(/\.\w+$/, '').toLowerCase().split('_');
-    const shared = (a, b) => a.findIndex((w, i) => w !== b[i]) >>> 0;
-    const own = words(clip.base);
-    const here = names(dir);
-    const others = here.filter((n) => VIDEO.test(n)).map((n) => splitVersion(plainName(n))[0]).filter((b) => b !== clip.base).map((b) => words(b));
-    const mine = (name) => {
-      if (clip.kind === 'affiliate' || !others.length) return true;
-      const w = words(name);
-      const score = Math.min(w.length, shared(w, own));
-      return score > 0 && others.every((o) => Math.min(w.length, shared(w, o)) < score);
-    };
-    return here.filter((n) => fits(n) && mine(n)).map((name) => ({ file: path.join(dir, name), name, version: versionIn(name) })).sort((a, b) => b.version - a.version);
   }
 
   // ---------- เพลง AI และสิ่งที่ต้องทำก่อนกดโพสต์ ----------

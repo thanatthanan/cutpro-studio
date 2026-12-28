@@ -19,6 +19,7 @@ import { SubtitlesModal } from './components/SubtitlesModal';
 import { AutoDraftModal } from './components/AutoDraftModal';
 import { FinishJobModal } from './components/FinishJobModal';
 import { PostKitModal } from './components/PostKitModal';
+import { NewClipModal, type NewClip } from './components/NewClipModal';
 import { AiLocalMenu } from './components/AiLocalMenu';
 import { PolishModal } from './components/PolishModal';
 import { ColorMatchModal } from './components/ColorMatchModal';
@@ -87,6 +88,7 @@ export default function App() {
   const [showFinishJob, setShowFinishJob] = useState(false);
   /** คลิปที่กำลังเตรียมชุดโพสต์ · null ใน file = งานที่ยังไม่เคยเซฟ */
   const [postKit, setPostKit] = useState<{ file: string | null } | null>(null);
+  const [showNewClip, setShowNewClip] = useState(false);
   const [showPolish, setShowPolish] = useState(false);
   const [showSilenceCut, setShowSilenceCut] = useState(false);
   const [showAutoDuck, setShowAutoDuck] = useState(false);
@@ -1139,17 +1141,21 @@ export default function App() {
     });
   };
 
-  // Start a fresh empty project (clears timeline + autosave after confirmation)
-  const handleNewProject = () => {
-    if (
-      store.clips.length > 0 &&
-      !window.confirm('ต้องการเริ่มโปรเจกต์ใหม่ใช่ไหม? (ไทม์ไลน์ปัจจุบันจะถูกล้าง — แนะนำให้กด Save ก่อนหากยังไม่ได้บันทึก)')
-    ) {
-      return;
-    }
+  // ไทม์ไลน์เปล่าที่ยังไม่มีไฟล์ (หน้าต่างคลิปใหม่เตือนเรื่องไทม์ไลน์ที่เปิดอยู่แล้ว)
+  const handleBlankProject = () => {
+    setShowNewClip(false);
     store.resetProject();
     switchProject(null, null);
     setLeftTab('project');
+  };
+
+  /** kept = ไทม์ไลน์ที่เปิดอยู่กลายเป็นคลิปใหม่ ย้อนกลับ (⌘Z) ได้ต่อ */
+  const handleNewClip = (clip: NewClip, kept: boolean) => {
+    setShowNewClip(false);
+    switchProject(clip.file, clip.savedVersion);
+    store.loadProjectJson(clip.data, kept);
+    setLeftTab('project');
+    store.showToast(`สร้าง ${clip.name} แล้ว กด Save ได้เลย`, 5000);
   };
 
   /** เปิดไฟล์ไม่ได้: ถ้ามีสำเนาในเครื่อง ให้เลือกเปิดสำเนาแทน */
@@ -1553,7 +1559,10 @@ export default function App() {
         onOpenProjectDisk={handleOpenProjectDisk}
         unsavedCount={unsavedWork.length}
         onOpenRecover={() => setRecoverView({ tab: unsavedWork.length ? 'unsaved' : 'copies' })}
-        onNewProject={handleNewProject}
+        onNewProject={() => {
+          store.setIsPlaying(false);
+          setShowNewClip(true);
+        }}
         onLoadProject={replaceTimeline}
         importing={importing}
         importPercent={importProgress ? importProgress.percent : null}
@@ -2106,7 +2115,17 @@ export default function App() {
         />
       )}
 
-      {postKit && <PostKitModal file={postKit.file} onClose={() => setPostKit(null)} />}
+      {postKit && <PostKitModal file={postKit.file} projectPath={currentProjectPath} onClose={() => setPostKit(null)} />}
+
+      {showNewClip && (
+        <NewClipModal
+          hasClips={store.clips.length > 0}
+          getOpen={store.clips.length > 0 && !currentProjectPath ? () => ({ data: store.exportProjectJson(), autosaveId: getAutosaveId() }) : null}
+          onMade={handleNewClip}
+          onBlank={handleBlankProject}
+          onClose={() => setShowNewClip(false)}
+        />
+      )}
 
       {showAutoDraft && (
         <AutoDraftModal

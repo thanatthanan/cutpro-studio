@@ -9,14 +9,14 @@ import { splitVersion } from './versions.mjs';
 
 const EXT = '.cutpro.json';
 // ในโฟลเดอร์ทริป: <ทริป>/01_Long_16x9 กับ <ทริป>/02_Shorts_9x16/<หมวด> · แบบเดิมมีแค่ <ทริป>/Shorts ไม่แยกหมวด
-const LONG = '01_Long_16x9';
-const SHORTS = '02_Shorts_9x16';
+export const LONG = '01_Long_16x9';
+export const SHORTS = '02_Shorts_9x16';
 const OLD_SHORTS = 'Shorts';
-const isShorts = (dir) => [SHORTS, OLD_SHORTS].includes(path.basename(dir));
+export const isShorts = (dir) => [SHORTS, OLD_SHORTS].includes(path.basename(dir));
 const NEIGHBOURS = 10; // Shorts ล่าสุดกี่เลขของทริปอื่น ที่เอามาดูว่าใช้เพลงไหนไปแล้ว
 
 /** ไฟล์และโฟลเดอร์ที่มองเห็น · ยังไม่มีโฟลเดอร์ = [] · NAS สะดุด = แจ้งข้อผิดพลาด (อย่าเข้าใจว่ายังไม่เคยทำ) */
-async function entries(dir) {
+export async function entries(dir) {
   try {
     return (await fs.promises.readdir(dir, { withFileTypes: true })).filter((e) => !/^[.#@]/.test(e.name));
   } catch (err) {
@@ -25,11 +25,11 @@ async function entries(dir) {
   }
 }
 const orNone = (list) => list.catch(() => []);
-const isOld = (name) => name.startsWith('_'); // _Old_Versions, _Backup…
+export const isOld = (name) => name.startsWith('_'); // _Old_Versions, _Backup…
 const foldersIn = async (dir) => (await orNone(entries(dir))).filter((e) => e.isDirectory() && !isOld(e.name)).map((e) => e.name);
 
 /** ไฟล์ทั้งหมดในโฟลเดอร์ Shorts → [{ name, file: ที่อยู่เต็ม, category: '' = ไม่แยกหมวด, old: อยู่ใน _Old_Versions }] */
-async function filesIn(root) {
+export async function filesIn(root) {
   const walk = async (dir, category, old) => {
     const found = await Promise.all(
       (await entries(dir)).map((e) => {
@@ -45,10 +45,13 @@ async function filesIn(root) {
   return walk(root, '', false);
 }
 
-const shortNumber = (name) => Number(/^Short[_ -]*(\d+)/i.exec(name)?.[1] ?? 0);
+export const shortNumber = (name) => Number(/^Short[_ -]*(\d+)/i.exec(name)?.[1] ?? 0);
 
-/** projectsRoot = โฟลเดอร์โปรเจกต์บน NAS (<กลุ่ม>/<ปี>/<ทริป>) · projectsDir = ที่เก็บงานที่ยังไม่เคยเซฟ */
-export function createShorts({ assetsDir, projectsRoot, projectsDir, probeMedia }) {
+/**
+ * projectsRoot = โฟลเดอร์โปรเจกต์บน NAS (<กลุ่ม>/<ปี>/<ทริป>) · projectsDir = ที่เก็บงานที่ยังไม่เคยเซฟ
+ * lastUsed(โฟลเดอร์ Shorts) = เลข Short มากสุดที่นับจากวิดีโอที่ Export และเลขที่ให้คลิปใหม่ไปแล้ว (newClip.mjs)
+ */
+export function createShorts({ assetsDir, projectsRoot, projectsDir, probeMedia, lastUsed = () => 0 }) {
   const musicDir = path.join(assetsDir, 'Music & SFX');
   const songs = new Map(); // path → { asset, lufs }
 
@@ -129,7 +132,7 @@ export function createShorts({ assetsDir, projectsRoot, projectsDir, probeMedia 
       const mine = await filesIn(dir);
       const trips = await otherTrips(dir);
       const others = (await Promise.all(trips.map((d) => orNone(filesIn(d))))).flat();
-      const lastNumber = Math.max(0, ...[...mine, ...others].map((f) => shortNumber(f.name)));
+      const lastNumber = Math.max(await lastUsed(dir), ...[...mine, ...others].map((f) => shortNumber(f.name)));
       const current = (f) => !f.old && f.name.endsWith(EXT);
       const shorts = [
         ...readShorts(mine.filter(current), true),

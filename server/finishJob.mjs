@@ -1,5 +1,5 @@
 // ============================================================
-// ปิดงาน (กดครั้งเดียว): โฟลเดอร์ NAS → บันทึกโปรเจกต์ → Post_Caption.md → Export → อัปเดต Sheet → PostDesk
+// ปิดงาน (กดครั้งเดียว): โฟลเดอร์ NAS → บันทึกโปรเจกต์ → Post_Caption.md → Export → เก็บรุ่นเก่า → อัปเดต Sheet → PostDesk
 // ============================================================
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -26,19 +26,21 @@ export function safeFolderName(name) {
     .replace(/_+$/g, '');
 }
 
+/** โฟลเดอร์ของสินค้าเลข nnn · null = ยังไม่มี */
+export function productDir(root, nnn) {
+  const existing = fs.existsSync(root) && fs.readdirSync(root, { withFileTypes: true }).find((e) => e.isDirectory() && e.name.normalize('NFC').startsWith(`${nnn}_`));
+  return existing ? path.join(root, existing.name) : null;
+}
 function findOrCreateDir(root, nnn, fallbackBase) {
-  fs.mkdirSync(root, { recursive: true });
-  const existing = fs
-    .readdirSync(root, { withFileTypes: true })
-    .find((e) => e.isDirectory() && e.name.normalize('NFC').startsWith(`${nnn}_`));
-  if (existing) return path.join(root, existing.name);
+  const existing = productDir(root, nnn);
+  if (existing) return existing;
   const dir = path.join(root, fallbackBase);
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 }
 
 /** เลขมากสุดที่เคยมี + 1 นับรุ่นที่ย้ายเข้า _Old_Versions ด้วย */
-function nextVersion(dirs) {
+export function nextVersion(dirs) {
   let max = 0;
   for (const d of dirs.flatMap((dir) => [dir, path.join(dir, OLD_VERSIONS)])) {
     let files = [];
@@ -56,7 +58,7 @@ function nextVersion(dirs) {
  *   spot = โฟลเดอร์กับเลขเวอร์ชันที่จองไว้ · ready = เซฟโปรเจกต์และแคปชันแล้ว · exportId = สั่ง Export แล้ว
  */
 async function runFinishJob(opts, deps, report, past, keep) {
-  const { nasRoot, sheetConfigured, markEdited, startExport, exportState, updatePostDesk } = deps;
+  const { nasRoot, sheetConfigured, markEdited, startExport, exportState, moveOld, updatePostDesk } = deps;
   const { productNo, project, exportSettings = {}, steps = { project: true, captions: true, export: true, sheet: true, postdesk: true } } = opts;
 
   if (!productNo || !/^\d+$/.test(String(productNo).trim())) throw new Error('ใส่เลขลำดับสินค้า (คอลัมน์ A ในชีต)');
@@ -122,7 +124,23 @@ async function runFinishJob(opts, deps, report, past, keep) {
     files.push(exportPath);
   }
 
-  // 6) อัปเดต Sheet
+  // 6) เก็บรุ่นเก่า เมื่อวิดีโอใหม่ใช้ได้แล้วเท่านั้น
+  let moved = [];
+  if (steps.tidy && exportPath) {
+    if (check?.problems?.some((p) => p.level === 'fix')) notes.push('ยังไม่เก็บรุ่นเก่า เพราะวิดีโอใหม่มีเรื่องควรแก้');
+    else {
+      report(93, 'เก็บรุ่นเก่าเข้า _Old_Versions...');
+      try {
+        const old = await moveOld(exportPath, { openFile: opts.openFile });
+        moved = old.moved.map((m) => m.name);
+        notes.push(...old.left.map((l) => `${l.name} ยังอยู่ที่เดิม: ${l.why}`));
+      } catch (err) {
+        notes.push(`เก็บรุ่นเก่าไม่สำเร็จ: ${err.message}`);
+      }
+    }
+  }
+
+  // 7) อัปเดต Sheet
   let sheetUpdated = false;
   if (steps.sheet && sheetConfigured()) {
     report(94, 'อัปเดตสถานะใน Google Sheet...');
@@ -134,7 +152,7 @@ async function runFinishJob(opts, deps, report, past, keep) {
     }
   }
 
-  // 7) PostDesk
+  // 8) PostDesk
   let postdesk = false;
   if (steps.postdesk) {
     report(97, 'อัปเดต PostDesk...');
@@ -143,7 +161,7 @@ async function runFinishJob(opts, deps, report, past, keep) {
     notes.push(...desk.notes);
   }
 
-  return { projDir, exportDir, version, fileBase, files, exportPath, loudness, check, sheetUpdated, postdesk, notes };
+  return { projDir, exportDir, version, fileBase, files, exportPath, loudness, check, moved, sheetUpdated, postdesk, notes };
 }
 
 /** ขั้นที่ 1–4 → { notes, files } */
@@ -227,7 +245,7 @@ async function prepare(opts, steps, deps, report, past, keep) {
 
 /**
  * งาน "ปิดงาน" ทั้งหมด · จดลงไฟล์ทุกขั้น เมื่อแอปเริ่มใหม่กลางทางจึงทำต่อจากขั้นที่ค้างได้ Export เองทำต่ออยู่แล้ว (exports.mjs)
- * deps = { dir, nasRoot, nasProjectsDir, nasExportsDir, startExport, exportState, getProduct, markEdited, sheetConfigured, songNotes, updatePostDesk, onProjectSaved }
+ * deps = { dir, nasRoot, nasProjectsDir, nasExportsDir, startExport, exportState, getProduct, markEdited, sheetConfigured, songNotes, moveOld, updatePostDesk, onProjectSaved }
  */
 export function createFinishJobs({ dir, ...deps }) {
   fs.mkdirSync(dir, { recursive: true });

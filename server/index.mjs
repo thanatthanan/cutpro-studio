@@ -28,6 +28,8 @@ import { checkVideo } from './exportCheck.mjs';
 import { denoiseFilters, hashId, pictureSize, titles } from './exportRender.mjs';
 import { drawStills, whenGone } from './stills.mjs';
 import { createExports, freePath } from './exports.mjs';
+import { createNewClips } from './newClip.mjs';
+import { createOldFiles } from './oldFiles.mjs';
 import { createMusic } from './music.mjs';
 import { clipOf, isOldVersion, NO_FOLDER, OLD_VERSIONS, planNextVersion, saveNextVersion } from './versions.mjs';
 import { createCopies } from './copies.mjs';
@@ -1360,7 +1362,21 @@ app.delete('/api/word-fixes', (req, res) => {
 // ============================================================
 // Shorts จากคลิปยาว (ดู shorts.mjs)
 // ============================================================
-const shorts = createShorts({ assetsDir: NAS_ASSETS_DIR, projectsRoot: NAS_PROJECTS_DIR, projectsDir: DEFAULT_PROJECTS_DIR, probeMedia });
+const newClips = createNewClips({
+  projectsDir: NAS_PROJECTS_DIR,
+  exportsDir: NAS_EXPORTS_DIR,
+  rawDir: NAS_RAW_DIR,
+  getProduct,
+  sheetConfigured: () => sheetStatus().configured,
+  file: path.join(CACHE_DIR, 'new_clips.json'),
+});
+const shorts = createShorts({
+  assetsDir: NAS_ASSETS_DIR,
+  projectsRoot: NAS_PROJECTS_DIR,
+  projectsDir: DEFAULT_PROJECTS_DIR,
+  probeMedia,
+  lastUsed: (dir) => (dir.startsWith(`${NAS_PROJECTS_DIR}/01_Travel_Vlog/`) ? newClips.lastShort().catch(() => 0) : 0), // ฝั่ง Export อ่านไม่ได้ ยังทำ Shorts ได้
+});
 
 for (const action of ['context', 'song', 'headlines', 'create']) {
   app.post(`/api/shorts/${action}`, async (req, res) => {
@@ -1368,6 +1384,40 @@ for (const action of ['context', 'song', 'headlines', 'create']) {
       res.json(await shorts[action](req.body || {}));
     } catch (err) {
       res.status(500).json({ error: err.message });
+    }
+  });
+}
+
+// ============================================================
+// เริ่มคลิปใหม่ (newClip.mjs) และเก็บรุ่นเก่าเข้า _Old_Versions (oldFiles.mjs)
+// ============================================================
+const oldFiles = createOldFiles({ projectsDir: NAS_PROJECTS_DIR, exportsDir: NAS_EXPORTS_DIR, keepOut: [NAS_ASSETS_DIR, NAS_RAW_DIR] });
+
+const clipRoutes = {
+  'new-clip/options': () => newClips.options(),
+  'new-clip/plan': (asked) => newClips.plan(asked),
+  'new-clip/make': async ({ autosaveId = null, ...asked }) => {
+    const { text, ...clip } = await newClips.make(asked);
+    if (!text) return clip;
+    if (asked.data) autosave.markSaved(clip.file, asked.data, autosaveId); // งานที่ค้างอยู่ในแท็บกลายเป็นไฟล์แล้ว
+    autosave.markSaved(clip.file, clip.data);
+    copies.keep(clip.file, text);
+    return { ...clip, savedVersion: hashId(text) };
+  },
+  'old-files/find': ({ file, openFile }) => oldFiles.find(file, { openFile }),
+  'old-files/move': async ({ file, only, openFile }) => {
+    const out = await oldFiles.move(file, { only, openFile });
+    // หน้า PostDesk ลิงก์ไปที่ไฟล์ในโฟลเดอร์ Export ของสินค้า
+    const desk = out.product && out.moved.some((m) => m.place === 'Export') ? await posting.updatePostDesk(out.product) : null;
+    return { ...out, postdesk: desk };
+  },
+};
+for (const [name, run] of Object.entries(clipRoutes)) {
+  app.post(`/api/${name}`, async (req, res) => {
+    try {
+      res.json(await run(req.body || {}));
+    } catch (err) {
+      res.status(400).json({ error: err.message });
     }
   });
 }
@@ -1621,6 +1671,7 @@ const finishJobs = createFinishJobs({
   markEdited,
   sheetConfigured: () => sheetStatus().configured,
   songNotes: posting.songNotes,
+  moveOld: oldFiles.move,
   updatePostDesk: posting.updatePostDesk,
   onProjectSaved: (filePath, text, project, autosaveId) => {
     autosave.markSaved(filePath, project, autosaveId);

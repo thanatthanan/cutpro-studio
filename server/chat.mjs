@@ -1,6 +1,7 @@
 // ============================================================
 // คำสั่ง ./cutpro สำหรับแชตที่ช่วยตัดคลิป: ถามแอปที่เปิดอยู่ แล้วพิมพ์คำตอบสั้น ๆ พร้อมแผ่นภาพให้ดู
-// วิธีใช้อยู่ใน CLAUDE.md · อ่านอย่างเดียว ยกเว้น draft, voice และ post ที่สร้างไฟล์ใหม่ (ไม่ทับไฟล์ที่มีคนแก้)
+// วิธีใช้อยู่ใน CLAUDE.md · อ่านอย่างเดียว ยกเว้น new ที่สร้างโฟลเดอร์, draft, voice และ post ที่สร้างไฟล์ใหม่ (ไม่ทับไฟล์ที่มีคนแก้)
+// และ old --move ที่ย้ายรุ่นเก่าเข้า _Old_Versions
 // ============================================================
 import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -27,6 +28,12 @@ const HELP = `วิธีใช้ (แอปต้องเปิดอยู�
   cutpro look "<วิดีโอ>" [เริ่ม] [จบ]   ดูภาพจริงในช่วงนั้น พร้อมเวลากำกับทุกภาพ    --count 12
   cutpro words "<วิดีโอ เสียง หรือโปรเจกต์>" [เริ่ม] [จบ]   อ่านบทพูดพร้อมเวลา    --each เวลาของทุกคำ
   cutpro words "<ชื่อทริปหรือวันที่>"   อ่านทุกคำพูดในทริปเรียงตามเวลาจริง
+  cutpro new short "<ชื่ออังกฤษ>" --trip "<ทริปหรือวันที่>" --category "<หมวด>"   เริ่มคลิปใหม่: หาเลขถัดไป สร้างโฟลเดอร์งานกับ Export แล้วตอบที่อยู่ไฟล์
+  cutpro new long "<ชื่ออังกฤษ>" --trip "<ทริปหรือวันที่>"    --trip-name "<ชื่ออังกฤษ>" เมื่อทริปนั้นยังไม่มีโฟลเดอร์งาน
+  cutpro new review <เลขสินค้า> ["<ชื่อไทยสั้น>"]    cutpro new animation "<ชื่อไทย>" --category "<หมวด>"    --wide = 16:9
+      --report บอกชื่อและที่อยู่อย่างเดียว ไม่สร้างโฟลเดอร์และไม่จองเลข
+  cutpro old "<วิดีโอหรือโปรเจกต์>"   ดูว่าคลิปนี้มีไฟล์รุ่นเก่าอะไรที่ยังไม่ได้เก็บ    --move ย้ายเข้า _Old_Versions
+      --also "<ชื่อไฟล์>"  ย้ายไฟล์ที่แอปรอให้ผู้ใช้ยืนยันด้วย (ใส่ซ้ำได้)
   cutpro draft "<แผน.json>"   ร่างคลิปจากแผนที่เขียนไว้ แล้วตรวจและทำแผ่นภาพให้เลย (รูปแบบของแผนอยู่ใน CLAUDE.md)
       แผนที่มี shots = คลิปสั้น 9:16    แผนที่มี chapters = คลิปยาว 16:9
   cutpro voice "<เสียงที่อัด>" "<โปรเจกต์.cutpro.json>" ["<บทพากย์>"]   วางเสียงพากย์ให้ตรงบทและภาพ บันทึกเป็นเวอร์ชันถัดไป
@@ -60,6 +67,11 @@ const readArgs = () => {
         each: { type: 'boolean' },
         'no-subs': { type: 'boolean' },
         report: { type: 'boolean' },
+        trip: { type: 'string' },
+        'trip-name': { type: 'string' },
+        category: { type: 'string' },
+        move: { type: 'boolean' },
+        also: { type: 'string', multiple: true, default: [] },
         json: { type: 'boolean' },
         out: { type: 'string', default: path.join(os.tmpdir(), 'cutpro-sheets') },
         help: { type: 'boolean', short: 'h' },
@@ -404,6 +416,11 @@ async function check(file = target) {
     if (!problems.length) console.log('ไม่พบปัญหา');
     if (credits.length) console.log(`\nเพลงในคลิปนี้ต้องใส่เครดิตในแคปชัน\n${credits.join('\n')}`);
     if (chapters.length) console.log(`\nบทสำหรับคำบรรยายใน YouTube\n${chapters.join('\n')}`);
+    if (ok && !isProject) {
+      // ดูรุ่นเก่าไม่ได้ ไม่ทำให้ผลตรวจหาย (api() จะหยุดคำสั่ง)
+      const old = await fetch(`${APP}/api/old-files/find`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ file: path.resolve(file) }) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      if (old?.items.length) console.log(`\nคลิปนี้มีรุ่นเก่าที่ยังไม่ได้เก็บ ${old.items.length} ไฟล์ ดูด้วย cutpro old "${path.resolve(file)}"`);
+    }
     if (ok && isProject) console.log(`\nเปิดดู: http://localhost:5173/?project=${encodeURIComponent(path.resolve(file))}`);
   }
   process.exitCode = ok ? 0 : 1;
@@ -649,6 +666,35 @@ async function voice() {
   await check(saved.filePath);
 }
 
+// ---------- เริ่มคลิปใหม่ และเก็บรุ่นเก่า ----------
+
+async function newClip() {
+  if (!target) stop(HELP);
+  const asked = target === 'review' ? { product: range[0], name: range[1] } : { name: range[0], trip: opt.trip, tripName: opt['trip-name'], category: opt.category, group: opt.category };
+  const clip = await api(`/api/new-clip/${opt.report ? 'plan' : 'make'}`, { kind: target, wide: opt.wide, ...asked });
+  if (opt.json) return console.log(JSON.stringify(clip));
+  console.log(`${clip.name} · ${clip.width}×${clip.height}`);
+  console.log(`ไฟล์โปรเจกต์ (ใส่ใน save): ${clip.file}\nโฟลเดอร์ Export: ${clip.exportFolder}`);
+  if (clip.newFolders.length) console.log(`${opt.report ? 'โฟลเดอร์ที่จะสร้าง' : 'สร้างโฟลเดอร์แล้ว'}\n${clip.newFolders.map((d) => `- ${d}`).join('\n')}`);
+  for (const n of clip.notes) console.log(`หมายเหตุ: ${n}`);
+  if (!opt.report) console.log('เลขนี้กันไว้ให้หนึ่งวัน ยังไม่ได้สร้างไฟล์โปรเจกต์');
+}
+
+async function old() {
+  mustExist(target);
+  const file = path.resolve(target);
+  const { clip, items } = await api('/api/old-files/find', { file });
+  const sure = opt.also.map((name) => items.find((i) => i.name === path.basename(name).normalize('NFC')) ?? stop(`ไม่มี ${name} ในรายการรุ่นเก่าของคลิปนี้`)).map((i) => i.file);
+  const out = opt.move ? await api('/api/old-files/move', { file, only: [...items.filter((i) => !i.why).map((i) => i.file), ...sure] }) : null;
+  if (opt.json) return console.log(JSON.stringify(out ?? { clip, items }));
+  if (!items.length) return console.log(`${clip} ไม่มีรุ่นเก่าที่ต้องเก็บ`);
+  const print = (title, some, show) => some.length && console.log(`${title}\n${some.map((i) => `- ${show(i)}`).join('\n')}`);
+  const line = (i) => `${i.name} (${i.label}ฝั่ง${i.place === 'Export' ? ' Export' : i.place} · ตัวใหม่คือ ${i.newest})`;
+  print(out ? 'ย้ายเข้า _Old_Versions แล้ว' : 'ย้ายได้เลย (ใส่ --move)', out ? out.moved : items.filter((i) => !i.why), line);
+  print(out ? 'ยังอยู่ที่เดิม' : 'ถามผู้ใช้ก่อน', out ? out.left : items.filter((i) => i.why), (i) => `${line(i)}: ${i.why}`);
+  if (out?.postdesk) console.log(out.postdesk.ok ? 'อัปเดต PostDesk แล้ว' : `ยังไม่ได้อัปเดต PostDesk ${out.postdesk.notes.join(' ')}`);
+}
+
 // ---------- ชุดโพสต์ ----------
 
 const KINDS = { affiliate: 'คลิปรีวิวสินค้า', short: 'คลิปสั้น', long: 'คลิปยาว' };
@@ -704,7 +750,7 @@ async function post() {
   for (const { file: sheet, labels } of await sheets(pictures, { side: 440, tall: 1340 })) console.log(`${labels.join(' · ')}\n  ${sheet}`);
 }
 
-const commands = { find, trip, look, words, draft, voice, titles, show, check, post };
+const commands = { find, trip, look, words, new: newClip, draft, voice, titles, show, check, post, old };
 if (opt.help || !commands[command]) stop(HELP, opt.help ? 0 : 2);
 // บอกแอปเป็นระยะว่าแชตกำลังใช้งานอยู่ งานเบื้องหลังจะได้ไม่แย่งอ่าน NAS · แอปไม่ได้เปิดก็ไม่เป็นไร
 const here = () => void fetch(`${APP}/api/shots/chat`, { method: 'POST', signal: AbortSignal.timeout(2000) }).catch(() => {});

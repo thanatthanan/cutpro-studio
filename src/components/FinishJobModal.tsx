@@ -34,6 +34,8 @@ interface FinishResult {
   exportPath: string | null;
   loudness: ExportLoudnessResult | null;
   check: VideoCheck | null;
+  /** รุ่นเก่าที่ย้ายเข้า _Old_Versions แล้ว · งานที่สั่งไว้ก่อนเวอร์ชัน 1.32 ไม่มีช่องนี้ */
+  moved?: string[];
   sheetUpdated: boolean;
   postdesk: boolean;
   notes: string[];
@@ -81,7 +83,7 @@ export const FinishJobModal: React.FC<FinishJobModalProps> = ({ getProject, proj
   const [product, setProduct] = useState<SheetProduct | null>(null);
   const [folderName, setFolderName] = useState(saved.folderName || '');
   const [bannedWords, setBannedWords] = useState(() => localStorage.getItem(BANNED_WORDS_KEY) || '');
-  const [steps, setSteps] = useState({ project: true, captions: true, export: true, sheet: true, postdesk: true });
+  const [steps, setSteps] = useState({ project: true, captions: true, export: true, tidy: true, sheet: true, postdesk: true });
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState(0);
   const [message, setMessage] = useState<string | null>(null);
@@ -166,6 +168,7 @@ export const FinishJobModal: React.FC<FinishJobModalProps> = ({ getProject, proj
           aspectTag,
           project: getProject(),
           autosaveId: getAutosaveId(),
+          openFile: projectPath,
           steps,
           bannedWords: bannedWords.split(',').map((w) => w.trim()).filter(Boolean),
         }),
@@ -205,6 +208,7 @@ export const FinishJobModal: React.FC<FinishJobModalProps> = ({ getProject, proj
     project: 'บันทึก .cutpro.json ใน 02_Projects',
     captions: 'สร้าง Post_Caption.md (Project + Export)',
     export: `Export ${aspectTag === '9x16' ? '1080×1920' : '1920×1080'} ลง 04_Exports (เสียง -14 LUFS)`,
+    tidy: 'เก็บรุ่นเก่าเข้า _Old_Versions เมื่อวิดีโอใหม่ใช้ได้',
     sheet: 'ตั้งสถานะใน Sheet เป็น "ตัดต่อแล้ว"',
     postdesk: 'อัปเดต PostDesk',
   };
@@ -289,7 +293,7 @@ export const FinishJobModal: React.FC<FinishJobModalProps> = ({ getProject, proj
                 <input
                   type="checkbox"
                   checked={steps[k]}
-                  disabled={k === 'sheet' && !sheetConfigured}
+                  disabled={(k === 'sheet' && !sheetConfigured) || (k === 'tidy' && !steps.export)}
                   onChange={(e) => setSteps((s) => ({ ...s, [k]: e.target.checked }))}
                 />
                 {stepLabels[k]}
@@ -325,6 +329,9 @@ export const FinishJobModal: React.FC<FinishJobModalProps> = ({ getProject, proj
               <AfterExport check={result.check} onSeek={onSeek} />
               {result.files.map((f) => (
                 <div key={f} style={{ color: '#9cc8ff', wordBreak: 'break-all' }}>• {f}</div>
+              ))}
+              {result.moved?.map((n) => (
+                <div key={n}>• เก็บ {n} เข้า _Old_Versions แล้ว</div>
               ))}
               {result.notes.map((n, i) => (
                 <div key={i} style={{ color: '#e0b070' }}>• {n}</div>

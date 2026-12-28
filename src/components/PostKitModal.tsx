@@ -1,9 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Copy, FolderOpen, Send, Sparkles, X } from 'lucide-react';
+import { OldFiles } from './OldFiles';
 
 interface PostKitModalProps {
   /** วิดีโอที่ Export แล้ว หรือไฟล์โปรเจกต์ที่เซฟแล้ว · null = งานนี้ยังไม่เคยเซฟ */
   file: string | null;
+  /** ไฟล์โปรเจกต์ที่แท็บนี้เปิดอยู่ */
+  projectPath: string | null;
   onClose: () => void;
 }
 
@@ -57,7 +60,7 @@ const inputStyle: React.CSSProperties = { width: '100%', height: 28, padding: '0
 const noteStyle: React.CSSProperties = { fontSize: 11.5, color: '#e0b070', lineHeight: 1.5 };
 
 /** ทำปกจากเฟรมในคลิปและแคปชันแยกช่องทาง แล้วเก็บไว้ข้างวิดีโอ (server/posting.mjs) · แอปไม่โพสต์เอง */
-export const PostKitModal: React.FC<PostKitModalProps> = ({ file, onClose }) => {
+export const PostKitModal: React.FC<PostKitModalProps> = ({ file, projectPath, onClose }) => {
   const [look, setLook] = useState<Look | null>(null);
   const [frames, setFrames] = useState<Frame[] | null>(null);
   const [at, setAt] = useState<number | null>(null);
@@ -267,6 +270,7 @@ export const PostKitModal: React.FC<PostKitModalProps> = ({ file, onClose }) => 
               {saved.postdesk?.notes.map((n) => <div key={n} style={noteStyle}>{n}</div>)}
             </div>
           )}
+          {saved && file && <OldFiles key={saved.files.join()} file={file} openFile={projectPath} />}
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6 }}>
             <span style={{ flex: 1, fontSize: 11, color: '#888' }}>แอปเก็บไฟล์ให้เท่านั้น ไม่โพสต์เอง และไม่ทับไฟล์ที่คุณแก้ไว้</span>
