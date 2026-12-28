@@ -110,8 +110,8 @@ export function createClips({ root, projectsDir, exportsDir, cacheDir, checks, s
     }
   };
   const keep = (name, value) => writeFileAtomic(path.join(cacheDir, name), JSON.stringify(value));
-  /** reviewed = { id: ลายนิ้วมือของสิ่งที่ตรวจ } · hidden = { id: true หรือ false (ให้แสดงทั้งที่ชื่อเหมือนไฟล์ทดลอง) } · posts = { เรื่อง: id หรือ null } */
-  const decisions = { reviewed: {}, hidden: {}, posts: {}, ...saved('decisions.json', {}) };
+  /** reviewed = { id: ลายนิ้วมือของสิ่งที่ตรวจ } · hidden = { id: true หรือ false (ให้แสดงทั้งที่ชื่อเหมือนไฟล์ทดลอง) } · posts = { เรื่อง: id หรือ null } · kept = { id: วิดีโอที่ตรวจไม่ผ่านแต่ผู้ใช้ให้ใช้ตามเดิม } */
+  const decisions = { reviewed: {}, hidden: {}, posts: {}, kept: {}, ...saved('decisions.json', {}) };
 
   // ---------- อ่านไฟล์ข้างใน จำไว้ตามขนาดและเวลาแก้ ----------
 
@@ -289,7 +289,8 @@ export function createClips({ root, projectsDir, exportsDir, cacheDir, checks, s
 
   const isHidden = (c) => decisions.hidden[c.id] ?? NOT_CLIPS.test(c.name);
   /** สิ่งที่ผู้ใช้ตรวจ: วิดีโอ ไทม์ไลน์ ปก และแคปชัน */
-  const reviewedOf = (c) => ({ video: `${c.video.size}-${c.video.at}`, timeline: c.project?.timeline ?? null, cover: c.cover?.stamp ?? null, caption: c.caption?.hash ?? null });
+  const videoStamp = (c) => `${c.video.size}-${c.video.at}`;
+  const reviewedOf = (c) => ({ video: videoStamp(c), timeline: c.project?.timeline ?? null, cover: c.cover?.stamp ?? null, caption: c.caption?.hash ?? null });
 
   /** ภาพเล็กทำจากไฟล์ไหน และรุ่นไหน · null = ยังไม่มีอะไรให้ดู */
   function pictureOf({ cover, video, preview, project }) {
@@ -341,11 +342,12 @@ export function createClips({ root, projectsDir, exportsDir, cacheDir, checks, s
 
     const check = video?.check ?? null;
     row.problems = check?.problems ?? [];
+    row.kept = check && !check.ok && current ? decisions.kept[c.id] === videoStamp(c) : null; // null = ไม่มีอะไรให้เลือก
     const version = (v) => (v === null ? 'มีแล้ว' : `v${v}`);
     row.cells = {
       edit: project ? { state: current ? 'ok' : 'wait', text: `${video ? '' : 'ร่าง '}v${project.version}` } : video ? { state: 'off', text: 'ทำนอกแอป' } : { state: 'wait', text: c.made ? `กำลังทำ v${c.made}` : 'ยังไม่เริ่ม' },
       voice,
-      video: !video ? { state: 'off', text: '–' } : behind ? { state: 'wait', text: `${version(video.version)} รุ่นเก่า` } : check ? { state: check.ok ? 'ok' : 'wait', text: `${version(video.version)} ${check.ok ? 'ตรวจผ่าน' : 'มีจุดต้องแก้'}` } : { state: posted.length || scheduled.length || ticked.length ? 'ok' : 'wait', text: version(video.version), sub: 'ยังไม่ได้ตรวจ' },
+      video: !video ? { state: 'off', text: '–' } : behind ? { state: 'wait', text: `${version(video.version)} รุ่นเก่า` } : check ? { state: check.ok || row.kept ? 'ok' : 'wait', text: `${version(video.version)} ${check.ok ? 'ตรวจผ่าน' : row.kept ? 'ใช้ตามเดิม' : 'มีจุดต้องแก้'}` } : { state: posted.length || scheduled.length || ticked.length ? 'ok' : 'wait', text: version(video.version), sub: 'ยังไม่ได้ตรวจ' },
       kit: missing.length ? { state: video || cover || caption ? 'wait' : 'off', text: !caption && !cover ? (video ? 'ยังไม่มี' : '–') : `ขาด${missing.join('และ')}`, ...(caption && lacking.length && { sub: `${wanted.length - lacking.length} จาก ${wanted.length} ช่องทาง` }) } : { state: 'ok', text: 'ครบ' },
       post: coming.length ? { state: 'ok', at: coming[0].at, timed: Boolean(coming[0].time), text: '', sub: posted.length ? `ลงแล้ว ${posted.length} ที่` : null }
         : due.length ? { state: 'wait', text: 'ถึงเวลาแล้ว', sub: 'แผนยังไม่จดว่าขึ้นแล้ว' }
@@ -378,7 +380,7 @@ export function createClips({ root, projectsDir, exportsDir, cacheDir, checks, s
       if (project?.empty && !video) return you('ยังเป็นไทม์ไลน์เปล่า', 'open');
       if (!video) return you('ดูร่าง แล้ว Export', 'export', { version: project.version });
       if (behind) return you('แก้หลัง Export', 'export', { version: project.version });
-      if (check && !check.ok) return chat('แก้ตามผลตรวจวิดีโอ', `แก้${called} ตามผลตรวจวิดีโอ\nวิดีโอ: ${video.file}${project ? `\nไฟล์โปรเจกต์: ${project.file}` : ''}\n${check.problems.filter((p) => p.level === 'fix').map((p) => `- ${p.text}${p.where.length ? `: ${p.where.join(', ')}` : ''}`).join('\n')}\nบันทึกเป็นเวอร์ชันถัดไป แล้วส่งลิงก์ให้ดู ยังไม่ต้อง Export`);
+      if (check && !check.ok && !row.kept) return chat('แก้ตามผลตรวจวิดีโอ', `แก้${called} ตามผลตรวจวิดีโอ\nวิดีโอ: ${video.file}${project ? `\nไฟล์โปรเจกต์: ${project.file}` : ''}\n${check.problems.filter((p) => p.level === 'fix').map((p) => `- ${p.text}${p.where.length ? `: ${p.where.join(', ')}` : ''}`).join('\n')}\nบันทึกเป็นเวอร์ชันถัดไป แล้วส่งลิงก์ให้ดู ยังไม่ต้อง Export`);
       if (c.kind === 'review' && !ticks) return { who: 'unknown', text: 'ยังไม่รู้ว่าโพสต์หรือยัง', action: null };
       if (!check) return chat('ตรวจวิดีโอ', `ตรวจวิดีโอของ${called}\n~/cutpro-studio/cutpro check "${video.file}"${project ? ` "${project.file}"` : ''}`, 'check');
       if (missing.length) {
@@ -448,6 +450,14 @@ export function createClips({ root, projectsDir, exportsDir, cacheDir, checks, s
       const clip = find(id);
       if (yes && !clip.video) throw new Error('คลิปนี้ยังไม่มีวิดีโอ');
       decide('reviewed', id, yes ? { ...reviewedOf(clip), at: Date.now() } : undefined);
+      return present(null);
+    },
+    /** วิดีโอที่ตรวจไม่ผ่าน ผู้ใช้เลือกไม่แก้ · ผูกกับไฟล์นี้ Export ใหม่เมื่อไรนับตามผลตรวจใหม่ */
+    async keep({ id, yes = true }) {
+      if (yes) await refresh();
+      const clip = find(id);
+      if (yes && (!clip.video?.check || clip.video.check.ok)) throw new Error('วิดีโอนี้ไม่มีจุดที่ต้องแก้แล้ว');
+      decide('kept', id, yes ? videoStamp(clip) : undefined);
       return present(null);
     },
     hide({ id, hidden }) {

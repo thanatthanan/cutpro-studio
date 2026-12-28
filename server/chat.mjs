@@ -744,6 +744,7 @@ function printClip(c, { duration, songs = [], credits = [], ai, old, todo = [], 
   console.log(`ต่อไป: ${c.next.text}${c.next.version ? ` v${c.next.version}` : ''} (${CLIP_GROUPS[c.group]})`);
   console.log(`ตัดต่อ ${cellText(c.cells.edit)} · เสียงพากย์ ${cellText(c.cells.voice)} · วิดีโอ ${cellText(c.cells.video)}${duration ? ` ${clock(duration)} นาที` : ''} · ชุดโพสต์ ${cellText(c.cells.kit)}`);
   console.log(c.reviewed ? 'ผู้ใช้ตรวจแล้ว พร้อมโพสต์' : 'ผู้ใช้ยังไม่ได้กดว่าตรวจแล้ว');
+  if (c.kept) console.log('ผู้ใช้ให้ใช้วิดีโอนี้ตามเดิม ไม่ต้องแก้ตามผลตรวจ');
   for (const [key, name] of Object.entries(FILES)) if (c.files[key]) console.log(`${name}: ${c.files[key]}`);
   if (!Object.values(c.files).some(Boolean)) console.log(`โฟลเดอร์: ${c.folders[0]}`);
   for (const p of c.posts) console.log(`โพสต์: ${p.platform} ${p.date} ${p.time ?? ''} ${{ posted: 'ลงแล้ว', scheduled: 'ตั้งเวลาแล้ว', planned: 'ในแผน' }[p.status]}${p.sure ? '' : ' (แอปเดาคู่ให้)'} ${p.url ?? ''}`.trimEnd());

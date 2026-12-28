@@ -40,6 +40,8 @@ export interface ClipRow {
   problems: { level: 'fix' | 'look'; text: string; where: string[] }[];
   cells: Record<'edit' | 'voice' | 'video' | 'kit' | 'post', Cell>;
   reviewed: boolean;
+  /** ตรวจไม่ผ่าน: true = ผู้ใช้ให้ใช้ตามเดิม · false = ยังไม่ได้เลือก · null = ไม่มีจุดต้องแก้ */
+  kept: boolean | null;
   status?: string;
   next: { text: string; action: 'script' | 'open' | 'export' | 'check' | 'copy' | 'review' | null; prompt?: string; version?: number };
   /** ลงไปเกิน 30 วันแล้ว */

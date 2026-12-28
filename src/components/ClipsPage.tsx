@@ -259,7 +259,11 @@ export const ClipsPage: React.FC<ClipsPageProps> = ({ openFile, changed, onEdit,
                           </button>
                         </th>
                         {COLUMNS.map(([column, columnName]) => <CellText key={column} cell={clip.cells[column]} name={columnName} />)}
-                        <td className="clip-next"><small>{clip.next.text}</small>{act(clip)}</td>
+                        <td className="clip-next">
+                          <small>{clip.next.text}</small>
+                          {act(clip)}
+                          {clip.kept === false && <button className="clips-link" disabled={Boolean(busy[clip.id])} title="ไม่แก้คลิปนี้ ไปขั้นต่อไปเลย ถ้า Export ใหม่ แอปดูจากผลตรวจของไฟล์ใหม่" onClick={() => void save(clip, 'keep', { yes: true })}>ใช้ตามเดิม</button>}
+                        </td>
                       </tr>
                       {opened && (
                         <tr className="clip-more">
@@ -274,6 +278,7 @@ export const ClipsPage: React.FC<ClipsPageProps> = ({ openFile, changed, onEdit,
                               onPostKit={onPostKit}
                               onHide={(hidden) => void save(clip, 'hide', { hidden })}
                               onUndoReview={() => void save(clip, 'review', { yes: false })}
+                              onUndoKeep={() => void save(clip, 'keep', { yes: false })}
                             />
                           </td>
                         </tr>
@@ -302,13 +307,14 @@ interface ClipMoreProps {
   onPostKit: (file: string) => void;
   onHide: (hidden: boolean) => void;
   onUndoReview: () => void;
+  onUndoKeep: () => void;
 }
 
 const fileName = (file: string) => file.split('/').pop();
 const AI_TEXT = { must: 'ต้องติด มีเพลงร้องจาก AI', look: 'ดูเองว่ามีภาพหรือเสียงจาก AI ที่ดูเหมือนจริงไหม', none: 'ไม่ต้องติด ถ้าภาพไม่ได้มาจาก AI' };
 
 /** รายละเอียดของคลิปที่กดเปิด */
-const ClipMore: React.FC<ClipMoreProps> = ({ clip, openFile, busy, reader, onRead, onEdit, onPostKit, onHide, onUndoReview }) => {
+const ClipMore: React.FC<ClipMoreProps> = ({ clip, openFile, busy, reader, onRead, onEdit, onPostKit, onHide, onUndoReview, onUndoKeep }) => {
   const [detail, setDetail] = useState<ClipDetail | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -396,6 +402,7 @@ const ClipMore: React.FC<ClipMoreProps> = ({ clip, openFile, busy, reader, onRea
         <dd className="clip-links">
           <button className="clips-link" disabled={busy} onClick={() => onHide(!clip.hidden)}>{clip.hidden ? 'เลิกซ่อน' : 'ซ่อนจากหน้านี้'}</button>
           {clip.reviewed && <button className="clips-link" disabled={busy} onClick={onUndoReview}>ยกเลิก “ตรวจแล้ว”</button>}
+          {clip.kept && <button className="clips-link" disabled={busy} onClick={onUndoKeep}>ยกเลิก “ใช้ตามเดิม”</button>}
         </dd>
       </dl>
       {files.video && <div className="clip-wide"><OldFiles file={files.video} openFile={openFile} /></div>}

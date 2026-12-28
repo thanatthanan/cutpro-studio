@@ -3431,6 +3431,9 @@ button:disabled {
 .clip-next .btn {
   margin-top: 3px;
 }
+.clip-next .clips-link {
+  margin-left: 10px;
+}
 .clip-next small {
   color: var(--text);
 }

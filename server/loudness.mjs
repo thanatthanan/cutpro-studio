@@ -46,7 +46,7 @@ export async function measureLufs(file, from, seconds) {
 }
 
 export function clampTargetLufs(v) {
-  const n = Number(v);
+  const n = Number(v ?? NaN); // null = ไม่ได้บอก
   if (!Number.isFinite(n)) return -14;
   return Math.max(-24, Math.min(-9, n));
 }
@@ -68,9 +68,10 @@ export async function normalizeLoudness(outputPath, targetI, onProc) {
   if (!meas || inputI === null || inputI < -70) return { skipped: 'ไม่มีเสียง หรือเสียงเบามากจนวัดไม่ได้', targetI: target };
 
   const tmp = `${outputPath}.loudnorm.mp4`;
+  // loudnorm ทำทีละ 0.1 วิ ป้ายเวลาของท่อนสุดท้ายจึงกระโดดไปข้างหน้า เสียงเลยยาวกว่าภาพ นับเวลาใหม่จากจำนวนตัวอย่างเสียง
   const filter =
     `${base}:measured_I=${meas.input_i}:measured_TP=${meas.input_tp}:measured_LRA=${meas.input_lra}` +
-    `:measured_thresh=${meas.input_thresh}:offset=${meas.target_offset}:linear=true:print_format=json,aresample=48000`;
+    `:measured_thresh=${meas.input_thresh}:offset=${meas.target_offset}:linear=true:print_format=json,aresample=48000,asetpts=N/SR/TB`;
   const r = await runFfmpeg(
     ['-hide_banner', '-nostats', '-y', '-i', outputPath, '-map', '0:v?', '-map', '0:a:0', '-c:v', 'copy', '-af', filter,
       '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-movflags', '+faststart', tmp],

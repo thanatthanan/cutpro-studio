@@ -1436,6 +1436,7 @@ let checking = Promise.resolve();
 const clipRoutes = {
   'clips/list': (asked) => board.list(asked),
   'clips/review': (asked) => board.review(asked),
+  'clips/keep': (asked) => board.keep(asked),
   'clips/hide': (asked) => board.hide(asked),
   'clips/match': (asked) => board.match(asked),
   'clips/text': (asked) => board.text(asked),

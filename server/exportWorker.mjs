@@ -127,11 +127,11 @@ function place(mayReplace) {
   }
 }
 
-/** หลังเรนเดอร์เสร็จ: ถ้าเปิด "ปรับความดังมาตรฐาน" ให้วัดและปรับเสียงทั้งไฟล์ แล้วเปลี่ยนเป็นชื่อจริงก่อนบอกว่าเสร็จ */
+/** หลังเรนเดอร์เสร็จ: วัดและปรับเสียงทั้งไฟล์ให้ได้ความดังมาตรฐาน แล้วเปลี่ยนเป็นชื่อจริงก่อนบอกว่าเสร็จ · ปิดได้ด้วย loudnorm: false เท่านั้น คำสั่งที่ไม่พูดถึงเรื่องนี้ (แชต สคริปต์) เคยได้ไฟล์ที่เบากว่ามาตรฐาน */
 async function finish() {
   let error = null;
   let loudness = null;
-  if (settings.loudnorm) {
+  if (settings.loudnorm !== false) {
     save({ phase: 'loudness', progress: 99 });
     try {
       loudness = await normalizeLoudness(workPath, settings.loudnormI, onProcess);
