@@ -13,6 +13,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '2.0.2',
+    date: '2026-12-28',
+    items: [
+      'เทมเพลตข้อความใหม่ 4 แบบในหมวด "ลายมือน่ารัก" ชุดสีครีมกับส้มอิฐที่ใช้ด้วยกันได้: พาดหัวขอบขาว กรอบคำพูด ป้ายมน และดาวเหลืองแต่งมุม',
+    ],
+  },
+  {
     version: '2.0.1',
     date: '2026-12-28',
     items: [

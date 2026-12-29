@@ -340,6 +340,20 @@ export const TITLE_TEMPLATES = [
   }),
 
   // ---------- ลายมือน่ารัก ----------
+  // ชุดครีมกับส้มอิฐ: ใช้ด้วยกันในคลิปเดียวได้ทั้งสี่แบบ
+  hand('cream-title', 'ครีม พาดหัวส้มอิฐ', 'เริ่มจากตรงนี้', {
+    ...font('Mali'), fontSize: 132, lineHeight: 1.25, color: '#e8735a', ...stroke('#ffffff', 15), ...shadow(16, 7, 38, '#7a4a3a'), ...enter('pop', 0.5), ...leave(),
+  }, { spot: 'top', rotation: -3 }),
+  hand('cream-bubble', 'ครีม กรอบคำพูด', 'ใช้อันนี้เลย', {
+    ...font('Mali', 600), fontSize: 68, lineHeight: 1.3, color: '#5b3a32', ...frame('bubble', '#fff6dc', { bgRadius: 48, bgPadding: 38 }), ...lift(18, 7, 30, '#7a4a3a'), ...enter('pop', 0.35), ...leave('zoom', 0.2),
+  }, { rotation: -2 }),
+  hand('cream-pill', 'ครีม ป้ายมน', 'ง่ายกว่าที่คิด', {
+    ...font('Mali', 600), fontSize: 64, lineHeight: 1.3, color: '#5b3a32', ...frame('pill', '#fff6dc', { bgPadding: 42 }), ...border('#ffffff', 6), ...lift(16, 6, 28, '#7a4a3a'), ...enter('rise', 0.35), ...leave(),
+  }, { spot: 'bottom' }),
+  // ✦ ไม่มีใน Mali หน้าแอปจะทำตัวหนาเทียมให้ตัวที่ยืมมา ส่วน Export ไม่ทำ น้ำหนัก 500 จึงวาดตรงกัน
+  hand('cream-star', 'ครีม ดาวแต่งมุม', '✦', {
+    ...font('Mali', 500), fontSize: 130, color: '#f7d774', ...stroke('#ffffff', 10), ...shadow(10, 4, 30, '#7a4a3a'), ...enter('zoom', 0.4), ...leave('zoom', 0.2), ...loop('pulse', 70),
+  }, { rotation: 8 }),
   hand('cute-pink', 'ลายมือขอบชมพู', 'น่ารักเกินไปแล้ว', {
     ...font('Mali'), fontSize: 112, color: '#ffffff', ...stroke('#ff6fa8', 11), ...stroke2('#ffffff', 6), ...flat, ...enter('pop', 0.6, 'word'), ...leave(),
   }),
